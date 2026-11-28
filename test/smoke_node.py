@@ -55,12 +55,16 @@ def main():
     def stamp(message, ns):
         message.header.stamp.sec = ns // 1_000_000_000
         message.header.stamp.nanosec = ns % 1_000_000_000
+    velocity_origin = None
     def maintain_live_inputs(duration_s, imu_enabled=True, vectornav_enabled=True,
                              velocity_enabled=True, lidar_enabled=True):
+        nonlocal velocity_origin
         end = time.monotonic() + duration_s
         next_lidar = 0.0
         while time.monotonic() < end:
             ns = time.time_ns()
+            if velocity_enabled and velocity_origin is None:
+                velocity_origin = time.monotonic()
             if imu_enabled:
                 imu = Imu()
                 imu.header.frame_id = 'imu_bosch'
@@ -85,7 +89,8 @@ def main():
                 pose = PoseWithCovarianceStamped()
                 stamp(pose, ns - 30_000_000)
                 pose.header.frame_id = 'map'
-                pose.pose.pose.position.x = 10.0
+                pose.pose.pose.position.x = 10.0 + 2.0 * max(
+                    0.0, time.monotonic() - (velocity_origin or time.monotonic()) - 0.03)
                 pose.pose.pose.orientation.w = 1.0
                 for index, value in [(0, 0.25), (7, 0.25), (14, 0.25),
                                      (21, 0.01), (28, 0.01), (35, 0.01)]:
@@ -131,27 +136,34 @@ def main():
         kistler_status.stst = 0
         optical = Kistler()
         optical.header.frame_id = 'kistler'
+        # The injected pose follows the same 2 m/s longitudinal motion during
+        # the no-position interval and subsequent recovery.
         optical.velocity_raw.x = 2.0
-        optical.velocity_raw.y = 0.2
+        optical.velocity_raw.y = 0.0
         req = SetSensorModes.Request()
         req.use_lidar_pose = True
-        req.use_gnss = 1
+        req.use_gnss = 0
         future = client.call_async(req)
         rclpy.spin_until_future_complete(node, future, timeout_sec=3)
         assert future.done() and future.result().success
         gps = GpsGroup()
-        stamp(gps, time.time_ns())
         gps.group_fields = GpsGroup.GPSGROUP_POSLLA | GpsGroup.GPSGROUP_POSU
         gps.fix = 8
         gps.poslla.x = 24.4710399
-        gps.poslla.y = 54.6056467
+        # Approximately 17 m east of the test ENU origin, matching the
+        # synthetic filter state when GNSS is enabled after the no-fix period.
+        gps.poslla.y = 54.605714
         gps.poslla.z = 0.0
         gps.posu.x = gps.posu.y = gps.posu.z = 1.0
-        gnss_pub.publish(gps)
         wheel = WheelSpeed()
         wheel.rl_rad_s = wheel.rr_rad_s = 4.0
         # Exercise the bootstrap activation path before any NDT update exists.
         maintain_live_inputs(0.2, lidar_enabled=False)
+        invalid_imu = Imu()
+        invalid_imu.header.frame_id = 'wrong_imu_frame'
+        stamp(invalid_imu, time.time_ns())
+        imu_pub.publish(invalid_imu)
+        rclpy.spin_once(node, timeout_sec=0.05)
         assert not poses, 'Odometry appeared before publication activation'
         assert prediction_poses, 'initialized ESKF prediction should be visible before activation'
         assert state_messages[-1].data == 'INITIALIZED', state_messages[-1].data
@@ -169,6 +181,14 @@ def main():
         future = trigger_client.call_async(enabled)
         rclpy.spin_until_future_complete(node, future, timeout_sec=3)
         assert future.done() and future.result().success, future.result().message if future.done() else 'activation timeout'
+        maintain_live_inputs(3.2, lidar_enabled=False)
+        assert state_messages[-1].data == 'LOST', 'active filter without first position fix must time out'
+        req.use_gnss = 1
+        future = client.call_async(req)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=3)
+        assert future.done() and future.result().success
+        stamp(gps, time.time_ns())
+        gnss_pub.publish(gps)
         maintain_live_inputs(1.2)
         assert state_messages[-1].data == 'TRACKING', 'NDT updates did not close the activation loop'
         names = {s.name for array in diagnostics for s in array.status}
@@ -176,6 +196,7 @@ def main():
         assert 'eskf_localizer/GNSS' in names, names
         assert 'eskf_localizer/KISTLER' in names, names
         assert 'eskf_localizer/KISTLER_VX' in names, names
+        assert 'eskf_localizer/receive/LIDAR' in names, names
         latest = {s.name: s for array in diagnostics for s in array.status}
         counts = {}
         for source in ('LIDAR', 'GNSS', 'KISTLER', 'KISTLER_VX'):
@@ -184,13 +205,25 @@ def main():
             assert counts[source] > 0, (source, status.message,
                                         {key: (value.message, next((x.value for x in value.values if x.key == 'accepted'), ''))
                                          for key, value in latest.items()})
+        assert int(next(v.value for v in latest['eskf_localizer/IMU_BOSCH'].values
+                        if v.key == 'rejected')) > 0, 'invalid IMU frame was not reported'
+        maintain_live_inputs(0.65, lidar_enabled=False)
+        latest = {s.name: s for array in diagnostics for s in array.status}
+        receive_lidar = latest['eskf_localizer/receive/LIDAR']
+        assert receive_lidar.message == 'RECEIVE_TIMEOUT', receive_lidar.message
+        maintain_live_inputs(0.8)
+        latest = {s.name: s for array in diagnostics for s in array.status}
+        receive_lidar = latest['eskf_localizer/receive/LIDAR']
+        assert receive_lidar.message == 'RECEIVING', receive_lidar.message
         maintain_live_inputs(0.45, velocity_enabled=False)
         assert state_messages[-1].data in ('DEGRADED', 'LOST'), (
             'velocity outage must be visible in health state')
         maintain_live_inputs(0.8)
         assert state_messages[-1].data == 'TRACKING', 'health did not recover after velocity restore'
         print(f'SMOKE_OK odometry_count={len(poses)} prediction_count={len(prediction_poses)} '
-              f'history=true mode_switch=true velocity_dropout_recovery=true accepted={counts}')
+              f'history=true mode_switch=true first_position_timeout_recovery=true '
+              f'invalid_frame=true receive_timeout_recovery=true '
+              f'velocity_dropout_recovery=true accepted={counts}')
     finally:
         node.destroy_node()
         rclpy.shutdown()

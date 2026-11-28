@@ -353,6 +353,30 @@ TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
   EXPECT_EQ(h.state(2500000001LL, true), TrackingState::DEGRADED);
   EXPECT_EQ(h.state(5000000000LL, true), TrackingState::LOST);
 }
+TEST(Health, FirstPositionTimeoutStartsOnlyAfterActivation)
+{
+  HealthMonitor h;
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, false, 9000000000LL),
+            TrackingState::INITIALIZED);
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 1500000000LL),
+            TrackingState::DEGRADED);
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 3000000000LL),
+            TrackingState::LOST);
+  h.record("LIDAR", true, 4900000000LL, "LIDAR:ACCEPT");
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 4000000000LL),
+            TrackingState::TRACKING);
+}
+TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
+{
+  HealthMonitor h;
+  h.expectSource("LIDAR");
+  const auto before = std::chrono::steady_clock::now();
+  h.recordReceived("LIDAR", before);
+  const auto receive = h.receiveSnapshot();
+  ASSERT_EQ(receive.at("LIDAR").received, 1u);
+  EXPECT_EQ(receive.at("LIDAR").last_receive, before);
+  EXPECT_TRUE(h.sources().empty());  // Receipt does not imply valid or fused data.
+}
 TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
 {
   HealthMonitor h;

@@ -78,7 +78,7 @@ private:
   // Sensor callbacks: validate message contracts and dispatch Header-time samples.
   void onImu(const ImuSample& sample, bool is_bosch);
   void enqueueImu(const ImuSample& sample, bool is_bosch);
-  void enqueueInput(std::function<void()> process, bool is_imu);
+  void enqueueInput(std::function<void()> process, bool is_imu, const char* source);
   void processQueuedInputs();
   void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
   void onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr message);
@@ -146,6 +146,7 @@ private:
   /// Runtime enable switch exposed by trigger_node.
   /// Formal publication is explicitly activated after a healthy initialized state.
   bool active_ = false;
+  std::chrono::steady_clock::time_point active_since_steady_{};
   /// Latest Kistler status (`stst == 0`) and its sample Header time.
   bool kistler_good_ = false;
   /// True after a source-selected IMU sample has entered this node.

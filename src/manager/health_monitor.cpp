@@ -7,6 +7,8 @@ namespace eskf_localizer {
 namespace {
 constexpr int64_t kObservationDegradedAfterNs = 1000000000LL;
 constexpr int64_t kObservationLostAfterNs = 3000000000LL;
+constexpr int64_t kFirstPositionDegradedAfterNs = 1000000000LL;
+constexpr int64_t kFirstPositionLostAfterNs = 3000000000LL;
 } // namespace
 
 /**
@@ -37,6 +39,33 @@ void HealthMonitor::record(const std::string& source,
   h.last_reason = reason;
 }
 
+void HealthMonitor::recordReceived(const std::string& source,
+                                   std::chrono::steady_clock::time_point received)
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  auto& h = received_[source];
+  h.last_receive = received;
+  ++h.received;
+}
+
+void HealthMonitor::expectSource(const std::string& source)
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  received_.try_emplace(source);
+}
+
+std::map<std::string, ReceiveHealth> HealthMonitor::receiveSnapshot() const
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  return received_;
+}
+
+bool HealthMonitor::hasAcceptedPosition(bool use_lidar_pose, bool use_gnss) const
+{
+  return (use_lidar_pose && sources_.count("LIDAR") && sources_.at("LIDAR").last_good_ns > 0) ||
+         (use_gnss && sources_.count("GNSS") && sources_.at("GNSS").last_good_ns > 0);
+}
+
 /** @brief Keep diagnostic totals but prevent pre-reset observations implying TRACKING. */
 void HealthMonitor::resetFreshness()
 {
@@ -54,7 +83,8 @@ void HealthMonitor::resetFreshness()
  * @return UNINITIALIZED, INITIALIZED, TRACKING, DEGRADED or LOST.
  */
 TrackingState HealthMonitor::state(int64_t now, bool initialized,
-                                   bool use_lidar_pose, bool use_gnss) const
+                                   bool use_lidar_pose, bool use_gnss,
+                                   bool active, int64_t active_elapsed_ns) const
 {
   if (!initialized) {
     return TrackingState::UNINITIALIZED;
@@ -73,10 +103,11 @@ TrackingState HealthMonitor::state(int64_t now, bool initialized,
       (use_lidar_pose && sources_.count("LIDAR") && sources_.at("LIDAR").last_good_ns > 0) ||
       (use_gnss && sources_.count("GNSS") && sources_.at("GNSS").last_good_ns > 0);
   if (!required_source_seen) {
-    // Before the first accepted position update, elapsed time alone cannot
-    // distinguish a slow manual initialization from a failed localization.
-    // The node combines INITIALIZED with independent IMU/velocity freshness;
-    // observation-loss timeouts begin after a source has actually tracked.
+    // Manual initialization may wait without a timeout before activation. Once
+    // activated, however, the filter must acquire its first position update.
+    if (active && active_elapsed_ns >= kFirstPositionLostAfterNs) return TrackingState::LOST;
+    if (active && active_elapsed_ns >= kFirstPositionDegradedAfterNs)
+      return TrackingState::DEGRADED;
     return TrackingState::INITIALIZED;
   }
   if (!position_fresh || !last_observation_ns_) {

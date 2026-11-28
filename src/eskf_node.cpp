@@ -261,6 +261,11 @@ void EskfNode::registerParameterCallback()
 /** @brief Create sensor subscriptions with their required QoS and Header-time callbacks. */
 void EskfNode::createSubscriptions()
 {
+  for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS", "KISTLER",
+                             "KISTLER_STATUS", "WHEEL", "LEGACY_WHEEL_TWIST",
+                             "LEGACY_WHEEL_RAW"}) {
+    health_.expectSource(source);
+  }
   // At 200 Hz, the default sensor depth of five covers only 25 ms. A busy
   // registration callback can otherwise drop IMU samples from an intact bag.
   auto imu_qos = rclcpp::SensorDataQoS().keep_last(200);
@@ -276,8 +281,16 @@ void EskfNode::createSubscriptions()
       create_subscription<sensor_msgs::msg::Imu>(get_parameter("topics.bosch_imu").as_string(),
                                                  imu_qos,
                                                  [this](sensor_msgs::msg::Imu::SharedPtr x) {
+                                                   health_.recordReceived("IMU_BOSCH", std::chrono::steady_clock::now());
                                                    if (x->header.frame_id == "imu_bosch") {
                                                      enqueueImu(bosch_adapter_->bosch(*x), true);
+                                                   } else {
+                                                     const auto stamp = stampNs(x->header.stamp);
+                                                     enqueueInput([this, stamp] {
+                                                       std::lock_guard<std::mutex> lock(mutex_);
+                                                       health_.record("IMU_BOSCH", false, stamp,
+                                                                      "FRAME_INVALID");
+                                                     }, false, nullptr);
                                                    }
                                                  },
                                                  imu_options);
@@ -285,26 +298,33 @@ void EskfNode::createSubscriptions()
       get_parameter("topics.vectornav_imu").as_string(),
       rclcpp::SensorDataQoS().keep_last(100),
       [this](vectornav_msgs::msg::ImuGroup::SharedPtr x) {
+        health_.recordReceived("IMU_VECTORNAV", std::chrono::steady_clock::now());
         if (x->header.frame_id == "vectornav") {
           enqueueImu(vectornav_adapter_->vectorNav(*x), false);
+        } else {
+          const auto stamp = stampNs(x->header.stamp);
+          enqueueInput([this, stamp] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            health_.record("IMU_VECTORNAV", false, stamp, "FRAME_INVALID");
+          }, false, nullptr);
         }
       },
       imu_options);
   lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       get_parameter("topics.lidar_pose").as_string(), 10,
       [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
-        enqueueInput([this, x] { onLidar(x); }, false);
+        enqueueInput([this, x] { onLidar(x); }, false, "LIDAR");
       });
   gnss_sub_ = create_subscription<vectornav_msgs::msg::GpsGroup>(
       get_parameter("topics.gnss").as_string(), 10,
       [this](vectornav_msgs::msg::GpsGroup::SharedPtr x) {
-        enqueueInput([this, x] { onGnss(x); }, false);
+        enqueueInput([this, x] { onGnss(x); }, false, "GNSS");
       });
   kistler_sub_ =
       create_subscription<eav25_bsu_msgs::msg::Kistler>(get_parameter("topics.kistler").as_string(),
                                                         rclcpp::SensorDataQoS(),
                                                         [this](eav25_bsu_msgs::msg::Kistler::SharedPtr x) {
-                                                          enqueueInput([this, x] { onKistler(x); }, false);
+                                                          enqueueInput([this, x] { onKistler(x); }, false, "KISTLER");
                                                         });
   kistler_status_sub_ = create_subscription<eav25_bsu_msgs::msg::KistlerStatus>(
       get_parameter("topics.kistler_status").as_string(),
@@ -315,24 +335,24 @@ void EskfNode::createSubscriptions()
           kistler_good_ = x->stst == 0;
           kistler_status_ns_ = stampNs(x->header.stamp);
           velocity_adapter_.setStatus(kistler_status_ns_, x->stst);
-        }, false);
+        }, false, "KISTLER_STATUS");
       });
   wheel_sub_ = create_subscription<eav26_bsu_msgs::msg::WheelSpeed>(
       get_parameter("topics.wheel").as_string(), 10,
       [this](eav26_bsu_msgs::msg::WheelSpeed::SharedPtr x) {
-        enqueueInput([this, x] { onWheel(x); }, false);
+        enqueueInput([this, x] { onWheel(x); }, false, "WHEEL");
       });
   legacy_wheel_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
       get_parameter("topics.legacy_wheel_twist").as_string(),
       10,
       [this](geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr x) {
-        enqueueInput([this, x] { onLegacyWheelTwist(x); }, false);
+        enqueueInput([this, x] { onLegacyWheelTwist(x); }, false, "LEGACY_WHEEL_TWIST");
       });
   legacy_wheel_source_sub_ = create_subscription<eav25_bsu_msgs::msg::Wheels_Speed_01>(
       get_parameter("topics.legacy_wheel_source").as_string(),
       rclcpp::SensorDataQoS(),
       [this](eav25_bsu_msgs::msg::Wheels_Speed_01::SharedPtr x) {
-        enqueueInput([this, x] { onLegacyWheelSource(x); }, false);
+        enqueueInput([this, x] { onLegacyWheelSource(x); }, false, "LEGACY_WHEEL_RAW");
       });
   steering_sub_ = create_subscription<eav26_bsu_msgs::msg::PsaStatus>(
       get_parameter("topics.steering").as_string(),
@@ -341,7 +361,7 @@ void EskfNode::createSubscriptions()
         enqueueInput([this, x] {
           std::lock_guard<std::mutex> l(mutex_);
           steering_rad_ = x->actual_pos_rad;
-        }, false);
+        }, false, "STEERING");
       });
   planner_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(
       get_parameter("topics.planner_s").as_string(),
@@ -354,7 +374,7 @@ void EskfNode::createSubscriptions()
           std::lock_guard<std::mutex> l(mutex_);
           planner_traj_ = x->data[1];
           planner_s_ = x->data[3];
-        }, false);
+        }, false, "PLANNER");
       });
   // global_init keeps its latest successful pose as a transient-local sample;
   // request matching durability so an ESKF started later can initialize from it.
@@ -363,13 +383,13 @@ void EskfNode::createSubscriptions()
       get_parameter("topics.initial_pose").as_string(),
       init_qos,
       [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
-        enqueueInput([this, x] { onInitialPose(x); }, false);
+        enqueueInput([this, x] { onInitialPose(x); }, false, nullptr);
       });
   const auto debug_pose_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
   global_init_final_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       "/global_init/debug/final_pose", debug_pose_qos,
       [this](geometry_msgs::msg::PoseStamped::SharedPtr x) {
-        enqueueInput([this, x] { onGlobalInitFinalPose(x); }, false);
+        enqueueInput([this, x] { onGlobalInitFinalPose(x); }, false, nullptr);
       });
 }
 
@@ -434,6 +454,7 @@ void EskfNode::createServices()
                                 "activation rejected: filter state is invalid";
           return;
         }
+        if (!active_) active_since_steady_ = steady_now;
         active_ = true;
         output_->setPublishingEnabled(true);
         output_->publishEstimate(replay_->current(), replay_->currentImu());
@@ -681,6 +702,7 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   last_wheel_fused_ns_ = 0;
   health_.resetFreshness();
   health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
+  if (active_) active_since_steady_ = std::chrono::steady_clock::now();
   init_.setState(TrackingState::INITIALIZED);
 
   // The state epoch is stamped at the fresh real IMU time; the pose Header remains
@@ -723,8 +745,13 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   const auto modes = modes_.get();
   const bool gnss_health_enabled = modes.use_gnss == 1 ||
       (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj_, planner_s_, true));
+  const auto active_elapsed = active_since_steady_.time_since_epoch().count() > 0
+      ? std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - active_since_steady_).count()
+      : 0LL;
   const auto observation_state = health_.state(
-      now_ns, init_.ready(), modes.use_lidar_pose, gnss_health_enabled);
+      now_ns, init_.ready(), modes.use_lidar_pose, gnss_health_enabled,
+      active_, active_elapsed);
   if (!init_.ready()) {
     return observation_state;
   }
@@ -1091,6 +1118,7 @@ void EskfNode::logGnssPosterior(const SensorEvent& e,
                                 const Estimate& after,
                                 const char* stage)
 {
+  if (std::getenv("I6_TRACE_GNSS") == nullptr) return;
   const auto* z = std::get_if<GnssMeasurement>(&e.data);
   if (!z) {
     return;
@@ -1200,13 +1228,15 @@ void EskfNode::resolveVelocity(int64_t now_ns)
 /** @brief Timestamp and enqueue an IMU message without waiting for filter processing. */
 void EskfNode::enqueueImu(const ImuSample& sample, bool is_bosch)
 {
-  enqueueInput([this, sample, is_bosch] { onImu(sample, is_bosch); }, true);
+  enqueueInput([this, sample, is_bosch] { onImu(sample, is_bosch); }, true,
+               nullptr);
 }
 
 /** @brief Keep ROS reception short; the compute timer is the sole sensor-event writer. */
-void EskfNode::enqueueInput(std::function<void()> process, bool is_imu)
+void EskfNode::enqueueInput(std::function<void()> process, bool is_imu, const char* source)
 {
   const auto received = std::chrono::steady_clock::now();
+  if (source != nullptr) health_.recordReceived(source, received);
   const uint64_t epoch = input_epoch_.load(std::memory_order_acquire);
   {
     std::lock_guard<std::mutex> lock(imu_queue_mutex_);
@@ -1504,7 +1534,7 @@ void EskfNode::onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr m)
   }
   if (decision) {
     health_.record("GNSS", false, stamp_ns, decision);
-    RCLCPP_INFO(get_logger(),
+    if (std::getenv("I6_TRACE_GNSS") != nullptr) RCLCPP_INFO(get_logger(),
                 "GNSS_TRACE stage=MODE stamp_ns=%ld decision=%s mode=%d planner_traj=%.1f "
                 "planner_s=%.3f fix=%d map_xy=[%.3f %.3f] sigma_xy=[%.3f %.3f]",
                 static_cast<long>(stamp_ns),
@@ -1519,7 +1549,7 @@ void EskfNode::onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr m)
                 z.covariance(1, 1) > 0. ? std::sqrt(z.covariance(1, 1)) : 0.);
     return;
   }
-  RCLCPP_INFO(get_logger(),
+  if (std::getenv("I6_TRACE_GNSS") != nullptr) RCLCPP_INFO(get_logger(),
               "GNSS_TRACE stage=MODE stamp_ns=%ld decision=ALLOW mode=%d planner_traj=%.1f "
               "planner_s=%.3f fix=%d map_xy=[%.3f %.3f] sigma_xy=[%.3f %.3f]",
               static_cast<long>(stamp_ns),
@@ -1917,6 +1947,39 @@ void EskfNode::publishStatus()
     d.values.push_back(v);
     a.status.push_back(d);
   }
+  const auto receives = health_.receiveSnapshot();
+  const auto steady_now = std::chrono::steady_clock::now();
+  const auto receive_timeout = [](const std::string& name) {
+    if (name.rfind("IMU_", 0) == 0) return 0.10;
+    if (name == "LIDAR") return 0.25;
+    if (name == "GNSS") return 1.50;
+    if (name.find("WHEEL") != std::string::npos || name.find("KISTLER") != std::string::npos)
+      return 0.25;
+    return 1.0;
+  };
+  for (const auto& item : receives) {
+    const double receive_age = item.second.received == 0 ?
+        std::numeric_limits<double>::infinity() : std::chrono::duration<double>(
+        steady_now - item.second.last_receive).count();
+    diagnostic_msgs::msg::DiagnosticStatus d;
+    d.name = "eskf_localizer/receive/" + item.first;
+    d.hardware_id = "a2rl";
+    d.level = receive_age > receive_timeout(item.first) ? 1 : 0;
+    d.message = item.second.received == 0 ? "NEVER_RECEIVED" :
+                d.level ? "RECEIVE_TIMEOUT" : "RECEIVING";
+    diagnostic_msgs::msg::KeyValue v;
+    v.key = "receive_age_s";
+    v.value = std::isfinite(receive_age) ? std::to_string(receive_age) : "unreceived";
+    d.values.push_back(v);
+    v.key = "received";
+    v.value = std::to_string(item.second.received);
+    d.values.push_back(v);
+    diagnostic_msgs::msg::KeyValue timeout;
+    timeout.key = "timeout_s";
+    timeout.value = std::to_string(receive_timeout(item.first));
+    d.values.push_back(timeout);
+    a.status.push_back(d);
+  }
   diagnostic_msgs::msg::DiagnosticStatus overall;
   overall.name = "eskf_localizer/state";
   overall.hardware_id = "a2rl";
@@ -1928,6 +1991,11 @@ void EskfNode::publishStatus()
   age.value = committed_imu_ns > 0
                   ? std::to_string((now_ns - committed_imu_ns) * 1e-9)
                   : "unreceived";
+  overall.values.push_back(age);
+  age.key = "first_position_observation";
+  age.value = active_ && !health_.hasAcceptedPosition(modes_.get().use_lidar_pose,
+      modes_.get().use_gnss == 1 || (modes_.get().use_gnss == 2 &&
+      modes_.gnssEnabled(planner_traj_, planner_s_, true))) ? "WAITING" : "SEEN_OR_INACTIVE";
   overall.values.push_back(age);
   age.key = "initialized";
   age.value = init_.ready() ? "true" : "false";
@@ -1977,7 +2045,7 @@ void EskfNode::publishStatus()
   detail.key = "vectornav_calibration_pairs";
   detail.value = std::to_string(imu_input_->calibrationPairs());
   sensor.values.push_back(detail);
-  if (init_.ready()) {
+  if (init_.ready() && std::getenv("I6_TRACE_STATE") != nullptr) {
     const auto e = replay_->current();
     const auto P = e.P.block<2, 2>(0, 0).eval();
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> eig(P);
@@ -2009,7 +2077,6 @@ void EskfNode::publishStatus()
     last_reported_state_ = s;
   }
 
-  const auto steady_now = std::chrono::steady_clock::now();
   if (steady_now - last_imu_summary_ >= std::chrono::seconds(1)) {
     uint64_t receive_count = 0;
     uint64_t queue_dropped = 0;

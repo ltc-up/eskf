@@ -33,7 +33,7 @@ activation. The ESKF never broadcasts dynamic `map -> base_link`;
   residuals, Jacobians, covariance and gates.
 - `adapters/`: ROS message conversion, multi-source IMU selection, raw velocity
   validation, TF/YAML extrinsics and compatible ROS output.
-- `manager/`: initialization, runtime sensor modes and source-specific health.
+- `manager/`: initialization, runtime sensor modes, source event health and a lightweight receive watchdog.
 - `eskf_node`: subscriptions, services, event scheduling and publication.
 
 The Phase I3 refactor does not alter core state order, propagation/Joseph/reset
@@ -43,6 +43,14 @@ held and retried after later IMU samples; the same observation is counted at
 most once. The core rejects propagation intervals above 25 ms rather than
 inventing missing IMU data. During a complete outage the node reports
 degraded/lost tracking; it never refreshes a stale pose by changing its time.
+Receive age uses a monotonic clock at the subscription boundary; Header
+freshness remains on sensor/ROS time, while content validity, fusion acceptance
+and compute-queue wait are reported independently. The watchdog is diagnostic
+only and does not change source arbitration or estimator scheduling. After
+formal activation, failure to accept the first enabled position observation
+changes state to DEGRADED after 1 s and LOST after 3 s. Before activation,
+manual initialization may wait without a timeout. A later accepted position
+observation recovers through the existing health logic.
 
 ## Sensor inputs
 
@@ -106,13 +114,17 @@ rejected observations and overall TRACKING/DEGRADED/LOST.
 The legacy converter must be stopped when ESKF is the selected estimator. Its
 `filter_inited` parameter does not gate the Twist/acceleration publishers, so
 setting it false does not prevent duplicate compatibility messages.
-`mode_eskf_ndt.sh` checks bounded service replies, a healthy initialized or
-tracking state, fresh IMU/selected velocity, finite filter state, publisher
-ownership and the NDT Seed subscription. It opens formal ESKF output first so
-NDT can consume a fresh Odometry Seed; only after an NDT pose is accepted and
-the ESKF reports TRACKING does it switch the Observer and stop initialization
-helpers. It prints concise OK/ERROR lines; inspect detailed state and sensor
-diagnostics in Foxglove. The independent prediction remains available after
+`mode_eskf_ndt.sh` is a short sequential operator script. Run it after
+global_init succeeds and the operator accepts the initial match. It checks
+bounded service replies, initialized health, publisher ownership and the NDT
+Seed subscription. It opens formal ESKF output first so NDT can consume a fresh
+Odometry Seed; only after an NDT pose is accepted and ESKF reports TRACKING does
+it switch the Observer and stop initialization helpers. Post-activation
+failures disable formal output. It prints key OK/ERROR steps and final
+`/eskf_state`; inspect per-source receive age, Header age, content/fusion result,
+source selection and health in Foxglove. Research matrix and per-event traces
+are opt-in via `I6_TRACE_STATE`, `I6_TRACE_GNSS` and `I6_TRACE_LIDAR`; production
+leaves them disabled. The independent prediction remains available after
 initialization; formal Odometry, Twist and acceleration remain trigger-gated.
 
 Static `base_link <- sensor` extrinsics come from TF2 when available, with
@@ -122,19 +134,34 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 
 ## Validation status
 
-The I2 reference run is recorded at
-`auto-eagle/build/phase_i2_loop44_0105/runs/manual_window_cuda_ndt_qos200_20261120/REPORT.md`:
-917.804 s full raw-bag replay, 18,270 CUDA-NDT frames, 18,212 accepted LiDAR
-updates and 183,016 accepted IMU updates. It used the I2 source/configuration,
-not this Phase I3 refactor. For the current activation changes, the Release
-build and all 24 Core/Adapter unit tests passed. A 45 s Loop44 raw-bag test in
-isolated ROS Domain 88 completed global initialization, activated from
-`INITIALIZED`, accepted NDT updates, reached `TRACKING`, switched the actual
-`/base_observer_node`, stopped `global_init`, and retained ESKF Odometry and
-Tracking afterward. The run fused 680 LiDAR updates with zero rejects or
-deferred updates; the existing 120 ms NDT Seed age limit remained enabled.
-This was a short startup/closure test, not a full-bag regression or hardware
-acceptance test.
+The current Release build and all 26 Core/Adapter unit tests passed. A 60 s
+Loop44 raw-bag test in ROS Domain 1 completed global initialization, activated
+from `INITIALIZED`, accepted NDT updates, reached `TRACKING`, switched
+`/base_observer_node`, and stopped `global_init`. It fused 1,054 LiDAR updates
+with zero rejects; Bosch Header intervals were about 5.6–6.1 ms, input queue
+wait about 1.0 ms and maximum Replay time 0.39 ms.
+
+The final 917.804 s Loop44 run used Release binaries, Domain 1,
+`rmw_cyclonedds_cpp`, 1× playback and `map_0105_voxel_fix.pcd`. It ended in
+`TRACKING`, with 18,162 LiDAR updates accepted, 36 rejected, zero deferred
+events, zero stale Seeds, and no LOST state. There were 44 brief
+DEGRADED→TRACKING recoveries (longest 0.8 s); a short physical/NIS rejection
+episode accounted for most rejects, so this is not a rejection-free run.
+Across 880 one-second diagnostics windows, no input or queue drops were
+reported; maximum receive gap was 27.45 ms, queue wait 1.85 ms, queue peak 21,
+and Replay 3.16 ms. This verifies engineering stability and bounded recovery,
+not a localization-accuracy improvement. The final receive-watchdog reporting
+cleanup after the run changes only one-shot diagnostic entries, not estimator
+processing. Full configuration hashes and logs are in
+`research/i5_final_cleanup/I5_FINAL_ENGINEERING_REPORT.md`.
+
+The smoke test also exercised pre-initialization activation rejection,
+delayed activation, first-position timeout and recovery, invalid IMU-frame
+reporting, LiDAR receive timeout and recovery, velocity outage and recovery.
+Bosch/VectorNav arbitration and recovery remain covered by the Adapter tests;
+the synthetic ROS smoke does not claim a calibrated dual-IMU hardware handoff.
+The activation script's NDT-pose timeout was also injected: it exited nonzero
+and disabled formal output through `/trigger_node`.
 
 There is no independent trajectory ground truth, validated dual-IMU outage
 recovery, loop44 EAV25 Wheel input fused by this ESKF version, or hardware
@@ -176,12 +203,13 @@ source install/setup.bash
 ros2 launch eskf_localizer eskf_localizer.launch.py
 ```
 
-Run `bash script/mode_eskf_ndt.sh` after global initialization and NDT tracking
-have started and an operator has confirmed the initial match. The script sets
+Run `bash script/mode_eskf_ndt.sh` after global initialization and an operator
+has confirmed the initial match; it activates ESKF output to bootstrap the
+first NDT Seed, then waits for TRACKING. The script sets
 the AHRS heading reference and LiDAR/GNSS mode, then requires healthy
 `INITIALIZED` or `TRACKING` state, fresh IMU/selected velocity, finite filter
-state, sole publisher ownership and an NDT Seed subscriber. It opens formal
-output to bootstrap the NDT Seed loop, waits a bounded interval for an accepted
+state, sole ESKF output ownership, sole Deskew pose ownership and an NDT Seed
+subscriber. It opens formal output to bootstrap the NDT Seed loop, waits a bounded interval for an accepted
 NDT pose and `TRACKING`, then switches the discovered Observer node to ESKF
 and stops `ndt_init_guess` and `global_init`. If the NDT loop does not close,
 the script disables formal output and reports failure. It does not require the
@@ -192,8 +220,9 @@ Twist/acceleration topics, and `filter_inited` does not suppress those outputs.
 `/eskf_state` reports `UNINITIALIZED`, `INITIALIZED`, `TRACKING`, `DEGRADED`
 or `LOST`; `/diagnostics` additionally reports `initialized`,
 `publication_active`, accepted/rejected counts, processed-event Header age and
-last-good Header age. IMU callback receive gaps, queue wait, dropped inputs and
-Replay timing remain in `IMU_CALLBACK_DIAG`; event Header age is not DDS arrival age.
+last-good Header age. Per-source receive age uses a monotonic clock and is
+separate from event Header age. `IMU_CALLBACK_DIAG` reports receive gaps, queue
+wait, dropped inputs and Replay timing.
 Initialization and filtering continue while publication is inactive. The
 `trigger_node` activation request is rejected until initialized, position
 observations and IMU/selected velocity are healthy.
@@ -206,8 +235,8 @@ The four ESKF business services are:
 - `ros2 service call /relocalize eskf_localizer/srv/Relocalize "{pose: {header: {stamp: {sec: 0, nanosec: 0}, frame_id: map}, pose: {pose: {position: {x: 0.0, y: 0.0, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}, stationary_confirmed: true}"` — static, operator-confirmed reinitialization from a fresh global_init result. Missing speed is not static evidence.
 
 Typical startup order is sensors and `/clock` (when replaying), ESKF/AHRS,
-`global_init`, NDT/Deskew, wait for a valid initial pose and tracking, then run
-the activation script. For a stationary correction, keep the vehicle stopped,
+`global_init`, NDT/Deskew, wait for a valid initial pose and inspect the match,
+then run the activation script to bootstrap NDT and establish tracking. For a stationary correction, keep the vehicle stopped,
 run `global_init` again, verify its fresh result, then call `/relocalize` with
 that result and `stationary_confirmed: true`. The old transient-local pose is
 not accepted as a new relocation.
