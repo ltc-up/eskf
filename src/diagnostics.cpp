@@ -51,10 +51,12 @@ void Diagnostics::publish(const DiagnosticsInput& input)
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "eskf_localizer/" + item.first;
     status.hardware_id = "a2rl";
-    status.level = h.source_level.at(item.first);
+    status.level = h.source_ros_level.at(item.first);
     status.message = item.second.last_reason;
     value(status, "accepted", std::to_string(item.second.accepted));
     value(status, "rejected", std::to_string(item.second.rejected));
+    value(status, "age_s", item.second.last_good_ns > 0 ?
+        std::to_string(std::max(0.0, (input.now_ns - item.second.last_good_ns) * 1e-9)) : "unreceived");
     value(status, "last_good_age_s", item.second.last_good_ns > 0 ?
         std::to_string((input.now_ns - item.second.last_good_ns) * 1e-9) : "unreceived");
     value(status, "event_header_age_s", item.second.last_event_header_ns > 0 ?
@@ -73,7 +75,8 @@ void Diagnostics::publish(const DiagnosticsInput& input)
     value(status, "received", std::to_string(item.second.received));
     value(status, "receive_age_s", item.second.received > 0 ?
         std::to_string(std::chrono::duration<double>(
-            h.steady_now - item.second.last_receive).count()) : "unreceived");
+        h.steady_now - item.second.last_receive).count()) : "unreceived");
+    value(status, "timeout_s", std::to_string(h.receive_timeout_s.at(item.first)));
     array.status.push_back(std::move(status));
   }
   diagnostic_msgs::msg::DiagnosticStatus overall;
@@ -92,11 +95,14 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   sensor.hardware_id = "a2rl";
   sensor.message = h.sensor_message;
   sensor.level = h.sensor_level;
-  value(sensor, "vx_source", h.vx_source);
+  value(sensor, "vx_source", h.vx_source == "Wheel" ? "wheel" :
+      h.vx_source == "Kistler" ? "kistler" : "none");
   value(sensor, "vy_valid", h.vy_fresh ? "true" : "false");
   value(sensor, "imu_valid", h.imu_fresh ? "true" : "false");
   value(sensor, "lidar_position_valid", h.lidar_fresh ? "true" : "false");
-  value(sensor, "imu_source", h.imu_source);
+  value(sensor, "imu_source", h.imu_source == "Bosch" ? "bosch" :
+      h.imu_source == "VectorNav" ? "vectornav" : "none");
+  value(sensor, "vectornav_calibration_pairs", std::to_string(h.vectornav_calibration_pairs));
   array.status.push_back(std::move(sensor));
   diag_pub_->publish(array);
 

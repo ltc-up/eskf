@@ -497,7 +497,6 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   request.now_ns = now().nanoseconds();
   request.steady_now = std::chrono::steady_clock::now();
   request.stationary_confirmed = stationary_confirmed;
-  request.filter_lost = trackingState(request.now_ns) == TrackingState::LOST;
   if (!estimator_->relocalize(request, reason)) return false;
   // Drop queued callbacks from the old epoch only after a successful reset.
   {

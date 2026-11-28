@@ -101,6 +101,7 @@ public:
     int64_t fused_vx_ns = 0;
     bool fused_vx_from_wheel = false;
     int64_t fused_vy_ns = 0;
+    int vectornav_calibration_pairs = 0;
   };
   struct StatusSnapshot {
     std::chrono::steady_clock::time_point steady_now{};
@@ -113,6 +114,7 @@ public:
     bool lidar_fresh = false;
     bool vy_fresh = false;
     int64_t committed_imu_ns = 0;
+    int vectornav_calibration_pairs = 0;
     std::string imu_source = "none";
     std::string vx_source = "none";
     std::string vy_source = "none";
@@ -122,7 +124,9 @@ public:
     std::map<std::string, std::string> source_status;
     std::map<std::string, std::string> receive_status;
     std::map<std::string, uint8_t> source_level;
+    std::map<std::string, uint8_t> source_ros_level;
     std::map<std::string, uint8_t> receive_level;
+    std::map<std::string, double> receive_timeout_s;
     uint8_t overall_level = 1;
     uint8_t sensor_level = 1;
   };

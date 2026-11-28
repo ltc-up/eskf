@@ -89,6 +89,57 @@ TEST(StateMachine, SeparatesPositionImuAndCommittedVelocityHealth)
   EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
 }
 
+TEST(StateMachine, DisabledHistoryCannotSatisfyPositionOrVelocityHealth)
+{
+  StateMachine machine;
+  constexpr int64_t now = 7000000000LL;
+  machine.record("LIDAR", true, now, "ACCEPT");
+  machine.record("KISTLER_VX", true, now, "ACCEPT");
+  EXPECT_EQ(machine.state(now, true, false, false), TrackingState::INITIALIZED);
+
+  StateMachine::TrackingInputs input;
+  input.now_ns = now;
+  input.initialized = true;
+  input.committed_imu_ns = now;
+  input.use_kistler = false;
+  input.use_wheel = false;
+  EXPECT_EQ(machine.trackingState(input), TrackingState::LOST);
+  input.use_wheel = true;
+  EXPECT_EQ(machine.trackingState(input), TrackingState::LOST);
+  machine.record("WHEEL_VX", true, now, "ACCEPT");
+  EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
+}
+
+TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
+{
+  StateMachine machine;
+  const auto steady_now = std::chrono::steady_clock::now();
+  machine.record("LIDAR", true, 5000000000LL, "ACCEPT");
+  machine.recordReceived("LIDAR", steady_now);
+  StateMachine::StatusInputs input;
+  input.tracking.now_ns = 7000000000LL;
+  input.tracking.initialized = true;
+  input.tracking.committed_imu_ns = input.tracking.now_ns;
+  input.steady_now = steady_now;
+  auto snapshot = machine.status(input);
+  EXPECT_EQ(snapshot.source_status.at("LIDAR"), "WARN");
+  EXPECT_EQ(snapshot.source_level.at("LIDAR"), 1U);
+  EXPECT_EQ(snapshot.source_ros_level.at("LIDAR"), 2U);
+
+  input.wheel_enabled = true;
+  input.legacy_wheel_input = true;
+  input.fused_vx_ns = input.tracking.now_ns;
+  input.fused_vx_from_wheel = true;
+  machine.record("WHEEL_VX", true, input.tracking.now_ns, "ACCEPT");
+  machine.expectSource("WHEEL");
+  machine.recordReceived("LEGACY_WHEEL_TWIST", steady_now);
+  snapshot = machine.status(input);
+  EXPECT_EQ(snapshot.vx_source, "Wheel");
+  EXPECT_EQ(snapshot.source_status.at("WHEEL"), "ACTIVE");
+  EXPECT_EQ(snapshot.receive_status.at("WHEEL"), "NO_RX");
+  EXPECT_EQ(snapshot.receive_status.at("LEGACY_WHEEL_TWIST"), "RX");
+}
+
 TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
 {
   VelocityInputManager manager;

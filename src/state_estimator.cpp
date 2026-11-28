@@ -450,11 +450,9 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request,
     reason = "MOTION_DETECTED";
     return false;
   }
-  const int64_t committed_ns = replay_.current().x.stamp_ns;
   if (request.pose_stamp_ns <= 0 || request.pose_stamp_ns > request.now_ns ||
       request.now_ns - request.pose_stamp_ns > pose_fresh_ns ||
-      request.pose_stamp_ns <= last_relocalized_pose_ns_ ||
-      (request.filter_lost && last_imu_.stamp_ns <= committed_ns)) {
+      request.pose_stamp_ns <= last_relocalized_pose_ns_) {
     reason = "INITIALIZATION_RESULT_STALE_OR_NOT_NEW";
     return false;
   }
@@ -538,6 +536,7 @@ StateMachine::StatusSnapshot StateEstimator::status(int64_t now_ns,
   input.fused_vx_ns = fusion_.have_velocity ? fusion_.velocity_stamp_ns : 0;
   input.fused_vx_from_wheel = fusion_.velocity_from_wheel;
   input.fused_vy_ns = fusion_.have_lateral ? fusion_.lateral_stamp_ns : 0;
+  input.vectornav_calibration_pairs = imu_input_.calibrationPairs();
   return health_.status(input);
 }
 

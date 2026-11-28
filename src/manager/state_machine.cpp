@@ -236,6 +236,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.publication_active = input.publication_active;
   out.simulation_clock_paused = input.simulation_clock_paused;
   out.committed_imu_ns = input.tracking.committed_imu_ns;
+  out.vectornav_calibration_pairs = input.vectornav_calibration_pairs;
   out.first_position_waiting = input.publication_active &&
       !hasAcceptedPosition(input.lidar_enabled, input.gnss_enabled);
   out.imu_source = input.bosch_selected ? "Bosch" :
@@ -343,11 +344,37 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   for (const auto& item : out.source_status) {
     out.source_level[item.first] = item.second == "INVALID" ? 2 :
         item.second == "PAUSED" || item.second == "NO_RX" ? 3 :
-        item.second == "STALE" ? 1 : 0;
+        item.second == "STALE" || item.second == "WARN" ? 1 : 0;
+    const auto health = out.sources.find(item.first);
+    const bool rejected = health != out.sources.end() &&
+        health->second.last_event_header_ns > 0 &&
+        health->second.last_reason != "IN_ORDER" &&
+        health->second.last_reason != "REPROPAGATED" &&
+        health->second.last_reason != "INITIALIZED" &&
+        health->second.last_reason != "RELOCALIZED" &&
+        health->second.last_reason.find("ACCEPT") == std::string::npos &&
+        health->second.last_reason != "MODE_DISABLED" &&
+        health->second.last_reason != "AUTO_REGION_DISABLED" &&
+        health->second.last_reason != "KISTLER_VX_SELECTED";
+    out.source_ros_level[item.first] =
+        (item.second == "OFF" || item.second == "STANDBY") ? 0 :
+        item.second == "NO_RX" || item.second == "PAUSED" ? 3 :
+        item.second == "STALE" ? 3 :
+        item.second == "WARN" || item.second == "INVALID" || rejected ? 2 :
+        item.second == "WAIT" ? 1 : 0;
   }
   for (const auto& item : out.receive_status) {
     out.receive_level[item.first] = item.second == "PAUSED" || item.second == "NO_RX" ? 3 :
         item.second == "STALE" ? 1 : 0;
+    const auto timeout = [](const std::string& name) {
+      if (name.rfind("IMU_", 0) == 0) return 0.10;
+      if (name == "LIDAR") return 0.25;
+      if (name == "GNSS") return 1.50;
+      if (name.find("WHEEL") != std::string::npos ||
+          name.find("KISTLER") != std::string::npos) return 0.25;
+      return 1.0;
+    };
+    out.receive_timeout_s[item.first] = timeout(item.first);
   }
   out.overall_level = out.state == TrackingState::TRACKING ? 0 :
       out.state == TrackingState::LOST ? 2 : 1;

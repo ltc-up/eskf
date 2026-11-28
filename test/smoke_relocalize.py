@@ -14,6 +14,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Imu
+from std_srvs.srv import SetBool
 
 
 DOMAIN = int(os.environ.get("ESKF_FAULT_TEST_DOMAIN", "77"))
@@ -49,6 +50,7 @@ class Probe(Node):
         self.diag_sub = self.create_subscription(DiagnosticArray, "/eskf_test/diagnostics",
                                                  lambda _: None, 10)
         self.client = self.create_client(Relocalize, "/eskf_test/relocalize")
+        self.trigger_client = self.create_client(SetBool, "/eskf_test/trigger_node")
         self.odom_seen = False
         self.last_odom_x = 0.0
         self.speed_mps = 2.0
@@ -177,6 +179,13 @@ def main():
         run_for(executor, 2.0)
         if not spin_until(executor, node.client.service_is_ready, 10.0):
             raise RuntimeError("service unavailable")
+        if not spin_until(executor, node.trigger_client.service_is_ready, 10.0):
+            raise RuntimeError("activation service unavailable")
+        activate = SetBool.Request()
+        activate.data = True
+        future = node.trigger_client.call_async(activate)
+        if not spin_until(executor, future.done, 3.0) or not future.result().success:
+            raise RuntimeError("filter activation failed before relocalization test")
         if not spin_until(executor, lambda: node.odom_seen, 5.0):
             log.flush()
             raise RuntimeError("filter did not initialize; see /tmp/i5_relocalize_fault_injection_node.log")

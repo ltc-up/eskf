@@ -99,7 +99,6 @@ public:
     int64_t pose_stamp_ns = 0;
     int64_t now_ns = 0;
     bool stationary_confirmed = false;
-    bool filter_lost = false;
     std::chrono::steady_clock::time_point steady_now{};
   };
   bool relocalize(const RelocalizationRequest& request, std::string& reason);
