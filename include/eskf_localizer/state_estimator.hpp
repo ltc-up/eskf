@@ -1,0 +1,201 @@
+#pragma once
+
+#include <deque>
+#include <string>
+#include <vector>
+#include <limits>
+
+#include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/manager/imu_input_manager.hpp"
+#include "eskf_localizer/manager/initialization_manager.hpp"
+#include "eskf_localizer/manager/sensor_mode_manager.hpp"
+#include "eskf_localizer/manager/state_machine.hpp"
+#include "eskf_localizer/manager/velocity_input_manager.hpp"
+
+namespace eskf_localizer {
+
+/** Single owner of the replay history and all non-ROS estimator managers. */
+class StateEstimator
+{
+public:
+  StateEstimator(const ImuInputManager::Config& imu_config,
+                 const ImuNoise& noise,
+                 const Eigen::Vector3d& imu_in_base,
+                 const Eigen::Vector3d& gnss_in_imu,
+                 const Eigen::Vector3d& optical_in_imu,
+                 const Eigen::Matrix3d& R_imu_optical);
+
+  Estimate current() const { return replay_.current(); }
+  ImuSample currentImu() const { return replay_.currentImu(); }
+  bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }
+  bool initialized() const { return init_.ready(); }
+  SensorModes modes() const { return modes_.get(); }
+  bool setModes(const SensorModes& modes, std::string& reason) {
+    return modes_.set(modes, reason);
+  }
+  ImuSource imuSource() const { return imu_input_.source(); }
+  int imuCalibrationPairs() const { return imu_input_.calibrationPairs(); }
+  void expectSource(const std::string& source) { health_.expectSource(source); }
+  void recordReceived(const std::string& source,
+      std::chrono::steady_clock::time_point received) {
+    health_.recordReceived(source, received);
+  }
+  void record(const std::string& source, bool accepted,
+      int64_t stamp_ns, const std::string& reason) {
+    health_.record(source, accepted, stamp_ns, reason);
+  }
+  bool observeClock(int64_t now_ns, bool use_sim_time,
+      std::chrono::steady_clock::time_point steady_now) {
+    return health_.observeClock(now_ns, use_sim_time, steady_now);
+  }
+
+  struct CompletedEvent {
+    SensorEvent event;
+    std::string source;
+    ReplayResult result;
+    Estimate current;
+    ImuSample current_imu;
+    bool fused = false;
+    bool publish_estimate = false;
+    bool fused_velocity = false;
+    bool imu_gap = false;
+  };
+  struct Submission {
+    bool accepted = false;
+    bool lidar_deferred = false;
+    std::string deferred_reason;
+    size_t pending_count = 0;
+    double max_replay_ms = 0.0;
+    std::vector<CompletedEvent> completed;
+  };
+  struct FusionCache {
+    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+    int64_t velocity_stamp_ns = 0;
+    std::chrono::steady_clock::time_point velocity_receive{};
+    bool velocity_from_wheel = false;
+    bool have_velocity = false;
+    bool have_lateral = false;
+    int64_t lateral_stamp_ns = 0;
+    double velocity_variance = 0.26;
+    int64_t lidar_stamp_ns = 0;
+    Eigen::Vector3d lidar_covariance = Eigen::Vector3d::Zero();
+    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
+  };
+  const FusionCache& fusion() const { return fusion_; }
+  const ImuSample& selectedImu() const { return last_imu_; }
+  bool haveImu() const { return have_imu_; }
+  std::chrono::steady_clock::time_point selectedImuReceive() const {
+    return last_selected_imu_steady_;
+  }
+  void updateStationaryEvidence();
+  void clearStationaryEvidence();
+  void observeGlobalInitScan(int64_t stamp_ns);
+  int64_t lastRelocalizedPose() const { return last_relocalized_pose_ns_; }
+  bool acceptInitialPose(const Eigen::Vector3d& p_base, const Eigen::Matrix3d& R,
+                         int64_t pose_stamp_ns);
+  struct RelocalizationRequest {
+    Eigen::Vector3d p_base = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    int64_t pose_stamp_ns = 0;
+    int64_t now_ns = 0;
+    bool stationary_confirmed = false;
+    bool filter_lost = false;
+    std::chrono::steady_clock::time_point steady_now{};
+  };
+  bool relocalize(const RelocalizationRequest& request, std::string& reason);
+  TrackingState trackingState(int64_t now_ns, bool active,
+                              int64_t active_elapsed_ns,
+                              double planner_traj, double planner_s) const;
+  StateMachine::StatusSnapshot status(int64_t now_ns,
+      std::chrono::steady_clock::time_point steady_now,
+      bool active, int64_t active_elapsed_ns, bool sim_paused,
+      double planner_traj, double planner_s) const;
+  StateMachine::ActivationDecision activationDecision(int64_t now_ns,
+      std::chrono::steady_clock::time_point steady_now,
+      bool active, int64_t active_elapsed_ns, bool sim_paused,
+      double planner_traj, double planner_s) const;
+  std::string gnssRejection(const GnssMeasurement& sample,
+                            double planner_traj, double planner_s) const;
+  /** Submit one Header-time event and retry bounded deferred work after a committed IMU. */
+  Submission submit(const SensorEvent& event, const std::string& source);
+  Submission retryDeferredAfterImu();
+  uint64_t nextEventId() { return next_id_++; }
+  struct VelocityReports {
+    std::vector<Submission> reports;
+    bool wheel_suppressed_by_kistler = false;
+    bool should_drain = false;
+  };
+  double wheelSpeedAt(int64_t stamp_ns) const {
+    return velocity_input_.wheelSpeedAt(stamp_ns);
+  }
+  VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
+  VelocityReports processWheel(const WheelVelocityMeasurement& sample,
+                               bool kistler_good, bool native_wheel);
+  void observeLegacyWheelRaw(uint64_t source_stamp_ns, double left_rad_s,
+                             std::chrono::steady_clock::time_point received);
+  VelocityReports processLegacyWheel(const WheelVelocityMeasurement& sample,
+      bool frame_valid, bool kistler_good,
+      std::chrono::steady_clock::time_point received);
+  VelocityReports drainVelocity(int64_t now_ns);
+  struct ImuStep {
+    ImuSample selected;
+    bool initialized_now = false;
+    bool processed = false;
+    std::vector<Submission> submissions;
+  };
+  ImuSelection selectImuSource(const ImuSample& sample, bool bosch);
+  ImuStep processSelectedImu(const ImuSample& selected);
+  struct RawMotionDecision {
+    bool velocity_valid = false;
+    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+    double variance = 0.0;
+  };
+  RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
+  /** Start the replay epoch exactly once after a pose and a selected IMU exist. */
+  bool initializeIfReady();
+
+private:
+  DelayedReplay replay_;
+  ImuInputManager imu_input_;
+  VelocityInputManager velocity_input_;
+  InitializationManager init_;
+  SensorModeManager modes_;
+  StateMachine health_;
+  FusionCache fusion_;
+  Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
+  uint64_t next_id_ = 1;
+  ImuSample last_imu_;
+  bool have_imu_ = false;
+  std::chrono::steady_clock::time_point last_selected_imu_steady_{};
+  int64_t stationary_since_ns_ = 0;
+  int64_t stationary_evidence_ns_ = 0;
+  int64_t last_relocalized_pose_ns_ = 0;
+  int64_t last_global_init_scan_ns_ = 0;
+  int64_t last_used_global_init_scan_ns_ = 0;
+  uint64_t latest_legacy_raw_wheel_ns_ = 0;
+  uint64_t last_legacy_fused_raw_wheel_ns_ = 0;
+  int64_t last_legacy_wheel_output_ns_ = 0;
+  bool legacy_raw_wheel_valid_ = false;
+  std::chrono::steady_clock::time_point last_legacy_raw_wheel_steady_{};
+  struct PendingObservation {
+    SensorEvent event;
+    std::string source;
+    int64_t last_retry_frontier_ns = 0;
+  };
+  std::deque<PendingObservation> pending_observations_;
+  void retryPending(Submission& result);
+  void resetFusionCache();
+  void invalidateWheelVelocity();
+  void clearLateral() { fusion_.have_lateral = false; }
+  void selectImu(const ImuSample& sample,
+                 std::chrono::steady_clock::time_point received);
+  void restoreSelectedImu(const ImuSample& sample, bool had_imu);
+  void dispatchVelocity(const VelocitySelection& selection, VelocityReports& reports);
+  bool gnssEnabled(double planner_traj, double planner_s) const;
+  StateMachine::TrackingInputs trackingInputs(int64_t now_ns, bool active,
+      int64_t active_elapsed_ns, double planner_traj, double planner_s) const;
+  void complete(Submission& report, const SensorEvent& event,
+                const std::string& source, const ReplayResult& result);
+};
+
+} // namespace eskf_localizer

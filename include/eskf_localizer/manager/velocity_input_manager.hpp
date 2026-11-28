@@ -1,0 +1,51 @@
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <limits>
+#include <optional>
+#include <variant>
+#include <vector>
+
+#include "eskf_localizer/measurements/optical_velocity.hpp"
+#include "eskf_localizer/measurements/wheel_velocity.hpp"
+
+namespace eskf_localizer {
+
+using SelectedVelocity = std::variant<OpticalVelocityMeasurement, WheelVelocityMeasurement>;
+
+struct VelocitySelection
+{
+  std::vector<SelectedVelocity> events;
+  bool wheel_suppressed_by_kistler = false;
+};
+
+/** Sensor-time arbitration only; Replay remains the sole authority for fusion. */
+class VelocityInputManager
+{
+public:
+  static constexpr int64_t kWindowNs = 100000000LL;
+  static constexpr double kKistlerLowSpeedMps = 1.0;
+
+  void reset();
+  double wheelSpeedAt(int64_t stamp_ns) const;
+  VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
+  VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
+                                bool kistler_good, bool native_wheel);
+  VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
+
+  int64_t lastKistlerStamp() const { return last_kistler_ns_; }
+  int64_t lastWheelStamp() const { return last_wheel_ns_; }
+  double lastWheelSpeed() const { return last_wheel_speed_m_s_; }
+
+private:
+  int64_t last_kistler_ns_ = 0;
+  int64_t last_wheel_ns_ = 0;
+  int64_t last_wheel_selected_ns_ = 0;
+  double last_kistler_vx_ = 0.0;
+  double last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
+  std::deque<OpticalVelocityMeasurement> pending_optical_x_;
+  std::optional<WheelVelocityMeasurement> pending_wheel_;
+};
+
+} // namespace eskf_localizer

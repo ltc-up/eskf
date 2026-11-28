@@ -2,7 +2,7 @@
 
 #include <Eigen/Cholesky>
 
-#include "eskf_localizer/core/covariance.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
 
 namespace eskf_localizer {
 

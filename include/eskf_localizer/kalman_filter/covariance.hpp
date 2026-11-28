@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "eskf_localizer/core/eskf_state.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 
 namespace eskf_localizer {
 /** @brief Check symmetry, finiteness and positive definiteness of 15 x 15 P. */

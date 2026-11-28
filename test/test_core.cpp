@@ -1,8 +1,9 @@
 #include <gtest/gtest.h>
 
-#include "eskf_localizer/core/covariance.hpp"
-#include "eskf_localizer/core/delayed_replay.hpp"
-#include "eskf_localizer/manager/health_monitor.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/manager/state_machine.hpp"
+#include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
 
 using namespace eskf_localizer;
@@ -54,7 +55,7 @@ TEST(Initialization, ExplicitPoseReplacementStartsFreshNominalState)
 
 TEST(Health, ResetClearsFreshnessButKeepsLifetimeCounters)
 {
-  HealthMonitor health;
+  StateMachine health;
   health.record("LIDAR", true, 1000000000LL, "ACCEPT");
   health.record("LIDAR", false, 1010000000LL, "NIS_GATE");
   ASSERT_EQ(health.state(1010000000LL, true), TrackingState::TRACKING);
@@ -64,6 +65,83 @@ TEST(Health, ResetClearsFreshnessButKeepsLifetimeCounters)
   EXPECT_EQ(lidar.accepted, 1U);
   EXPECT_EQ(lidar.rejected, 1U);
   EXPECT_EQ(lidar.last_good_ns, 0LL);
+}
+
+TEST(StateMachine, SeparatesPositionImuAndCommittedVelocityHealth)
+{
+  StateMachine machine;
+  StateMachine::TrackingInputs input;
+  input.now_ns = 5000000000LL;
+  input.initialized = true;
+  input.active = true;
+  input.committed_imu_ns = input.now_ns;
+  machine.record("LIDAR", true, input.now_ns, "ACCEPT");
+  machine.record("WHEEL_VX", true, input.now_ns, "ACCEPT");
+  EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
+  input.both_imu_unavailable = true;
+  EXPECT_EQ(machine.trackingState(input), TrackingState::DEGRADED);
+  input.both_imu_unavailable = false;
+  input.now_ns += 3100000000LL;
+  EXPECT_EQ(machine.trackingState(input), TrackingState::LOST);
+  machine.record("LIDAR", true, input.now_ns, "ACCEPT");
+  machine.record("WHEEL_VX", true, input.now_ns, "ACCEPT");
+  input.committed_imu_ns = input.now_ns;
+  EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
+}
+
+TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
+{
+  VelocityInputManager manager;
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = 1000000000LL;
+  optical.xy = Eigen::Vector2d(2.0, 0.3);
+  optical.use_x = true;
+  optical.use_y = true;
+  auto selected = manager.ingestOptical(optical);
+  ASSERT_EQ(selected.events.size(), 1U);
+  const auto& both = std::get<OpticalVelocityMeasurement>(selected.events.front());
+  EXPECT_TRUE(both.use_x);
+  EXPECT_TRUE(both.use_y);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = optical.stamp_ns + 10000000LL;
+  wheel.speed_m_s = 2.1;
+  selected = manager.ingestWheel(wheel, true, true);
+  EXPECT_TRUE(selected.wheel_suppressed_by_kistler);
+  EXPECT_TRUE(selected.events.empty());
+
+  optical.stamp_ns += 20000000LL;
+  optical.xy.x() = 0.5;
+  selected = manager.ingestOptical(optical);
+  ASSERT_EQ(selected.events.size(), 1U);
+  const auto& lateral = std::get<OpticalVelocityMeasurement>(selected.events.front());
+  EXPECT_FALSE(lateral.use_x);
+  EXPECT_TRUE(lateral.use_y);
+  wheel.stamp_ns = optical.stamp_ns + 10000000LL;
+  selected = manager.ingestWheel(wheel, true, true);
+  ASSERT_EQ(selected.events.size(), 1U);
+  EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
+  EXPECT_TRUE(manager.drain(wheel.stamp_ns + 100000000LL, true, true).events.empty());
+}
+
+TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
+{
+  VelocityInputManager manager;
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = 1000000000LL;
+  optical.xy = Eigen::Vector2d(0.4, 0.1);
+  manager.ingestOptical(optical);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = optical.stamp_ns - 150000000LL;
+  wheel.speed_m_s = 0.5;
+  auto selected = manager.ingestWheel(wheel, true, false);
+  EXPECT_TRUE(selected.events.empty());
+  EXPECT_TRUE(manager.drain(wheel.stamp_ns + 99000000LL, true, true).events.empty());
+  selected = manager.drain(wheel.stamp_ns + 100000000LL, true, true);
+  ASSERT_EQ(selected.events.size(), 1U);
+  EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
+  manager.reset();
+  EXPECT_EQ(manager.lastWheelStamp(), 0LL);
+  EXPECT_TRUE(manager.drain(wheel.stamp_ns + 200000000LL, true, true).events.empty());
 }
 TEST(Measurements, IndependentJacobians)
 {
@@ -153,7 +231,7 @@ TEST(Replay, DelayedAndDuplicate)
   EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
 }
 
-TEST(Replay, GnssPreviewUsesHistoricalCovarianceWithoutCommit)
+TEST(Replay, HistoricalQueryDoesNotCommit)
 {
   Estimate e;
   e.x.stamp_ns = 1000000000LL;
@@ -170,18 +248,11 @@ TEST(Replay, GnssPreviewUsesHistoricalCovarianceWithoutCommit)
     ASSERT_TRUE(replay.ingest({imu.stamp_ns, static_cast<uint64_t>(i), imu}).accepted);
   }
   const auto before = replay.current();
-  GnssMeasurement gps;
-  gps.stamp_ns = 1015000000LL;
-  gps.fix_valid = true;
-  gps.position_map = Eigen::Vector3d(1.2, -0.1, 0.0);
-  gps.covariance = Eigen::Matrix2d::Identity() * 0.04;
-  const auto preview = replay.previewGnss(gps.stamp_ns, gps);
-  ASSERT_TRUE(preview.accepted);
-  ASSERT_EQ(preview.update.innovation.size(), 2);
-  EXPECT_NEAR(preview.update.innovation_covariance(0, 0),
-              preview.update.projected_state_covariance(0, 0) + gps.covariance(0, 0), 1e-12);
-  EXPECT_NEAR(preview.update.innovation_covariance(1, 1),
-              preview.update.projected_state_covariance(1, 1) + gps.covariance(1, 1), 1e-12);
+  Estimate historical;
+  ASSERT_TRUE(replay.at(1015000000LL, historical));
+  EXPECT_EQ(historical.x.stamp_ns, 1015000000LL);
+  EXPECT_LT(historical.x.stamp_ns, before.x.stamp_ns);
+  EXPECT_TRUE(historical.P.allFinite());
   EXPECT_NEAR((replay.current().x.p - before.x.p).norm(), 0.0, 1e-12);
   EXPECT_NEAR((replay.current().P - before.P).norm(), 0.0, 1e-12);
   EXPECT_EQ(replay.current().x.stamp_ns, before.x.stamp_ns);
@@ -341,7 +412,7 @@ TEST(Modes, AutoIsRoadSegmentAndHealth)
 }
 TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
 {
-  HealthMonitor h;
+  StateMachine h;
   h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
   for (int64_t t = 1010000000LL; t <= 5000000000LL; t += 10000000LL) {
     h.record("IMU", true, t, "IN_ORDER");
@@ -355,7 +426,7 @@ TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
 }
 TEST(Health, FirstPositionTimeoutStartsOnlyAfterActivation)
 {
-  HealthMonitor h;
+  StateMachine h;
   EXPECT_EQ(h.state(5000000000LL, true, true, false, false, 9000000000LL),
             TrackingState::INITIALIZED);
   EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 1500000000LL),
@@ -368,14 +439,14 @@ TEST(Health, FirstPositionTimeoutStartsOnlyAfterActivation)
 }
 TEST(Health, SmallFutureHeaderLeadDoesNotFlipFreshPositionToDegraded)
 {
-  HealthMonitor h;
+  StateMachine h;
   h.record("LIDAR", true, 5010000000LL, "LIDAR:ACCEPT");
   EXPECT_EQ(h.state(5000000000LL, true, true, false), TrackingState::TRACKING);
   EXPECT_EQ(h.state(4980000000LL, true, true, false), TrackingState::DEGRADED);
 }
 TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
 {
-  HealthMonitor h;
+  StateMachine h;
   h.expectSource("LIDAR");
   const auto before = std::chrono::steady_clock::now();
   h.recordReceived("LIDAR", before);
@@ -386,7 +457,7 @@ TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
 }
 TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
 {
-  HealthMonitor h;
+  StateMachine h;
   h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
   h.record("WHEEL_VX", true, 2000000000LL, "ACCEPT");
   h.record("KISTLER_VY", true, 3000000000LL, "ACCEPT");

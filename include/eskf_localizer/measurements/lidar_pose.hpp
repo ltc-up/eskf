@@ -1,6 +1,6 @@
 #pragma once
 
-#include "eskf_localizer/core/eskf_filter.hpp"
+#include "eskf_localizer/kalman_filter/eskf_filter.hpp"
 
 namespace eskf_localizer {
 /** @brief 6D `map -> base_link` matcher observation at its scan Header time. */

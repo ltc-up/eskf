@@ -11,7 +11,7 @@ From the `auto-eagle` root:
 ```bash
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
-colcon build --packages-select eskf_localizer --symlink-install
+colcon build --packages-select eskf_localizer --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ros2 launch eskf_localizer eskf_localizer.launch.py
 ```
@@ -26,34 +26,34 @@ activation. The ESKF never broadcasts dynamic `map -> base_link`;
 
 ## Architecture
 
-- `core/`: Eigen-only state `[p,v,R,bg,ba]`, right perturbation
-  `[dp,dv,dtheta,dbg,dba]`, midpoint IMU propagation, full 15×15 covariance,
-  Joseph update, SO(3) reset, 500 ms delayed replay and historical query.
-- `measurements/`: independent 6D LiDAR, 3D GNSS, Kistler vx/vy and Wheel vx
-  residuals, Jacobians, covariance and gates.
-- `adapters/`: ROS message conversion, multi-source IMU selection, raw velocity
-  validation, TF/YAML extrinsics and compatible ROS output.
-- `manager/`: initialization, runtime sensor modes, source event health and a lightweight receive watchdog.
-- `eskf_node`: subscriptions, services, event scheduling and publication.
+- `kalman_filter/`: Eigen-only 15D state, IMU propagation, covariance and Joseph update.
+- `measurements/`: LiDAR, GNSS, Kistler and Wheel residuals, covariances and gates.
+- `delayed_replay`: Header-time event ordering, retained history, delayed updates and atomic replay.
+- `adapters/`: ROS message conversion, static extrinsics, validation and compatible ROS output.
+- `manager/imu_input_manager`: Bosch primary / VectorNav backup selection, causal FIR and overlap calibration.
+- `manager/velocity_input_manager`: sensor-time Kistler/Wheel vx arbitration and independent Kistler vy selection; only Replay decides actual fusion.
+- `manager/state_machine`: the single receive, Header freshness, activation, clock pause, source and aggregate health decision point.
+- `manager/initialization_manager` and `sensor_mode_manager`: initial pose lifecycle and runtime sensor modes.
+- `state_estimator`: owns all non-ROS managers and the sole Replay instance; initializes, relocates, selects IMU and velocity inputs, commits Header-time events, retries deferred updates and provides consistent state snapshots.
+- `diagnostics`: reads those snapshots, publishes `/eskf_state` and `/diagnostics`, and prints two color-coded one-second summaries after the filter lock is released.
+- `eskf_node`: ROS parameters, subscriptions, services, bounded receive/compute queue, message adapters and compatible outputs.
 
-The Phase I3 refactor does not alter core state order, propagation/Joseph/reset
-formulas, noise, LiDAR R/gates or G2 velocity observation variance. A non-IMU
-observation that arrives before the IMU history needed for its Header time is
-held and retried after later IMU samples; the same observation is counted at
-most once. The core rejects propagation intervals above 25 ms rather than
-inventing missing IMU data. During a complete outage the node reports
-degraded/lost tracking; it never refreshes a stale pose by changing its time.
-Receive age uses a monotonic clock at the subscription boundary; Header
-freshness remains on sensor/ROS time, while content validity, fusion acceptance
-and compute-queue wait are reported independently. During an intentional rosbag
-pause, receive diagnostics will age into `RECEIVE_TIMEOUT` on wall time even
-though `/clock` and Header-based filter health remain paused. This receive
-watchdog is diagnostic only and does not change source arbitration, estimator
-health or scheduling. After
-formal activation, failure to accept the first enabled position observation
-changes state to DEGRADED after 1 s and LOST after 3 s. Before activation,
-manual initialization may wait without a timeout. A later accepted position
-observation recovers through the existing health logic.
+The ESKF state order, propagation/Joseph/reset formulas, noise, LiDAR R/gates,
+velocity observation variance and 100 ms arbitration window are unchanged.
+A non-IMU observation arriving before its Header-time IMU history is held and
+retried; Replay rejects duplicates and does not commit a partial long-gap
+propagation. The estimator does not synthesize missing IMU timestamps.
+
+Receive age uses a monotonic clock at the subscription boundary. Header
+freshness, content validity, source selection and Replay acceptance are
+reported independently. During an intentional rosbag pause, receive timeouts
+may appear while simulated-time filter health remains paused. Before manual
+activation, the first position update may wait indefinitely; after activation,
+missing position updates cause DEGRADED after 1 s and LOST after 3 s.
+Diagnostics uses ROS logging and its file path rather than importing the NDT
+logger's PCL/OpenMP dependencies. Its color tags and throttled warning pattern
+follow the existing NDT console convention. Source and state transitions print
+on change; the health and actual-fusion summaries print once per second.
 
 ## Sensor inputs
 
@@ -126,9 +126,9 @@ timeout and checks success; a rejected activation stops the remaining steps.
 The ESKF node owns closed-loop and health monitoring. It logs only changes in
 receive timeout/recovery, source validity, selected source and overall state;
 Foxglove `/diagnostics` contains the detailed ages, fusion counts and reasons.
-Operators confirm continuing localization from node logs and Foxglove. Research
-matrix and per-event traces are opt-in via `I6_TRACE_STATE`, `I6_TRACE_GNSS`
-and `I6_TRACE_LIDAR`; production leaves them disabled. The independent
+Operators confirm continuing localization from node logs and Foxglove.
+The one-second health and fusion summaries report selected and actually fused
+sources; `Rxy_yaw` means x, y and yaw measurement variance. The independent
 prediction remains available after initialization; formal Odometry, Twist
 and acceleration remain trigger-gated.
 
@@ -139,7 +139,9 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 
 ## Validation status
 
-The current Release build and all 26 Core/Adapter unit tests passed. A 60 s
+A Release build and the current Core/Adapter/StateMachine/VelocityInputManager
+tests pass. This result covers module behavior; it does not certify a new full
+Loop44 regression. The following I5 replay results are historical baselines: A 60 s
 Loop44 raw-bag test in ROS Domain 1 completed global initialization, activated
 from `INITIALIZED`, accepted NDT updates, reached `TRACKING`, switched
 `/base_observer_node`, and stopped `global_init`. It fused 1,054 LiDAR updates

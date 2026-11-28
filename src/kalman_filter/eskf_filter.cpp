@@ -1,7 +1,7 @@
 #include <Eigen/Cholesky>
 
-#include "eskf_localizer/core/eskf_filter.hpp"
-#include "eskf_localizer/core/covariance.hpp"
+#include "eskf_localizer/kalman_filter/eskf_filter.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
 
 namespace eskf_localizer {
 namespace {

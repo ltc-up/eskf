@@ -1,0 +1,371 @@
+#include <algorithm>
+#include <limits>
+
+#include "eskf_localizer/manager/state_machine.hpp"
+
+namespace eskf_localizer {
+
+const char* trackingStateName(TrackingState state)
+{
+  switch (state) {
+    case TrackingState::UNINITIALIZED: return "UNINITIALIZED";
+    case TrackingState::WAITING_IMU: return "WAITING_IMU";
+    case TrackingState::INITIALIZED: return "INITIALIZED";
+    case TrackingState::TRACKING: return "TRACKING";
+    case TrackingState::DEGRADED: return "DEGRADED";
+    case TrackingState::LOST: return "LOST";
+  }
+  return "UNKNOWN";
+}
+
+namespace {
+constexpr int64_t kObservationDegradedAfterNs = 1000000000LL;
+constexpr int64_t kObservationLostAfterNs = 3000000000LL;
+constexpr int64_t kFirstPositionDegradedAfterNs = 1000000000LL;
+constexpr int64_t kFirstPositionLostAfterNs = 3000000000LL;
+constexpr int64_t kHeaderFutureToleranceNs = 25000000LL;
+} // namespace
+
+bool StateMachine::observeClock(int64_t now_ns, bool use_sim_time,
+                                std::chrono::steady_clock::time_point steady_now)
+{
+  if (!use_sim_time || now_ns <= 0) {
+    last_clock_ros_ns_ = 0;
+    last_clock_advance_steady_ = {};
+    simulation_clock_paused_ = false;
+  } else if (last_clock_ros_ns_ == 0 || now_ns != last_clock_ros_ns_) {
+    last_clock_ros_ns_ = now_ns;
+    last_clock_advance_steady_ = steady_now;
+    simulation_clock_paused_ = false;
+  } else if (last_clock_advance_steady_.time_since_epoch().count() > 0) {
+    simulation_clock_paused_ = steady_now - last_clock_advance_steady_ >=
+        std::chrono::milliseconds(200);
+  }
+  return simulation_clock_paused_;
+}
+
+StateMachine::ActivationDecision StateMachine::activation(
+    const ActivationInputs& input, std::chrono::steady_clock::time_point steady_now) const
+{
+  ActivationDecision decision;
+  decision.state = input.state;
+  decision.simulation_clock_paused = input.simulation_clock_paused;
+  decision.filter_valid = input.filter_valid;
+  const int64_t imu_age_ns = input.selected_imu_ns > 0
+      ? input.now_ns - input.selected_imu_ns : std::numeric_limits<int64_t>::max();
+  const bool imu_header_fresh = imu_age_ns >= -25000000LL && imu_age_ns <= 100000000LL;
+  const bool imu_steady_fresh = input.selected_imu_receive.time_since_epoch().count() > 0 &&
+      steady_now - input.selected_imu_receive <= std::chrono::milliseconds(100);
+  decision.imu_fresh = input.have_imu && input.imu_values_finite &&
+      (imu_steady_fresh || (input.simulation_clock_paused && imu_header_fresh));
+  const auto fused_velocity_fresh = [this, &input](const char* name, bool enabled) {
+    if (!enabled) return false;
+    const auto it = sources_.find(name);
+    return it != sources_.end() && it->second.last_good_ns > 0 &&
+        input.now_ns - it->second.last_good_ns >= -25000000LL &&
+        input.now_ns - it->second.last_good_ns <= 100000000LL;
+  };
+  decision.velocity_fresh = fused_velocity_fresh("KISTLER_VX", input.use_kistler) ||
+      fused_velocity_fresh("WHEEL_VX", input.use_wheel);
+  decision.allowed = input.initialized && decision.imu_fresh && decision.velocity_fresh &&
+      decision.filter_valid && (input.state == TrackingState::INITIALIZED ||
+                                input.state == TrackingState::TRACKING);
+  return decision;
+}
+
+/**
+ * @brief Update counters and last-good time for one named event source.
+ * @param source Sensor or aggregate diagnostic channel.
+ * @param accepted Whether the event passed validity, gating and update checks.
+ * @param t Sensor Header timestamp in nanoseconds; used for freshness decisions.
+ * @param reason Final event result retained for diagnostics.
+ */
+void StateMachine::record(const std::string& source,
+                           bool accepted,
+                           int64_t t,
+                           const std::string& reason)
+{
+  auto& h = sources_[source];
+  h.last_event_header_ns = std::max(h.last_event_header_ns, t);
+  if (accepted) {
+    ++h.accepted;
+    h.last_good_ns = std::max(h.last_good_ns, t);
+    // Initialization is a prior, not a fused observation. Delayed replay can
+    // commit an older observation after a newer one, so freshness is monotonic.
+    if (source == "LIDAR" || source == "GNSS") {
+      last_observation_ns_ = std::max(last_observation_ns_, t);
+    }
+  } else {
+    ++h.rejected;
+  }
+  h.last_reason = reason;
+}
+
+void StateMachine::recordReceived(const std::string& source,
+                                   std::chrono::steady_clock::time_point received)
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  auto& h = received_[source];
+  h.last_receive = received;
+  ++h.received;
+}
+
+void StateMachine::expectSource(const std::string& source)
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  received_.try_emplace(source);
+}
+
+std::map<std::string, ReceiveHealth> StateMachine::receiveSnapshot() const
+{
+  std::lock_guard<std::mutex> lock(receive_mutex_);
+  return received_;
+}
+
+bool StateMachine::hasAcceptedPosition(bool use_lidar_pose, bool use_gnss) const
+{
+  return (use_lidar_pose && sources_.count("LIDAR") && sources_.at("LIDAR").last_good_ns > 0) ||
+         (use_gnss && sources_.count("GNSS") && sources_.at("GNSS").last_good_ns > 0);
+}
+
+/** @brief Keep diagnostic totals but prevent pre-reset observations implying TRACKING. */
+void StateMachine::resetFreshness()
+{
+  last_observation_ns_ = 0;
+  for (auto& item : sources_) {
+    item.second.last_good_ns = 0;
+    item.second.last_reason = "FILTER_RESET_WAITING_FOR_OBSERVATION";
+  }
+}
+
+/**
+ * @brief Derive filter health from initialization and accepted observation age.
+ * @param now Current ROS clock time in nanoseconds.
+ * @param initialized Whether a valid initial pose and IMU sample are available.
+ * @return UNINITIALIZED, INITIALIZED, TRACKING, DEGRADED or LOST.
+ */
+TrackingState StateMachine::state(int64_t now, bool initialized,
+                                   bool use_lidar_pose, bool use_gnss,
+                                   bool active, int64_t active_elapsed_ns) const
+{
+  if (!initialized) {
+    return TrackingState::UNINITIALIZED;
+  }
+  const auto fresh = [this, now](const char* key) {
+    const auto it = sources_.find(key);
+    return it != sources_.end() && it->second.last_good_ns > 0 &&
+           now - it->second.last_good_ns >= -kHeaderFutureToleranceNs;
+  };
+  const bool lidar_fresh = fresh("LIDAR") && now - sources_.at("LIDAR").last_good_ns <=
+                                                  kObservationLostAfterNs;
+  const bool gnss_fresh = fresh("GNSS") && now - sources_.at("GNSS").last_good_ns <=
+                                                 kObservationLostAfterNs;
+  const bool position_fresh = (use_lidar_pose && lidar_fresh) || (use_gnss && gnss_fresh);
+  const bool required_source_seen =
+      (use_lidar_pose && sources_.count("LIDAR") && sources_.at("LIDAR").last_good_ns > 0) ||
+      (use_gnss && sources_.count("GNSS") && sources_.at("GNSS").last_good_ns > 0);
+  if (!required_source_seen) {
+    // Manual initialization may wait without a timeout before activation. Once
+    // activated, however, the filter must acquire its first position update.
+    if (active && active_elapsed_ns >= kFirstPositionLostAfterNs) return TrackingState::LOST;
+    if (active && active_elapsed_ns >= kFirstPositionDegradedAfterNs)
+      return TrackingState::DEGRADED;
+    return TrackingState::INITIALIZED;
+  }
+  if (!position_fresh || !last_observation_ns_) {
+    int64_t latest_required_ns = 0;
+    if (use_lidar_pose && sources_.count("LIDAR"))
+      latest_required_ns = std::max(latest_required_ns, sources_.at("LIDAR").last_good_ns);
+    if (use_gnss && sources_.count("GNSS"))
+      latest_required_ns = std::max(latest_required_ns, sources_.at("GNSS").last_good_ns);
+    const int64_t age = std::max<int64_t>(0, now - latest_required_ns);
+    return age > kObservationLostAfterNs ? TrackingState::LOST : TrackingState::DEGRADED;
+  }
+  // These are the existing health timeout boundaries, not estimator dynamics.
+  if (now - last_observation_ns_ > kObservationLostAfterNs) {
+    return TrackingState::LOST;
+  }
+  if (now - last_observation_ns_ > kObservationDegradedAfterNs) {
+    return TrackingState::DEGRADED;
+  }
+  return TrackingState::TRACKING;
+}
+TrackingState StateMachine::trackingState(const TrackingInputs& input) const
+{
+  const auto severity = [](TrackingState value) {
+    switch (value) {
+      case TrackingState::UNINITIALIZED: return 5;
+      case TrackingState::WAITING_IMU: return 4;
+      case TrackingState::LOST: return 3;
+      case TrackingState::DEGRADED: return 2;
+      case TrackingState::INITIALIZED: return 1;
+      case TrackingState::TRACKING: return 0;
+    }
+    return 5;
+  };
+  const auto observation = state(input.now_ns, input.initialized,
+      input.use_lidar_pose, input.use_gnss, input.active, input.active_elapsed_ns);
+  if (!input.initialized) return observation;
+
+  constexpr int64_t kImuLostAfterNs = 3000000000LL;
+  constexpr int64_t kImuDegradedAfterNs = 100000000LL;
+  constexpr int64_t kVelocityWindowNs = 100000000LL;
+  TrackingState propagation = TrackingState::TRACKING;
+  if (input.committed_imu_ns <= 0 ||
+      input.now_ns - input.committed_imu_ns > kImuLostAfterNs) {
+    propagation = TrackingState::LOST;
+  } else if (input.both_imu_unavailable ||
+             input.now_ns - input.committed_imu_ns > kImuDegradedAfterNs) {
+    propagation = TrackingState::DEGRADED;
+  }
+  const auto fresh = [this, &input](const char* key) {
+    const auto it = sources_.find(key);
+    return it != sources_.end() && it->second.last_good_ns > 0 &&
+        input.now_ns - it->second.last_good_ns >= -25000000LL &&
+        input.now_ns - it->second.last_good_ns <= kVelocityWindowNs;
+  };
+  TrackingState velocity = TrackingState::TRACKING;
+  if (!fresh("KISTLER_VX") && !fresh("WHEEL_VX")) {
+    const auto age = [this, &input](const char* key) {
+      const auto it = sources_.find(key);
+      return it == sources_.end() || it->second.last_good_ns <= 0
+          ? std::numeric_limits<int64_t>::max()
+          : std::max<int64_t>(0, input.now_ns - it->second.last_good_ns);
+    };
+    velocity = std::min(age("KISTLER_VX"), age("WHEEL_VX")) > kImuLostAfterNs
+        ? TrackingState::LOST : TrackingState::DEGRADED;
+  }
+  auto aggregate = observation;
+  if (severity(propagation) > severity(aggregate)) aggregate = propagation;
+  if (severity(velocity) > severity(aggregate)) aggregate = velocity;
+  return aggregate;
+}
+
+StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) const
+{
+  StatusSnapshot out;
+  out.steady_now = input.steady_now;
+  out.state = trackingState(input.tracking);
+  out.initialized = input.tracking.initialized;
+  out.publication_active = input.publication_active;
+  out.simulation_clock_paused = input.simulation_clock_paused;
+  out.committed_imu_ns = input.tracking.committed_imu_ns;
+  out.first_position_waiting = input.publication_active &&
+      !hasAcceptedPosition(input.lidar_enabled, input.gnss_enabled);
+  out.imu_source = input.bosch_selected ? "Bosch" :
+      input.vectornav_selected ? "VectorNav" : "none";
+  out.sources = sources_;
+  out.receives = receiveSnapshot();
+  const auto accepted_fresh = [this, &input](const char* name, int64_t max_age_ns) {
+    const auto it = sources_.find(name);
+    if (it == sources_.end() || it->second.last_good_ns <= 0) return false;
+    const auto age = input.tracking.now_ns - it->second.last_good_ns;
+    return age >= -25000000LL && age <= max_age_ns;
+  };
+  out.imu_fresh = accepted_fresh("IMU", 25000000LL);
+  out.lidar_fresh = input.lidar_enabled && accepted_fresh("LIDAR", 3000000000LL);
+  const bool position_fresh = out.lidar_fresh ||
+      (input.gnss_enabled && accepted_fresh("GNSS", 3000000000LL));
+  out.vy_fresh = input.kistler_enabled && accepted_fresh("KISTLER_VY", 100000000LL);
+  const auto vx_age = input.tracking.now_ns - input.fused_vx_ns;
+  const bool vx_fresh = input.fused_vx_ns > 0 && vx_age >= -25000000LL &&
+      vx_age <= 100000000LL;
+  out.vx_source = vx_fresh ? (input.fused_vx_from_wheel ? "Wheel" : "Kistler") : "none";
+  const auto vy_age = input.tracking.now_ns - input.fused_vy_ns;
+  out.vy_source = input.kistler_enabled && input.fused_vy_ns > 0 &&
+      vy_age >= -25000000LL && vy_age <= 100000000LL ? "Kistler" : "none";
+  out.sensor_message = input.simulation_clock_paused ? "SIM_CLOCK_PAUSED"
+      : !out.imu_fresh ? "IMU_UNAVAILABLE"
+      : !input.lidar_enabled && !input.gnss_enabled ? "POSITION_DISABLED"
+      : !position_fresh ? (input.lidar_enabled ? "LIDAR_POSITION_STALE" : "GNSS_POSITION_STALE")
+      : out.vx_source == "none" ? "VELOCITY_UNAVAILABLE"
+      : !out.vy_fresh ? "LATERAL_VELOCITY_UNAVAILABLE" : "SENSORS_AVAILABLE";
+  const auto timeout = [](const std::string& name) {
+    if (name.rfind("IMU_", 0) == 0) return 0.10;
+    if (name == "LIDAR") return 0.25;
+    if (name == "GNSS") return 1.50;
+    if (name.find("WHEEL") != std::string::npos ||
+        name.find("KISTLER") != std::string::npos) return 0.25;
+    return 1.0;
+  };
+  for (const auto& item : out.receives) {
+    const auto age = item.second.received == 0 ? std::numeric_limits<double>::infinity()
+        : std::chrono::duration<double>(input.steady_now - item.second.last_receive).count();
+    out.receive_status[item.first] = input.simulation_clock_paused ? "PAUSED"
+        : item.second.received == 0 ? "NO_RX"
+        : age > timeout(item.first) ? "STALE" : "RX";
+  }
+  const auto receive_state = [&out](const std::string& name) {
+    const auto it = out.receive_status.find(name);
+    return it == out.receive_status.end() ? std::string("NO_RX") : it->second;
+  };
+  const auto source_state = [&](const char* name, bool enabled, bool selected,
+                                bool standby, int64_t fresh_ns) {
+    if (!enabled) return std::string("OFF");
+    if (input.simulation_clock_paused) return std::string("PAUSED");
+    const auto reception = receive_state(name);
+    if (reception != "RX") return reception;
+    if (selected) return std::string("ACTIVE");
+    const auto it = sources_.find(name);
+    if (it == sources_.end() || it->second.last_event_header_ns <= 0)
+      return standby ? std::string("STANDBY") : std::string("WAIT");
+    const auto& reason = it->second.last_reason;
+    if (reason == "MODE_DISABLED" || reason == "AUTO_REGION_DISABLED") return std::string("OFF");
+    if (reason == "KISTLER_VX_SELECTED") return std::string("STANDBY");
+    if (reason.find("INVALID") != std::string::npos ||
+        reason.find("MISMATCH") != std::string::npos ||
+        reason.find("REJECT") != std::string::npos ||
+        reason.find("FRAME") != std::string::npos ||
+        reason.find("NAN") != std::string::npos) return std::string("INVALID");
+    if (standby) return std::string("STANDBY");
+    if (it->second.last_good_ns <= 0) return std::string("WAIT");
+    const auto age = input.tracking.now_ns - it->second.last_good_ns;
+    return age <= fresh_ns ? std::string("WAIT")
+        : age <= 3000000000LL ? std::string("WARN") : std::string("STALE");
+  };
+  out.source_status["IMU_BOSCH"] = source_state("IMU_BOSCH", true,
+      input.bosch_selected, true, 25000000LL);
+  out.source_status["IMU_VECTORNAV"] = source_state("IMU_VECTORNAV", true,
+      input.vectornav_selected, true, 25000000LL);
+  out.source_status["KISTLER"] = source_state("KISTLER", input.kistler_enabled,
+      out.vx_source == "Kistler" || out.vy_source == "Kistler", true, 100000000LL);
+  out.source_status["WHEEL"] = source_state("WHEEL", input.wheel_enabled,
+      out.vx_source == "Wheel", true, 100000000LL);
+  out.source_status["LIDAR"] = source_state("LIDAR", input.lidar_enabled,
+      accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
+  out.source_status["GNSS"] = source_state("GNSS", input.gnss_enabled,
+      accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
+  for (const auto& item : sources_) {
+    if (out.source_status.count(item.first)) continue;
+    const auto age = item.second.last_good_ns > 0 ?
+        input.tracking.now_ns - item.second.last_good_ns :
+        std::numeric_limits<int64_t>::max();
+    const bool inactive = item.second.last_reason == "MODE_DISABLED" ||
+        item.second.last_reason == "AUTO_REGION_DISABLED" ||
+        item.second.last_reason == "KISTLER_VX_SELECTED";
+    const bool accepted = item.second.last_reason == "IN_ORDER" ||
+        item.second.last_reason == "REPROPAGATED" ||
+        item.second.last_reason == "INITIALIZED" ||
+        item.second.last_reason == "RELOCALIZED" ||
+        item.second.last_reason.find("ACCEPT") != std::string::npos;
+    out.source_status[item.first] = inactive ? "OFF" :
+        item.second.last_event_header_ns <= 0 ? "WAIT" :
+        age > 100000000LL ? "STALE" : accepted ? "ACTIVE" : "INVALID";
+  }
+  for (const auto& item : out.source_status) {
+    out.source_level[item.first] = item.second == "INVALID" ? 2 :
+        item.second == "PAUSED" || item.second == "NO_RX" ? 3 :
+        item.second == "STALE" ? 1 : 0;
+  }
+  for (const auto& item : out.receive_status) {
+    out.receive_level[item.first] = item.second == "PAUSED" || item.second == "NO_RX" ? 3 :
+        item.second == "STALE" ? 1 : 0;
+  }
+  out.overall_level = out.state == TrackingState::TRACKING ? 0 :
+      out.state == TrackingState::LOST ? 2 : 1;
+  out.sensor_level = out.sensor_message == "SIM_CLOCK_PAUSED" ||
+      out.sensor_message == "POSITION_DISABLED" ? 3 :
+      out.sensor_message == "SENSORS_AVAILABLE" ? 0 : !out.imu_fresh ? 2 : 1;
+  return out;
+}
+} // namespace eskf_localizer

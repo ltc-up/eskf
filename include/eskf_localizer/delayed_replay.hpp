@@ -4,8 +4,8 @@
 #include <unordered_set>
 #include <variant>
 
-#include "eskf_localizer/core/eskf_filter.hpp"
-#include "eskf_localizer/core/imu_propagation.hpp"
+#include "eskf_localizer/kalman_filter/eskf_filter.hpp"
+#include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 #include "eskf_localizer/measurements/gnss_position.hpp"
 #include "eskf_localizer/measurements/lidar_pose.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
@@ -87,9 +87,6 @@ public:
    * @return False when the requested time lies outside retained checkpoints.
    */
   bool at(int64_t stamp_ns, Estimate& out) const;
-
-  /** @brief Evaluate a GNSS observation at a retained time without committing it. */
-  ReplayResult previewGnss(int64_t stamp_ns, const GnssMeasurement& measurement) const;
 
   /** @brief Drop replay events and replace the current checkpoint. */
   void reset(const Estimate& initial, const ImuSample& held);

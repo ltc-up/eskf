@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "eskf_localizer/core/delayed_replay.hpp"
+#include "eskf_localizer/delayed_replay.hpp"
 
 namespace eskf_localizer {
 
@@ -280,18 +280,4 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
   return false;
 }
 
-ReplayResult DelayedReplay::previewGnss(int64_t stamp_ns,
-                                        const GnssMeasurement& measurement) const
-{
-  Estimate state;
-  if (!at(stamp_ns, state)) {
-    return {false, "OUTSIDE_HISTORY_OR_IMU_GAP", 0, {}};
-  }
-  if (!gnss_.valid(measurement)) {
-    return {false, "GNSS_UNAVAILABLE", 0, {}};
-  }
-  const auto observation = gnss_.linearize(state.x, measurement);
-  auto update = josephUpdate(state, observation);
-  return {true, update.reason, 0, std::move(update)};
-}
 } // namespace eskf_localizer

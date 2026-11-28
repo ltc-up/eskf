@@ -1,6 +1,6 @@
 #include <cmath>
 
-#include "eskf_localizer/core/imu_propagation.hpp"
+#include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 
 namespace eskf_localizer {
 

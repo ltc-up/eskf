@@ -1,0 +1,147 @@
+#pragma once
+
+#include <map>
+#include <mutex>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <Eigen/Core>
+
+#include "eskf_localizer/manager/initialization_manager.hpp"
+
+namespace eskf_localizer {
+const char* trackingStateName(TrackingState state);
+/** @brief Per-source event counts, last accepted Header time and latest reason. */
+struct SourceHealth
+{
+  /// Counts include rejected events; last_good_ns advances only on accepted events.
+  uint64_t accepted = 0;
+  uint64_t rejected = 0;
+  int64_t last_good_ns = 0;
+  /// Latest processed event Header time, regardless of validity or fusion decision.
+  int64_t last_event_header_ns = 0;
+  std::string last_reason;
+};
+
+struct ReceiveHealth
+{
+  std::chrono::steady_clock::time_point last_receive{};
+  uint64_t received = 0;
+};
+
+/** @brief State and source event health without conflating it with filter state. */
+class StateMachine
+{
+public:
+  struct ActivationInputs {
+    TrackingState state = TrackingState::UNINITIALIZED;
+    int64_t now_ns = 0;
+    bool initialized = false;
+    bool have_imu = false;
+    bool imu_values_finite = false;
+    int64_t selected_imu_ns = 0;
+    std::chrono::steady_clock::time_point selected_imu_receive{};
+    bool simulation_clock_paused = false;
+    bool use_kistler = true;
+    bool use_wheel = true;
+    bool filter_valid = false;
+  };
+  struct ActivationDecision {
+    bool allowed = false;
+    bool imu_fresh = false;
+    bool velocity_fresh = false;
+    bool filter_valid = false;
+    TrackingState state = TrackingState::UNINITIALIZED;
+    bool simulation_clock_paused = false;
+  };
+  /** @brief Single decision used by the trigger service for publication activation. */
+  ActivationDecision activation(const ActivationInputs& input,
+                                std::chrono::steady_clock::time_point steady_now) const;
+  /** @brief Detect a deliberately paused simulated clock without modifying sensor time. */
+  bool observeClock(int64_t now_ns, bool use_sim_time,
+                    std::chrono::steady_clock::time_point steady_now);
+  /** @brief Record one accepted/rejected event and its Header-time reason. */
+  void
+  record(const std::string& source, bool accepted, int64_t stamp_ns, const std::string& reason);
+  /** @brief Record transport reception without taking the filter-state mutex. */
+  void recordReceived(const std::string& source, std::chrono::steady_clock::time_point received);
+  void expectSource(const std::string& source);
+  std::map<std::string, ReceiveHealth> receiveSnapshot() const;
+  bool hasAcceptedPosition(bool use_lidar_pose, bool use_gnss) const;
+  /** @brief Classify state from initialization and age of accepted observations. */
+  TrackingState state(int64_t now_ns, bool initialized,
+                      bool use_lidar_pose = true, bool use_gnss = false,
+                      bool active = false, int64_t active_elapsed_ns = 0) const;
+  struct TrackingInputs {
+    int64_t now_ns = 0;
+    bool initialized = false;
+    bool use_lidar_pose = true;
+    bool use_gnss = false;
+    bool active = false;
+    int64_t active_elapsed_ns = 0;
+    int64_t committed_imu_ns = 0;
+    bool both_imu_unavailable = false;
+  };
+  /** @brief Combine accepted position, committed IMU and fused velocity health. */
+  TrackingState trackingState(const TrackingInputs& input) const;
+  struct StatusInputs {
+    TrackingInputs tracking;
+    std::chrono::steady_clock::time_point steady_now{};
+    bool simulation_clock_paused = false;
+    bool publication_active = false;
+    bool kistler_enabled = true;
+    bool wheel_enabled = true;
+    bool gnss_enabled = false;
+    bool lidar_enabled = true;
+    bool vectornav_selected = false;
+    bool bosch_selected = false;
+    int64_t fused_vx_ns = 0;
+    bool fused_vx_from_wheel = false;
+    int64_t fused_vy_ns = 0;
+  };
+  struct StatusSnapshot {
+    std::chrono::steady_clock::time_point steady_now{};
+    TrackingState state = TrackingState::UNINITIALIZED;
+    bool initialized = false;
+    bool publication_active = false;
+    bool simulation_clock_paused = false;
+    bool first_position_waiting = false;
+    bool imu_fresh = false;
+    bool lidar_fresh = false;
+    bool vy_fresh = false;
+    int64_t committed_imu_ns = 0;
+    std::string imu_source = "none";
+    std::string vx_source = "none";
+    std::string vy_source = "none";
+    std::string sensor_message;
+    std::map<std::string, SourceHealth> sources;
+    std::map<std::string, ReceiveHealth> receives;
+    std::map<std::string, std::string> source_status;
+    std::map<std::string, std::string> receive_status;
+    std::map<std::string, uint8_t> source_level;
+    std::map<std::string, uint8_t> receive_level;
+    uint8_t overall_level = 1;
+    uint8_t sensor_level = 1;
+  };
+  /** Consistent decision snapshot shared by ROS diagnostics and terminal output. */
+  StatusSnapshot status(const StatusInputs& input) const;
+  /** @brief Clear freshness after a filter reset while preserving lifetime counters. */
+  void resetFreshness();
+
+  /** @brief Read source diagnostics; caller must hold the owning node mutex. */
+  const std::map<std::string, SourceHealth>& sources() const
+  {
+    return sources_;
+  }
+
+private:
+  int64_t last_clock_ros_ns_ = 0;
+  std::chrono::steady_clock::time_point last_clock_advance_steady_{};
+  bool simulation_clock_paused_ = false;
+  std::map<std::string, SourceHealth> sources_;
+  mutable std::mutex receive_mutex_;
+  std::map<std::string, ReceiveHealth> received_;
+  /// Latest accepted non-IMU observation Header time for filter-health transitions.
+  int64_t last_observation_ns_ = 0;
+};
+} // namespace eskf_localizer

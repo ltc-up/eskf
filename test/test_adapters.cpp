@@ -5,6 +5,7 @@
 
 #include "eskf_localizer/adapters/gnss_adapter.hpp"
 #include "eskf_localizer/adapters/imu_adapter.hpp"
+#include "eskf_localizer/manager/imu_input_manager.hpp"
 #include "eskf_localizer/adapters/lidar_pose_adapter.hpp"
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 

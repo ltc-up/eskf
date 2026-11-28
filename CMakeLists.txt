@@ -13,15 +13,15 @@ rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.idl" "srv/GetHist
   "srv/Relocalize.idl"
   DEPENDENCIES builtin_interfaces geometry_msgs)
 add_library(eskf_core
-  src/core/eskf_state.cpp src/core/imu_propagation.cpp src/core/covariance.cpp src/core/eskf_filter.cpp src/core/delayed_replay.cpp
+  src/kalman_filter/eskf_state.cpp src/kalman_filter/imu_propagation.cpp src/kalman_filter/covariance.cpp src/kalman_filter/eskf_filter.cpp src/delayed_replay.cpp
   src/measurements/lidar_pose.cpp src/measurements/gnss_position.cpp src/measurements/optical_velocity.cpp src/measurements/wheel_velocity.cpp
-  src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/health_monitor.cpp)
+  src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp)
 target_include_directories(eskf_core PUBLIC include)
 target_link_libraries(eskf_core Eigen3::Eigen)
 add_library(eskf_ros
   src/adapters/sensor_adapter.cpp src/adapters/imu_adapter.cpp src/adapters/gnss_adapter.cpp
   src/adapters/lidar_pose_adapter.cpp src/adapters/velocity_adapter.cpp src/adapters/extrinsics_manager.cpp
-  src/adapters/output_adapter.cpp src/eskf_node.cpp)
+  src/adapters/output_adapter.cpp src/diagnostics.cpp src/eskf_node.cpp)
 target_include_directories(eskf_ros PUBLIC include)
 target_link_libraries(eskf_ros eskf_core Eigen3::Eigen)
 ament_target_dependencies(eskf_ros rclcpp std_srvs std_msgs sensor_msgs geometry_msgs nav_msgs diagnostic_msgs tf2 tf2_ros vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs builtin_interfaces)
