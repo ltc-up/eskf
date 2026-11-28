@@ -1,4 +1,4 @@
-"""Manual isolated ROS smoke: initial pose + Bosch IMU without GNSS."""
+"""Manual isolated ROS smoke: gated publication, live sensors, and mode switch."""
 import os
 import subprocess
 import time
@@ -13,6 +13,7 @@ from vectornav_msgs.msg import GpsGroup
 from eav25_bsu_msgs.msg import Kistler, KistlerStatus
 from eav26_bsu_msgs.msg import WheelSpeed
 from rclpy.node import Node
+from std_srvs.srv import SetBool
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from eskf_localizer.srv import SetSensorModes
 from eskf_localizer.srv import GetHistoricalPose
@@ -28,9 +29,9 @@ def main():
     poses = []
     deskew_poses = []
     diagnostics = []
-    node.create_subscription(Odometry, '/eskf_test/localization/pose_twist_fusion_filter/kinematic_state',
+    node.create_subscription(Odometry, '/localization/pose_twist_fusion_filter/kinematic_state',
                              poses.append, 10)
-    node.create_subscription(PoseStamped, '/eskf_test/localization/deskew/pose',
+    node.create_subscription(PoseStamped, '/localization/eskf/prediction',
                              deskew_poses.append, qos_profile_sensor_data)
     node.create_subscription(DiagnosticArray, '/eskf_test/diagnostics', diagnostics.append, 10)
     init_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
@@ -44,14 +45,50 @@ def main():
     wheel_pub = node.create_publisher(WheelSpeed, '/vehicle/eav26_bsu/wheels_speed', 10)
     client = node.create_client(SetSensorModes, '/eskf_test/set_sensor_modes')
     history_client = node.create_client(GetHistoricalPose, '/eskf_test/get_historical_pose')
+    trigger_client = node.create_client(SetBool, '/eskf_test/trigger_node')
     def stamp(message, ns):
         message.header.stamp.sec = ns // 1_000_000_000
         message.header.stamp.nanosec = ns % 1_000_000_000
+    def maintain_live_inputs(duration_s):
+        end = time.monotonic() + duration_s
+        next_lidar = 0.0
+        while time.monotonic() < end:
+            ns = time.time_ns()
+            imu = Imu()
+            imu.header.frame_id = 'imu_bosch'
+            stamp(imu, ns)
+            imu.linear_acceleration.z = 9.80665
+            imu_pub.publish(imu)
+            stamp(status, ns)
+            optical_status_pub.publish(status)
+            stamp(optical, ns)
+            optical_pub.publish(optical)
+            stamp(wheel, ns)
+            wheel_pub.publish(wheel)
+            if time.monotonic() >= next_lidar:
+                pose = PoseWithCovarianceStamped()
+                stamp(pose, ns - 30_000_000)
+                pose.header.frame_id = 'map'
+                pose.pose.pose.position.x = 10.0
+                pose.pose.pose.orientation.w = 1.0
+                for index, value in [(0, 0.25), (7, 0.25), (14, 0.25),
+                                     (21, 0.01), (28, 0.01), (35, 0.01)]:
+                    pose.pose.covariance[index] = value
+                lidar_pub.publish(pose)
+                next_lidar = time.monotonic() + 0.1
+            rclpy.spin_once(node, timeout_sec=0.001)
+            time.sleep(0.004)
     try:
         deadline = time.monotonic() + 8
         while not client.wait_for_service(timeout_sec=0.1):
             if time.monotonic() > deadline:
                 raise RuntimeError('node service unavailable')
+        assert trigger_client.wait_for_service(timeout_sec=2.0)
+        rejected = SetBool.Request()
+        rejected.data = True
+        future = trigger_client.call_async(rejected)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=2)
+        assert future.done() and not future.result().success, 'activation before initialization must fail'
         initial = PoseWithCovarianceStamped()
         initial.header.frame_id = 'map'
         initial.header.stamp = node.get_clock().now().to_msg()
@@ -61,20 +98,20 @@ def main():
             pose_pub.publish(initial)
             rclpy.spin_once(node, timeout_sec=0.1)
         t = node.get_clock().now().nanoseconds
+        last_imu_ns = t
         for i in range(30):
             m = Imu()
             m.header.frame_id = 'imu_bosch'
-            ns = t + i * 10_000_000
+            ns = time.time_ns()
+            last_imu_ns = ns
             m.header.stamp.sec = ns // 1_000_000_000
             m.header.stamp.nanosec = ns % 1_000_000_000
             # Bosch x/y axes are reversed relative to base_link; z is unchanged.
             m.linear_acceleration.z = 9.80665
             imu_pub.publish(m)
             rclpy.spin_once(node, timeout_sec=0.02)
-        assert poses, 'no Odometry after LiDAR-only init and Bosch propagation'
-        assert poses[-1].header.frame_id == 'map'
-        assert poses[-1].child_frame_id == 'base_link'
-        assert deskew_poses, 'no ESKF prediction PoseStamped for LiDAR deskew'
+        assert not poses, 'formal Odometry must remain gated before trigger activation'
+        assert not deskew_poses, 'formal ESKF prediction output must remain gated before activation'
         request = GetHistoricalPose.Request()
         request.stamp.sec = (t + 150_000_000) // 1_000_000_000
         request.stamp.nanosec = (t + 150_000_000) % 1_000_000_000
@@ -83,38 +120,19 @@ def main():
         assert future.done() and future.result().success
         assert abs(future.result().pose.pose.pose.position.x - 10.0) < 0.1
         status = KistlerStatus()
-        stamp(status, t + 200_000_000)
         status.stst = 0
-        optical_status_pub.publish(status)
-        for _ in range(5):
-            rclpy.spin_once(node, timeout_sec=0.02)
         optical = Kistler()
-        stamp(optical, t + 210_000_000)
         optical.header.frame_id = 'kistler'
         optical.velocity_raw.x = 2.0
         optical.velocity_raw.y = 0.2
-        optical_pub.publish(optical)
-        lidar = PoseWithCovarianceStamped()
-        stamp(lidar, t + 280_000_000)
-        lidar.header.frame_id = 'map'
-        lidar.pose.pose.position.x = 10.0
-        lidar.pose.pose.orientation.w = 1.0
-        for index, value in [(0, 0.25), (7, 0.25), (14, 0.25),
-                             (21, 0.01), (28, 0.01), (35, 0.01)]:
-            lidar.pose.covariance[index] = value
-        lidar_pub.publish(lidar)
-        for _ in range(20):
-            rclpy.spin_once(node, timeout_sec=0.02)
         req = SetSensorModes.Request()
         req.use_lidar_pose = True
         req.use_gnss = 1
-        req.use_kistler = True
-        req.use_wheel_fallback = True
         future = client.call_async(req)
         rclpy.spin_until_future_complete(node, future, timeout_sec=3)
         assert future.done() and future.result().success
         gps = GpsGroup()
-        stamp(gps, t + 270_000_000)
+        stamp(gps, time.time_ns())
         gps.group_fields = GpsGroup.GPSGROUP_POSLLA | GpsGroup.GPSGROUP_POSU
         gps.fix = 8
         gps.poslla.x = 24.4710399
@@ -122,32 +140,25 @@ def main():
         gps.poslla.z = 0.0
         gps.posu.x = gps.posu.y = gps.posu.z = 1.0
         gnss_pub.publish(gps)
-        status.stst = 1
-        stamp(status, t + 300_000_000)
-        optical_status_pub.publish(status)
-        for _ in range(5):
-            rclpy.spin_once(node, timeout_sec=0.02)
         wheel = WheelSpeed()
-        stamp(wheel, t + 310_000_000)
         wheel.rl_rad_s = wheel.rr_rad_s = 4.0
-        wheel_pub.publish(wheel)
-        for i in range(30, 50):
-            m = Imu()
-            m.header.frame_id = 'imu_bosch'
-            stamp(m, t + i * 10_000_000)
-            m.linear_acceleration.z = 9.80665
-            imu_pub.publish(m)
-            rclpy.spin_once(node, timeout_sec=0.02)
+        maintain_live_inputs(1.2)
+        assert not poses, 'Odometry appeared before publication activation'
+        enabled = SetBool.Request()
+        enabled.data = True
+        future = trigger_client.call_async(enabled)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=3)
+        assert future.done() and future.result().success, future.result().message if future.done() else 'activation timeout'
         for _ in range(30):
             rclpy.spin_once(node, timeout_sec=0.05)
         names = {s.name for array in diagnostics for s in array.status}
         assert 'eskf_localizer/LIDAR' in names, names
         assert 'eskf_localizer/GNSS' in names, names
         assert 'eskf_localizer/KISTLER' in names, names
-        assert 'eskf_localizer/WHEEL' in names, names
+        assert 'eskf_localizer/KISTLER_VX' in names, names
         latest = {s.name: s for array in diagnostics for s in array.status}
         counts = {}
-        for source in ('LIDAR', 'GNSS', 'KISTLER', 'WHEEL'):
+        for source in ('LIDAR', 'GNSS', 'KISTLER', 'KISTLER_VX'):
             status = latest['eskf_localizer/' + source]
             counts[source] = int(next(v.value for v in status.values if v.key == 'accepted'))
             assert counts[source] > 0, (source, status.message,

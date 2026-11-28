@@ -383,16 +383,40 @@ void EskfNode::createServices()
       [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
              std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
         std::lock_guard<std::mutex> l(mutex_);
-        active_ = req->data;
+        if (!req->data) {
+          active_ = false;
+          output_->setPublishingEnabled(false);
+          res->success = true;
+          res->message = "publication disabled; filtering continues";
+          return;
+        }
+        if (!init_.ready()) {
+          active_ = false;
+          output_->setPublishingEnabled(false);
+          res->success = false;
+          res->message = "activation rejected: filter is not initialized";
+          return;
+        }
+        if (trackingState(now().nanoseconds()) != TrackingState::TRACKING) {
+          active_ = false;
+          output_->setPublishingEnabled(false);
+          res->success = false;
+          res->message = "activation rejected: localization is not TRACKING";
+          return;
+        }
+        active_ = true;
+        output_->setPublishingEnabled(true);
+        output_->publishEstimate(replay_->current(), replay_->currentImu());
         res->success = true;
-        res->message = active_ ? "enabled" : "disabled";
+        res->message = "publication enabled; localization state TRACKING";
       });
   mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
       "set_sensor_modes",
       [this](const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
              std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res) {
-        SensorModes m{
-            req->use_lidar_pose, req->use_gnss, req->use_kistler, req->use_wheel_fallback};
+        auto m = modes_.get();
+        m.use_lidar_pose = req->use_lidar_pose;
+        m.use_gnss = req->use_gnss;
         res->success = modes_.set(m, res->message);
         {
           std::lock_guard<std::mutex> l(mutex_);
@@ -400,9 +424,7 @@ void EskfNode::createServices()
         }
         if (res->success) {
           set_parameters({rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
-                          rclcpp::Parameter("use_gnss", m.use_gnss),
-                          rclcpp::Parameter("use_kistler", m.use_kistler),
-                          rclcpp::Parameter("use_wheel_fallback", m.use_wheel_fallback)});
+                          rclcpp::Parameter("use_gnss", m.use_gnss)});
         }
       });
   history_service_ = create_service<eskf_localizer::srv::GetHistoricalPose>(
@@ -450,7 +472,7 @@ void EskfNode::createServices()
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
-  state_pub_ = create_publisher<std_msgs::msg::String>("state", 10);
+  state_pub_ = create_publisher<std_msgs::msg::String>("/eskf_state", 10);
   diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
   status_timer_ =
       create_wall_timer(std::chrono::milliseconds(100), std::bind(&EskfNode::publishStatus, this));
@@ -628,6 +650,7 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   last_velocity_from_wheel_ = false;
   last_wheel_fused_ns_ = 0;
   health_.resetFreshness();
+  health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
   init_.setState(TrackingState::INITIALIZED);
 
   // The state epoch is stamped at the fresh real IMU time; the pose Header remains
@@ -656,7 +679,11 @@ void EskfNode::onRelocalize(
 /** @brief Combine observation freshness with selected-IMU availability. */
 TrackingState EskfNode::trackingState(int64_t now_ns) const
 {
-  const auto observation_state = health_.state(now_ns, init_.ready());
+  const auto modes = modes_.get();
+  const bool gnss_health_enabled = modes.use_gnss == 1 ||
+      (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj_, planner_s_, true));
+  const auto observation_state = health_.state(
+      now_ns, init_.ready(), modes.use_lidar_pose, gnss_health_enabled);
   if (!init_.ready()) {
     return observation_state;
   }
@@ -668,6 +695,23 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   if (imu_input_->bothUnavailable(now_ns) ||
       now_ns - committed_imu_ns > kCommittedImuDegradedAfterNs) {
     return TrackingState::DEGRADED;
+  }
+  const auto& sources = health_.sources();
+  const auto fresh_velocity = [&sources, now_ns](const char* name) {
+    const auto it = sources.find(name);
+    return it != sources.end() && it->second.last_good_ns > 0 &&
+           now_ns >= it->second.last_good_ns && now_ns - it->second.last_good_ns <=
+               kVelocityArbitrationWindowNs;
+  };
+  if (!fresh_velocity("KISTLER_VX") && !fresh_velocity("WHEEL_VX")) {
+    const auto age_ns = [&sources, now_ns](const char* name) {
+      const auto it = sources.find(name);
+      return it == sources.end() || it->second.last_good_ns <= 0
+                 ? std::numeric_limits<int64_t>::max()
+                 : std::max<int64_t>(0, now_ns - it->second.last_good_ns);
+    };
+    const auto age = std::min(age_ns("KISTLER_VX"), age_ns("WHEEL_VX"));
+    return age > kSelectedImuLostAfterNs ? TrackingState::LOST : TrackingState::DEGRADED;
   }
   return observation_state;
 }
@@ -778,7 +822,7 @@ void EskfNode::traceKistlerReplay(const SensorEvent& e,
 
 bool EskfNode::addEvent(const SensorEvent& e, const std::string& source)
 {
-  if (!init_.ready() || !active_) {
+  if (!init_.ready()) {
     return false;
   }
   Estimate lidar_prior;
@@ -1355,15 +1399,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     logLidarEvent(false, "INITIALIZATION_NOT_READY");
     return;
   }
-  if (!active_) {
-    health_.record("LIDAR", false, stampNs(m->header.stamp), "NODE_INACTIVE");
-    RCLCPP_DEBUG(get_logger(),
-                 "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=NODE reason=INACTIVE",
-                static_cast<unsigned long>(input_id),
-                static_cast<long>(stampNs(m->header.stamp)));
-    logLidarEvent(false, "NODE_INACTIVE");
-    return;
-  }
   LidarPoseMeasurement z;
   std::string reason;
   if (!lidar_adapter_.convert(*m, z, reason)) {
@@ -1416,8 +1451,8 @@ void EskfNode::onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr m)
     decision = "FIX_OR_FIELDS_INVALID";
   } else if (!modes_.gnssEnabled(planner_traj_, planner_s_, true)) {
     decision = "AUTO_REGION_DISABLED";
-  } else if (!init_.ready() || !active_) {
-    decision = "FILTER_NOT_ACTIVE";
+  } else if (!init_.ready()) {
+    decision = "FILTER_NOT_INITIALIZED";
   }
   if (decision) {
     health_.record("GNSS", false, stamp_ns, decision);
@@ -1807,7 +1842,15 @@ void EskfNode::publishStatus()
     d.hardware_id = "a2rl";
     const double age_s =
         item.second.last_good_ns ? (now_ns - item.second.last_good_ns) * 1e-9 : 1e9;
-    d.level = age_s > kDiagnosticStaleAgeSeconds ? 1 : 0;
+    const double event_header_age_s = item.second.last_event_header_ns > 0
+                                          ? (now_ns - item.second.last_event_header_ns) * 1e-9
+                                          : std::numeric_limits<double>::infinity();
+    d.level = event_header_age_s > kDiagnosticStaleAgeSeconds ? 3
+              : age_s > kDiagnosticStaleAgeSeconds      ? 1
+              : item.second.last_reason.find("ACCEPT") == std::string::npos &&
+                        item.second.last_reason != "IN_ORDER"
+                    ? 2
+                    : 0;
     d.message = item.second.last_reason;
     diagnostic_msgs::msg::KeyValue v;
     v.key = "accepted";
@@ -1818,6 +1861,11 @@ void EskfNode::publishStatus()
     d.values.push_back(v);
     v.key = "age_s";
     v.value = item.second.last_good_ns ? std::to_string(age_s) : "unreceived";
+    d.values.push_back(v);
+    v.key = "event_header_age_s";
+    v.value = item.second.last_event_header_ns > 0
+                  ? std::to_string(event_header_age_s)
+                  : "unobserved";
     d.values.push_back(v);
     a.status.push_back(d);
   }
@@ -1833,6 +1881,12 @@ void EskfNode::publishStatus()
                   ? std::to_string((now_ns - committed_imu_ns) * 1e-9)
                   : "unreceived";
   overall.values.push_back(age);
+  age.key = "initialized";
+  age.value = init_.ready() ? "true" : "false";
+  overall.values.push_back(age);
+  age.key = "publication_active";
+  age.value = active_ ? "true" : "false";
+  overall.values.push_back(age);
   a.status.push_back(overall);
   auto fresh = [&](const char* name, int64_t max_age) {
     auto it = health_.sources().find(name);
@@ -1844,13 +1898,15 @@ void EskfNode::publishStatus()
   const bool optical_vx = fresh("KISTLER_VX", kVelocityArbitrationWindowNs);
   const bool wheel_vx = fresh("WHEEL_VX", kVelocityArbitrationWindowNs);
   const bool vy_fresh = fresh("KISTLER_VY", kVelocityArbitrationWindowNs);
+  const bool lidar_fresh = fresh("LIDAR", 3000000000LL);
   diagnostic_msgs::msg::DiagnosticStatus sensor;
   sensor.name = "eskf_localizer/sensor_health";
   sensor.hardware_id = "a2rl";
-  sensor.message = !imu_fresh                 ? "IMU_UNAVAILABLE"
+  sensor.message = !imu_fresh       ? "IMU_UNAVAILABLE"
+                   : !lidar_fresh   ? "LIDAR_POSITION_STALE"
                    : !optical_vx && !wheel_vx ? "VELOCITY_UNAVAILABLE"
-                   : !vy_fresh                ? "LATERAL_VELOCITY_UNAVAILABLE"
-                                              : "SENSORS_AVAILABLE";
+                   : !vy_fresh      ? "LATERAL_VELOCITY_UNAVAILABLE"
+                                    : "SENSORS_AVAILABLE";
   sensor.level = sensor.message == "SENSORS_AVAILABLE" ? 0 : !imu_fresh ? 2 : 1;
   diagnostic_msgs::msg::KeyValue detail;
   detail.key = "vx_source";
@@ -1861,6 +1917,9 @@ void EskfNode::publishStatus()
   sensor.values.push_back(detail);
   detail.key = "imu_valid";
   detail.value = imu_fresh ? "true" : "false";
+  sensor.values.push_back(detail);
+  detail.key = "lidar_position_valid";
+  detail.value = lidar_fresh ? "true" : "false";
   sensor.values.push_back(detail);
   detail.key = "imu_source";
   detail.value = imu_input_->source() == ImuSource::BOSCH       ? "bosch"

@@ -70,8 +70,8 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "namespace",
-                default_value="eskf_test",
-                description="Namespace the ESKF to keep its prediction pose separate from Deskew",
+                default_value="",
+                description="Optional namespace override; production uses the root namespace",
             ),
             DeclareLaunchArgument(
                 "log_level",

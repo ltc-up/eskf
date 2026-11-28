@@ -3,8 +3,6 @@ module eskf_localizer {
     struct SetSensorModes_Request {
       boolean use_lidar_pose;
       uint8 use_gnss;
-      boolean use_kistler;
-      boolean use_wheel_fallback;
     };
 
     struct SetSensorModes_Response {

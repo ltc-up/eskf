@@ -1,12 +1,10 @@
 # eskf_localizer
 
-15D ROS2 ESKF for A2RL localization. This package lives in
-`auto-eagle/src/a2rl_localization/eskf_localizer` on `eskf_test`. The research
-worktree remains a backup and is not required to build or run the package.
-The original `ekf_localizer`, `ekf_converter`, CUDA-NDT, fusion undistortion,
-`global_init` and `base_observer` sources are unchanged by this package.
+15D ROS2 ESKF for A2RL localization. Production runs it in the root namespace
+as the replacement localization estimator. Research and smoke launches remain
+available under `/eskf_test`.
 
-## Build and isolated launch
+## Build and launch
 
 From the `auto-eagle` root:
 
@@ -15,18 +13,16 @@ source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 colcon build --packages-select eskf_localizer --symlink-install
 source install/setup.bash
-ros2 launch eskf_localizer eskf_test.launch.py
+ros2 launch eskf_localizer eskf_localizer.launch.py
 ```
 
 `--packages-up-to eskf_localizer` builds missing workspace dependencies if
-needed. The launch accepts `config_file`, `namespace` (default `eskf_test`) and
-`use_sim_time` (default `true`). The default namespace keeps test Odometry
-separate from production. `config/eskf_localizer.yaml` is the general
-configuration. `config/loop44_0105_eskf.yaml` retains the I2 replay settings:
-LiDAR and Kistler on, continuous GNSS and Wheel fallback off, VectorNav IMU
-fallback off. To use production absolute output names, supply that replay YAML
-and an isolated ROS domain with the old EKF/converter stopped. The ESKF never
-broadcasts dynamic `map -> base_link`; `base_observer` owns that TF.
+needed. The production launch defaults to the root namespace and
+`use_sim_time=false`; `eskf_test.launch.py` remains namespaced for isolated smoke tests. The formal
+configuration enables Kistler, Wheel fallback and VectorNav IMU fallback. The
+Loop44 research YAML is kept separate. Stop the old EKF before production
+activation. The ESKF never broadcasts dynamic `map -> base_link`;
+`base_observer` owns that TF.
 
 ## Architecture
 
@@ -86,26 +82,32 @@ standardized-Twist interfaces; the current EAV26 raw-wheel contract is separate.
 
 ## Outputs and controls
 
-| Parameter / service | Default relative name | Type |
+| Parameter / service | Production name | Type |
 |---|---|---|
 | `topics.odom` | `localization/pose_twist_fusion_filter/kinematic_state` | `nav_msgs/Odometry`, map/base_link |
-| `topics.pose_prediction` | `localization/deskew/pose` | `PoseStamped`, Header-time prediction |
+| `topics.pose_prediction` | `/localization/eskf/prediction` | `PoseStamped`, ESKF prediction; separate from Deskew |
 | `topics.twist_compat` | `localization/twist_estimator/twist_from_ins` | `TwistWithCovarianceStamped`, selected sensor motion |
 | `topics.acc_compat` | `localization/acc_lowpass` | `Vector3Stamped`, transformed specific force |
-| `state`, `diagnostics` | node namespace | tracking state, source counts/reasons/ages |
-| `trigger_node` | node namespace | `std_srvs/SetBool` |
-| `set_sensor_modes` | node namespace | `eskf_localizer/SetSensorModes` |
-| `get_historical_pose` | node namespace | `eskf_localizer/GetHistoricalPose` |
-| `relocalize` | node namespace | `eskf_localizer/Relocalize` |
+| `/eskf_state`, `/diagnostics` | root namespace | init/tracking state; source and publication diagnostics |
+| `trigger_node` | `/trigger_node` | `std_srvs/SetBool` |
+| `set_sensor_modes` | `/set_sensor_modes` | `eskf_localizer/SetSensorModes` |
+| `get_historical_pose` | `/get_historical_pose` | `eskf_localizer/GetHistoricalPose` |
+| `relocalize` | `/relocalize` | `eskf_localizer/Relocalize` |
 
-Mode parameters: `use_lidar_pose=true`, `use_gnss=0` (off; 1 on; 2 AUTO),
-`use_kistler=true`, `use_wheel_fallback=true` and
-`use_vectornav_fallback=true` in the general config. The I2 replay config
-explicitly disables both fallbacks to preserve its baseline. `global_init`
+The `set_sensor_modes` request contains only `use_lidar_pose` and `use_gnss`
+(0 off, 1 on, 2 AUTO). Kistler/Wheel and Bosch/VectorNav source selection stays
+in YAML and is resolved by existing validity and arbitration logic. Production
+defaults enable Kistler, Wheel fallback and VectorNav fallback. `global_init`
 may still use VectorNav GNSS for its initial pose when continuous ESKF GNSS is
 off. The service and dynamic ROS parameters update sensor modes without
 changing the core state. Diagnostics distinguish unavailable IMU/velocity,
 rejected observations and overall TRACKING/DEGRADED/LOST.
+
+The legacy converter must be stopped when ESKF is the selected estimator. Its
+`filter_inited` parameter does not gate the Twist/acceleration publishers, so
+setting it false does not prevent duplicate compatibility messages.
+`mode_eskf_ndt.sh` checks that fused Odometry, Twist and acceleration each have
+exactly one publisher before activating ESKF.
 
 Static `base_link <- sensor` extrinsics come from TF2 when available, with
 explicit seven-element `[x,y,z,qx,qy,qz,qw]` YAML fallbacks. They are checked
@@ -118,11 +120,14 @@ The I2 reference run is recorded at
 `auto-eagle/build/phase_i2_loop44_0105/runs/manual_window_cuda_ndt_qos200_20261120/REPORT.md`:
 917.804 s full raw-bag replay, 18,270 CUDA-NDT frames, 18,212 accepted LiDAR
 updates and 183,016 accepted IMU updates. It used the I2 source/configuration,
-not this Phase I3 refactor. During Phase I3, the migrated package built in the
-host workspace and its 40 unit tests plus `smoke_node.py`/`smoke_tf.py` passed
-before the user narrowed this round to compilation only. The brief I3 replay
-attempt initialized successfully but loaded a stale compile-time NDT map path;
-no I3 closed-loop result is claimed. The isolated test session was stopped.
+not this Phase I3 refactor. For the current production-adaptation changes, a
+Release build passed, all 24 Core/Adapter unit tests passed, and the isolated
+ROS smoke passed: pre-initialization activation was rejected, mode service
+updated the new request fields, GNSS/LiDAR/Kistler inputs were accepted,
+publication began only after activation, and ESKF prediction stayed separate
+from Deskew. The root-namespace production launch also started AHRS and ESKF
+successfully in an isolated ROS domain. These checks are not a full-bag
+regression or hardware acceptance test.
 
 There is no independent trajectory ground truth, validated dual-IMU outage
 recovery, loop44 EAV25 Wheel input fused by this ESKF version, or hardware
@@ -131,7 +136,8 @@ historical standardized-Twist records; see `test/loop44_velocity_audit.md`.
 
 ## Operator-initiated static relocalization
 
-The first valid `/initialpose3d` initializes the ESKF automatically. If the
+The first valid `/initialpose3d` initializes the ESKF automatically, but formal
+Odometry and compatibility outputs stay gated until `/trigger_node` succeeds. If the
 operator sees a bad match, keep the vehicle stopped and press Enter at
 global_init's existing `ENTER = auto retry` prompt. A new successful
 `/initialpose3d` result starts a new ESKF epoch automatically; no pose entry or
@@ -148,3 +154,49 @@ the new epoch time comes from a fresh selected real IMU sample.
 In motion, recovery uses valid IMU sources and local NDT observations;
 otherwise tracking is reported as DEGRADED/LOST. The explicit `/relocalize`
 service remains available for existing static clients and applies the same checks.
+
+
+## Production operation
+
+Build the formal package in the existing workspace and launch the root-namespace
+ESKF (and the production AHRS as specified by the launch):
+
+```bash
+cd /home/ltc/flyagle/auto-eagle
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-up-to eskf_localizer --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+source install/setup.bash
+ros2 launch eskf_localizer eskf_localizer.launch.py
+```
+
+Run `bash script/mode_eskf_ndt.sh` after global initialization and NDT tracking
+have started. It sets the AHRS heading reference, requests LiDAR plus GNSS-off
+mode, waits for `/eskf_state=TRACKING`, checks single publishers on production
+Odometry/Twist/acceleration topics, activates `/trigger_node`, switches
+`/observer_node use_ekf` on, verifies NDT subscribes to the ESKF Odometry, stops
+`ndt_init_guess` and `global_init`, and confirms the Odometry stream continues.
+Do not run the replaced converter alongside ESKF: it publishes the observer
+Twist/acceleration topics, and `filter_inited` does not suppress those outputs.
+
+`/eskf_state` reports `UNINITIALIZED`, `INITIALIZED`, `TRACKING`, `DEGRADED`
+or `LOST`; `/diagnostics` additionally reports `initialized`,
+`publication_active`, accepted/rejected counts, processed-event Header age and
+last-good Header age. IMU callback receive gaps, queue wait, dropped inputs and
+Replay timing remain in `IMU_CALLBACK_DIAG`; event Header age is not DDS arrival age.
+Initialization and filtering continue while publication is inactive. The
+`trigger_node` activation request is rejected until initialized, position
+observations and IMU/selected velocity are healthy.
+
+The four ESKF business services are:
+
+- `ros2 service call /set_sensor_modes eskf_localizer/srv/SetSensorModes "{use_lidar_pose: true, use_gnss: 0}"` — select LiDAR pose and GNSS OFF/ON/AUTO.
+- `ros2 service call /trigger_node std_srvs/srv/SetBool "{data: true}"` — activate formal publication after TRACKING; `false` disables publication while filtering continues.
+- `ros2 service call /get_historical_pose eskf_localizer/srv/GetHistoricalPose "{stamp: {sec: 0, nanosec: 0}}"` — query a retained historical state at a Header time.
+- `ros2 service call /relocalize eskf_localizer/srv/Relocalize "{pose: {header: {stamp: {sec: 0, nanosec: 0}, frame_id: map}, pose: {pose: {position: {x: 0.0, y: 0.0, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}, stationary_confirmed: true}"` — static, operator-confirmed reinitialization from a fresh global_init result. Missing speed is not static evidence.
+
+Typical startup order is sensors and `/clock` (when replaying), ESKF/AHRS,
+`global_init`, NDT/Deskew, wait for a valid initial pose and tracking, then run
+the activation script. For a stationary correction, keep the vehicle stopped,
+run `global_init` again, verify its fresh result, then call `/relocalize` with
+that result and `stationary_confirmed: true`. The old transient-local pose is
+not accepted as a new relocation.

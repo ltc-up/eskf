@@ -144,7 +144,8 @@ private:
   /// Monotonic node-local identity; replay also rejects duplicate source/Header pairs.
   uint64_t next_id_ = 1;
   /// Runtime enable switch exposed by trigger_node.
-  bool active_ = true;
+  /// Formal publication is explicitly activated after a healthy initialized state.
+  bool active_ = false;
   /// Latest Kistler status (`stst == 0`) and its sample Header time.
   bool kistler_good_ = false;
   /// True after a source-selected IMU sample has entered this node.

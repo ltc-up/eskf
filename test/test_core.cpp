@@ -353,3 +353,15 @@ TEST(Health, ImuOnlyPropagationEventuallyLost)
   EXPECT_EQ(h.state(2500000001LL, true), TrackingState::DEGRADED);
   EXPECT_EQ(h.state(5000000000LL, true), TrackingState::LOST);
 }
+TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
+{
+  HealthMonitor h;
+  h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
+  h.record("WHEEL_VX", true, 2000000000LL, "ACCEPT");
+  h.record("KISTLER_VY", true, 3000000000LL, "ACCEPT");
+  EXPECT_EQ(h.state(4000000000LL, true, true, false), TrackingState::DEGRADED);
+  h.record("LIDAR", true, 3500000000LL, "ACCEPT");
+  h.record("WHEEL_VX", true, 5000000000LL, "ACCEPT");
+  EXPECT_EQ(h.state(4200000000LL, true, true, false), TrackingState::TRACKING);
+  EXPECT_EQ(h.state(5000000001LL, true, true, false), TrackingState::DEGRADED);
+}

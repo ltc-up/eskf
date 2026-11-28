@@ -5,6 +5,7 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <atomic>
 
 #include "eskf_localizer/core/eskf_state.hpp"
 #include "eskf_localizer/core/imu_propagation.hpp"
@@ -26,6 +27,8 @@ public:
 
   /** @brief Publish map/base_link Odometry at the estimate Header time. */
   void publishEstimate(const Estimate& e, const ImuSample& imu);
+  /** @brief Gate formal localization and compatibility output independently of filtering. */
+  void setPublishingEnabled(bool enabled) { publishing_enabled_.store(enabled); }
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
   void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, double variance);
@@ -38,5 +41,6 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
   /// IMU origin in base_link axes, metres, for reference-point conversion.
   Eigen::Vector3d lever_;
+  std::atomic_bool publishing_enabled_{false};
 };
 } // namespace eskf_localizer

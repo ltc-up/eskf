@@ -19,7 +19,7 @@
       lidar_pose: /localization/ndt_pose
       initial_pose: /initialpose3d
       odom: /localization/pose_twist_fusion_filter/kinematic_state
-      pose_prediction: /localization/deskew/pose
+      pose_prediction: /localization/eskf/prediction
       twist_compat: /localization/twist_estimator/twist_from_ins
       acc_compat: /localization/acc_lowpass
     extrinsics:

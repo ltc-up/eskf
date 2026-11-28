@@ -60,7 +60,6 @@ void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
   geometry_msgs::msg::PoseStamped prediction;
   prediction.header = m.header;
   prediction.pose = m.pose.pose;
-  prediction_pose_->publish(prediction);
 
   // Odometry twist is represented in child-frame base_link axes.
   m.twist.twist.linear.x = vb.x();
@@ -99,7 +98,10 @@ void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
       m.twist.covariance[i * 6 + j] = twist_cov(i, j);
     }
   }
-  odom_->publish(m);
+  if (publishing_enabled_.load()) {
+    prediction_pose_->publish(prediction);
+    odom_->publish(m);
+  }
 }
 
 /**
@@ -112,6 +114,9 @@ void OutputAdapter::publishRawMotion(const ImuSample& imu,
                                      const Eigen::Vector2d* vxy,
                                      double variance)
 {
+  if (!publishing_enabled_.load()) {
+    return;
+  }
   geometry_msgs::msg::Vector3Stamped a;
   a.header.stamp = toStamp(imu.stamp_ns);
   a.header.frame_id = "imu_enu";
