@@ -1,0 +1,297 @@
+#include <algorithm>
+#include <cmath>
+
+#include "eskf_localizer/core/delayed_replay.hpp"
+
+namespace eskf_localizer {
+
+namespace {
+constexpr size_t kMaxBufferedEvents = 10000;
+constexpr double kMaxKistlerResidualMps = 5.0;
+
+bool advanceWithHeld(Estimate& estimate,
+                     const ImuSample& held,
+                     int64_t target_ns,
+                     const ImuNoise& noise,
+                     std::string& reason)
+{
+  if (target_ns < estimate.x.stamp_ns) {
+    reason = "LATE";
+    return false;
+  }
+  const double dt = (target_ns - estimate.x.stamp_ns) * 1e-9;
+  if (dt == 0.0) {
+    return true;
+  }
+  const double held_age = (target_ns - held.stamp_ns) * 1e-9;
+  const double max_step = noise.max_interval_s;
+  if (!(max_step > 0.0) || !std::isfinite(max_step) ||
+      held_age > 2.0 * max_step) {
+    reason = "IMU_INTERVAL";
+    return false;
+  }
+  const size_t steps = static_cast<size_t>(std::ceil(dt / max_step));
+  const double step_dt = dt / static_cast<double>(steps);
+  for (size_t i = 0; i < steps; ++i) {
+    if (!propagate(estimate, held, step_dt, noise, &reason)) {
+      return false;
+    }
+  }
+  estimate.x.stamp_ns = target_ns;
+  return true;
+}
+} // namespace
+
+/**
+ * @brief Bind replay history to fixed noise, state reference and sensor lever arms.
+ * @param e Initial checkpoint state.
+ * @param held IMU value held at the checkpoint time.
+ * @param noise Frozen process-noise configuration.
+ * @param imu_in_base IMU origin in base_link coordinates, metres.
+ * @param gnss_in_imu GNSS antenna in IMU coordinates, metres.
+ * @param optical_in_imu Kistler point in IMU coordinates, metres.
+ * @param R_imu_optical Rotation from Kistler axes into IMU axes.
+ */
+DelayedReplay::DelayedReplay(const Estimate& e,
+                             const ImuSample& held,
+                             const ImuNoise& noise,
+                             const Eigen::Vector3d& imu_in_base,
+                             const Eigen::Vector3d& gnss_in_imu,
+                             const Eigen::Vector3d& optical_in_imu,
+                             const Eigen::Matrix3d& R_imu_optical)
+    : base_{e, held}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
+      optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
+{
+}
+
+/** @brief Clear events, snapshots and duplicate identities at a new initialization. */
+void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
+{
+  base_ = {e, held};
+  events_.clear();
+  snapshots_.clear();
+  seen_.clear();
+}
+
+/** @brief Ensure IMU samples precede measurements when Header times are equal. */
+int DelayedReplay::priority(const EventData& d) const
+{
+  return std::holds_alternative<ImuSample>(d) ? 0 : 1;
+}
+
+/**
+ * @brief Propagate a snapshot to one event and apply its observation-specific checks.
+ * @param s Mutable replay snapshot containing nominal estimate and held IMU sample.
+ * @param e Event ordered by its sensor Header time.
+ * @param reason Propagation, physical-gate or observation result.
+ * @return False for a late event or failed propagation; gated observations still advance time.
+ */
+bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
+                         UpdateResult* update) const
+{
+  reason.clear();
+  if (e.stamp_ns < s.estimate.x.stamp_ns) {
+    reason = "LATE";
+    return false;
+  }
+  if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
+    return false;
+  }
+  if (auto p = std::get_if<ImuSample>(&e.data)) {
+    s.held = *p;
+    return true;
+  }
+  LinearizedObservation o;
+  if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
+    if (!lidar_.physicalGate(s.estimate.x, *p)) {
+      reason = "LIDAR_PHYSICAL_GATE";
+      return true;
+    }
+    o = lidar_.linearize(s.estimate.x, *p);
+  } else if (auto p = std::get_if<GnssMeasurement>(&e.data)) {
+    if (!gnss_.valid(*p)) {
+      reason = "GNSS_UNAVAILABLE";
+      return true;
+    }
+    o = gnss_.linearize(s.estimate.x, *p);
+  } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+    if (!optical_.valid(*p)) {
+      reason = "KISTLER_INVALID";
+      return true;
+    }
+    o = optical_.linearize(s.estimate.x, s.held.omega, *p);
+    // This physical residual bound precedes the statistical NIS test.
+    if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
+      reason = "OPTICAL_SPEED_MISMATCH";
+      return true;
+    }
+  } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (!wheel_.valid(s.estimate.x, s.held.omega, *p)) {
+      reason = "WHEEL_INVALID";
+      return true;
+    }
+    o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
+  }
+  auto r = josephUpdate(s.estimate, o);
+  if (update) {
+    *update = r;
+  }
+  reason = o.source + ":" + r.reason;
+  return true;
+}
+
+/**
+ * @brief Insert a unique event, replay its affected suffix and commit atomically.
+ * @param e Event stamped by sensor time, never callback arrival time.
+ * @return Result code; deferred IMU gaps restore the prior snapshots.
+ */
+ReplayResult DelayedReplay::ingest(const SensorEvent& e)
+{
+  if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
+    return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
+  }
+  if (seen_.count(e.id)) {
+    return {false, "DUPLICATE", 0, {}};
+  }
+  // Callback-generated IDs differ for retransmissions. Sensor identity is the
+  // Header stamp and observation channel; Kistler x/y split is intentional.
+  for (const auto& prior : events_) {
+    if (prior.stamp_ns != e.stamp_ns || prior.data.index() != e.data.index()) {
+      continue;
+    }
+    const auto* a = std::get_if<OpticalVelocityMeasurement>(&prior.data);
+    const auto* b = std::get_if<OpticalVelocityMeasurement>(&e.data);
+    if (!a || (a->use_x == b->use_x && a->use_y == b->use_y)) {
+      return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
+    }
+  }
+  if (e.stamp_ns - current().x.stamp_ns > horizon_ns_) {
+    return {false, "FORWARD_HORIZON", 0, {}};
+  }
+  // Bound memory even when producers outrun pruning or repeatedly defer input.
+  if (events_.size() >= kMaxBufferedEvents) {
+    return {false, "BUFFER_CAPACITY", 0, {}};
+  }
+  auto less = [&](const SensorEvent& a, const SensorEvent& b) {
+    if (a.stamp_ns != b.stamp_ns) {
+      return a.stamp_ns < b.stamp_ns;
+    }
+    if (priority(a.data) != priority(b.data)) {
+      return priority(a.data) < priority(b.data);
+    }
+    return a.id < b.id;
+  };
+  auto it = std::upper_bound(events_.begin(), events_.end(), e, less);
+  size_t index = std::distance(events_.begin(), it);
+  events_.insert(it, e);
+  const size_t start = std::min(index, snapshots_.size());
+  // Preserve the affected suffix so an IMU gap cannot leave partial replay state committed.
+  const std::deque<Snapshot> displaced(snapshots_.begin() + start, snapshots_.end());
+  while (snapshots_.size() > start) {
+    snapshots_.pop_back();
+  }
+  Snapshot s = start == 0 ? base_ : snapshots_.back();
+  std::string reason;
+  std::string inserted_reason;
+  size_t replayed = 0;
+  UpdateResult inserted_update;
+  bool blocked = false;
+  for (size_t i = start; i < events_.size(); ++i) {
+    UpdateResult step_update;
+    if (!step(s, events_[i], reason, &step_update)) {
+      blocked = true;
+      break;
+    }
+    if (i == index) {
+      inserted_reason = reason;
+      inserted_update = std::move(step_update);
+    }
+    snapshots_.push_back(s);
+    ++replayed;
+  }
+  if (blocked) {
+    events_.erase(events_.begin() + index);
+    while (snapshots_.size() > start) {
+      snapshots_.pop_back();
+    }
+    snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+    return {false, reason == "IMU_INTERVAL" ? "DEFERRED_IMU_GAP" : reason, replayed, {}};
+  }
+  // A successful replay commits the inserted event exactly once, then moves
+  // the checkpoint forward while retaining the configured rollback horizon.
+  seen_.insert(e.id);
+  const int64_t newest = current().x.stamp_ns;
+  while (!events_.empty() && events_.front().stamp_ns < newest - horizon_ns_ &&
+         !snapshots_.empty()) {
+    base_ = snapshots_.front();
+    seen_.erase(events_.front().id);
+    events_.pop_front();
+    snapshots_.pop_front();
+  }
+  // Preserve the inserted event's outcome (including gate reason) for diagnostics.
+  return {true,
+          inserted_reason.empty() ? (index + 1 == events_.size() ? "IN_ORDER" : "REPROPAGATED")
+                                  : inserted_reason,
+          replayed,
+          std::move(inserted_update)};
+}
+
+/** @brief Return the newest retained state after all committed events. */
+Estimate DelayedReplay::current() const
+{
+  return snapshots_.empty() ? base_.estimate : snapshots_.back().estimate;
+}
+
+ImuSample DelayedReplay::currentImu() const
+{
+  return snapshots_.empty() ? base_.held : snapshots_.back().held;
+}
+
+/**
+ * @brief Query retained history without modifying committed snapshots.
+ * @param t Requested sensor Header time in nanoseconds.
+ * @param out Receives an exact event state or temporary propagation between events.
+ * @return False outside retained history or across an invalid IMU interval.
+ */
+bool DelayedReplay::at(int64_t t, Estimate& out) const
+{
+  if (t < base_.estimate.x.stamp_ns || t > current().x.stamp_ns) {
+    return false;
+  }
+  if (t == base_.estimate.x.stamp_ns) {
+    out = base_.estimate;
+    return true;
+  }
+  for (size_t i = 0; i < events_.size() && i < snapshots_.size(); ++i) {
+    if (events_[i].stamp_ns == t) {
+      out = snapshots_[i].estimate;
+      return true;
+    }
+    if (events_[i].stamp_ns > t) {
+      Snapshot prev = i ? snapshots_[i - 1] : base_;
+      std::string why;
+      if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
+        return false;
+      }
+      out = prev.estimate;
+      return true;
+    }
+  }
+  return false;
+}
+
+ReplayResult DelayedReplay::previewGnss(int64_t stamp_ns,
+                                        const GnssMeasurement& measurement) const
+{
+  Estimate state;
+  if (!at(stamp_ns, state)) {
+    return {false, "OUTSIDE_HISTORY_OR_IMU_GAP", 0, {}};
+  }
+  if (!gnss_.valid(measurement)) {
+    return {false, "GNSS_UNAVAILABLE", 0, {}};
+  }
+  const auto observation = gnss_.linearize(state.x, measurement);
+  auto update = josephUpdate(state, observation);
+  return {true, update.reason, 0, std::move(update)};
+}
+} // namespace eskf_localizer

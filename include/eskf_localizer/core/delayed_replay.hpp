@@ -1,0 +1,128 @@
+#pragma once
+
+#include <deque>
+#include <unordered_set>
+#include <variant>
+
+#include "eskf_localizer/core/eskf_filter.hpp"
+#include "eskf_localizer/core/imu_propagation.hpp"
+#include "eskf_localizer/measurements/gnss_position.hpp"
+#include "eskf_localizer/measurements/lidar_pose.hpp"
+#include "eskf_localizer/measurements/optical_velocity.hpp"
+#include "eskf_localizer/measurements/wheel_velocity.hpp"
+
+namespace eskf_localizer {
+/** @brief Payload alternatives accepted by the ROS-independent replay core. */
+using EventData = std::variant<ImuSample,
+                               LidarPoseMeasurement,
+                               GnssMeasurement,
+                               OpticalVelocityMeasurement,
+                               WheelVelocityMeasurement>;
+
+struct SensorEvent
+{
+  /// Sensor Header time (nanoseconds) used for sorting; never callback arrival time.
+  int64_t stamp_ns = 0;
+  /// Producer-local event identity; a header/source pair also guards duplicates.
+  uint64_t id = 0;
+  EventData data;
+};
+
+struct ReplayResult
+{
+  /// True means the event is committed to replay history, including a gated update.
+  bool accepted = false;
+  /// Stable outcome such as IN_ORDER, REPROPAGATED or DEFERRED_IMU_GAP.
+  std::string reason;
+  /// Number of later snapshots recomputed after an insertion.
+  size_t replayed = 0;
+  /// Linearized innovation statistics for the inserted event, if it updated.
+  UpdateResult update;
+};
+
+/**
+ * @brief Timestamp-ordered event history with bounded rollback and checkpoints.
+ *
+ * Events are sorted by sensor Header time, with IMU first at equal timestamps.
+ * `base_` is the committed checkpoint preceding retained events; each event has
+ * a corresponding post-event snapshot. A late event rewinds to the preceding
+ * snapshot and replays forward. If propagation cannot cross an IMU gap, the
+ * inserted event is removed and prior snapshots are restored, so callers may
+ * defer it and retry after more IMU samples arrive. `at()` queries only the
+ * retained time interval and propagates a temporary state for an interior time.
+ */
+class DelayedReplay
+{
+public:
+  /**
+   * @brief Create replay history and fixed sensor observation models.
+   * @param initial Initial nominal state and 15D covariance.
+   * @param held IMU sample whose value is held from the initial state timestamp.
+   * @param noise Core process noise, unchanged throughout replay.
+   * @param imu_in_base IMU origin in base coordinates, metres.
+   * @param gnss_in_imu GNSS antenna position relative to IMU, metres.
+   * @param optical_in_imu Kistler reference point relative to IMU, metres.
+   * @param R_imu_optical Rotation from Kistler axes to IMU axes.
+   */
+  DelayedReplay(const Estimate& initial,
+                const ImuSample& held,
+                const ImuNoise& noise,
+                const Eigen::Vector3d& imu_in_base,
+                const Eigen::Vector3d& gnss_in_imu,
+                const Eigen::Vector3d& optical_in_imu,
+                const Eigen::Matrix3d& R_imu_optical);
+  /** @brief Insert once, reorder and replay; `reason` explains rejection/defer. */
+  ReplayResult ingest(const SensorEvent& event);
+
+  /** @brief Return the newest state after all committed events. */
+  Estimate current() const;
+
+  /** @brief Return the IMU sample committed with the newest retained snapshot. */
+  ImuSample currentImu() const;
+
+  /**
+   * @brief Query retained state at a sensor time.
+   * @param stamp_ns Requested Header time in nanoseconds.
+   * @param out Receives interpolated-by-propagation state if in retained history.
+   * @return False when the requested time lies outside retained checkpoints.
+   */
+  bool at(int64_t stamp_ns, Estimate& out) const;
+
+  /** @brief Evaluate a GNSS observation at a retained time without committing it. */
+  ReplayResult previewGnss(int64_t stamp_ns, const GnssMeasurement& measurement) const;
+
+  /** @brief Drop replay events and replace the current checkpoint. */
+  void reset(const Estimate& initial, const ImuSample& held);
+
+  /** @brief Set retained replay horizon in nanoseconds. */
+  void setHorizon(int64_t ns)
+  {
+    horizon_ns_ = ns;
+  }
+
+private:
+  /// Nominal estimate and held IMU value immediately before retained events.
+  struct Snapshot
+  {
+    Estimate estimate;
+    ImuSample held;
+  };
+
+  bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
+            UpdateResult* update = nullptr) const;
+  int priority(const EventData& data) const;
+  /// Checkpoint and sorted event/snapshot arrays share a one-to-one retained suffix.
+  Snapshot base_;
+  std::deque<SensorEvent> events_;
+  std::deque<Snapshot> snapshots_;
+  /// IDs for committed events only; discarded when their events leave the horizon.
+  std::unordered_set<uint64_t> seen_;
+  ImuNoise noise_;
+  LidarPoseObservation lidar_;
+  GnssPositionObservation gnss_;
+  OpticalVelocityObservation optical_;
+  WheelVelocityObservation wheel_;
+  /// Maximum retained rollback/query interval, default 500 ms.
+  int64_t horizon_ns_ = 500000000;
+};
+} // namespace eskf_localizer

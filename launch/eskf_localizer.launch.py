@@ -1,0 +1,88 @@
+"""Start the production AHRS and the independent 15D ESKF process."""
+
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def _start_nodes(context):
+    """Build the two node actions after resolving portable launch arguments."""
+    param_file = LaunchConfiguration("param_file").perform(context)
+    use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() == "true"
+    log_level = LaunchConfiguration("log_level").perform(context)
+    cpu_affinity = LaunchConfiguration("cpu_affinity").perform(context).strip()
+    namespace = LaunchConfiguration("namespace").perform(context).strip()
+
+    # Match the production CPU set by default, while allowing deployments with
+    # different CPU layouts to pass cpu_affinity:=none or another CPU list.
+    prefix = []
+    if cpu_affinity and cpu_affinity.lower() not in {"none", "off", "false"}:
+        prefix = f"taskset -c {cpu_affinity}"
+
+    ros_args = ["--ros-args", "--log-level", log_level]
+    common_params = [{"use_sim_time": use_sim_time}]
+
+    return [
+        Node(
+            package="a2rl_ahrs",
+            executable="ahrs_node",
+            name="a2rl_ahrs",
+            output="screen",
+            prefix=prefix,
+            parameters=common_params,
+            arguments=ros_args,
+        ),
+        Node(
+            package="eskf_localizer",
+            executable="eskf_node",
+            name="eskf_localizer",
+            output="screen",
+            namespace=namespace,
+            prefix=prefix,
+            parameters=[param_file, {"use_sim_time": use_sim_time}],
+            arguments=ros_args,
+        ),
+    ]
+
+
+def generate_launch_description():
+    default_param_file = str(
+        Path(get_package_share_directory("eskf_localizer"))
+        / "config"
+        / "eskf_localizer.yaml"
+    )
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "param_file",
+                default_value=default_param_file,
+                description="ESKF ROS parameter YAML file",
+            ),
+            DeclareLaunchArgument(
+                "use_sim_time",
+                default_value="false",
+                description="Use /clock during bag replay",
+            ),
+            DeclareLaunchArgument(
+                "namespace",
+                default_value="eskf_test",
+                description="Namespace the ESKF to keep its prediction pose separate from Deskew",
+            ),
+            DeclareLaunchArgument(
+                "log_level",
+                default_value="info",
+                description="ROS log level for AHRS and ESKF",
+            ),
+            DeclareLaunchArgument(
+                "cpu_affinity",
+                default_value="2-11,18-27",
+                description="taskset CPU list; use 'none' to disable affinity",
+            ),
+            OpaqueFunction(function=_start_nodes),
+        ]
+    )

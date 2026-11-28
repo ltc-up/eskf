@@ -1,0 +1,355 @@
+#include <gtest/gtest.h>
+
+#include "eskf_localizer/core/covariance.hpp"
+#include "eskf_localizer/core/delayed_replay.hpp"
+#include "eskf_localizer/manager/health_monitor.hpp"
+#include "eskf_localizer/manager/sensor_mode_manager.hpp"
+
+using namespace eskf_localizer;
+TEST(Core, FrozenPythonPropagation)
+{
+  Estimate e;
+  e.P = Matrix15::Identity() * 0.1;
+  e.x.stamp_ns = 1000000000LL;
+  e.x.p = Eigen::Vector3d(1, 2, 3);
+  e.x.v = Eigen::Vector3d(4, -1, .5);
+  e.x.bg = Eigen::Vector3d(.01, -.02, .03);
+  e.x.ba = Eigen::Vector3d(.1, .2, -.1);
+  ImuSample s;
+  s.omega = Eigen::Vector3d(.2, -.1, .05);
+  s.force = Eigen::Vector3d(.3, .4, 9.9);
+  ASSERT_TRUE(propagate(e, s, .01, ImuNoise{}));
+  EXPECT_NEAR(e.x.p.x(), 1.04000979902104, 1e-11);
+  EXPECT_NEAR(e.x.v.y(), -.99809480327555, 1e-11);
+  EXPECT_NEAR(e.P(3, 3), .1011104415524, 1e-11);
+  EXPECT_NEAR(e.P(6, 6), .10001024999942, 1e-11);
+  EXPECT_TRUE(validCovariance(e.P));
+}
+
+TEST(Initialization, ExplicitPoseReplacementStartsFreshNominalState)
+{
+  InitializationManager manager;
+  ImuSample imu;
+  imu.stamp_ns = 3000000000LL;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  manager.setImu(imu);
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0),
+                  Eigen::Matrix3d::Identity(),
+                  2900000000LL);
+  ASSERT_TRUE(manager.ready());
+  const Estimate first = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0));
+  EXPECT_NEAR(first.x.p.x(), 1.5, 1e-12);
+  EXPECT_EQ(first.x.stamp_ns, imu.stamp_ns);
+
+  Eigen::Matrix3d rotated = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.4));
+  manager.setPose(Eigen::Vector3d(8.0, -3.0, 1.0), rotated, 3100000000LL);
+  const Estimate relocated = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0));
+  EXPECT_NEAR(relocated.x.p.x(), 8.0 + (rotated * Eigen::Vector3d(0.5, 0.0, 0.0)).x(), 1e-12);
+  EXPECT_NEAR((relocated.x.R - rotated).norm(), 0.0, 1e-12);
+  EXPECT_EQ(relocated.x.stamp_ns, 3100000000LL);
+  EXPECT_TRUE(validCovariance(relocated.P));
+  EXPECT_TRUE(relocated.x.bg.isZero(0.0));
+  EXPECT_TRUE(relocated.x.ba.isZero(0.0));
+}
+
+TEST(Health, ResetClearsFreshnessButKeepsLifetimeCounters)
+{
+  HealthMonitor health;
+  health.record("LIDAR", true, 1000000000LL, "ACCEPT");
+  health.record("LIDAR", false, 1010000000LL, "NIS_GATE");
+  ASSERT_EQ(health.state(1010000000LL, true), TrackingState::TRACKING);
+  health.resetFreshness();
+  EXPECT_EQ(health.state(1020000000LL, true), TrackingState::INITIALIZED);
+  const auto& lidar = health.sources().at("LIDAR");
+  EXPECT_EQ(lidar.accepted, 1U);
+  EXPECT_EQ(lidar.rejected, 1U);
+  EXPECT_EQ(lidar.last_good_ns, 0LL);
+}
+TEST(Measurements, IndependentJacobians)
+{
+  EskfState x;
+  x.R = so3Exp(Eigen::Vector3d(0, 0, .2));
+  LidarPoseMeasurement l;
+  l.p_base = -x.R * Eigen::Vector3d(1, 0, 0);
+  l.R_base = x.R;
+  LidarPoseObservation lidar(Eigen::Vector3d(1, 0, 0));
+  auto a = lidar.linearize(x, l);
+  EXPECT_NEAR(a.residual.norm(), 0., 1e-12);
+  EXPECT_NEAR(a.H(1, 8), -std::cos(.2), 1e-12);
+  GnssPositionObservation gnss(Eigen::Vector3d(1, 0, 0));
+  GnssMeasurement g;
+  g.fix_valid = true;
+  g.position_map = x.R * Eigen::Vector3d(1, 0, 0);
+  g.covariance = Eigen::Matrix2d::Identity();
+  EXPECT_TRUE(gnss.valid(g));
+  auto b = gnss.linearize(x, g);
+  EXPECT_NEAR(b.residual.norm(), 0., 1e-12);
+  EXPECT_EQ(b.H.rows(), 2);
+  EXPECT_EQ(b.H.cols(), 15);
+  EXPECT_DOUBLE_EQ(b.nis_limit, 13.815511);
+  EXPECT_NEAR(b.H(1, 8), std::cos(.2), 1e-12);
+  g.fix_valid = false;
+  EXPECT_FALSE(gnss.valid(g));
+  OpticalVelocityObservation optical(Eigen::Vector3d(1, 0, 0), Eigen::Matrix3d::Identity());
+  OpticalVelocityMeasurement o;
+  o.status_good = true;
+  o.xy = Eigen::Vector2d(0, 1);
+  auto c = optical.linearize(x, Eigen::Vector3d(0, 0, 1), o);
+  EXPECT_EQ(c.H.rows(), 2);
+  o.use_x = false;
+  EXPECT_EQ(optical.linearize(x, Eigen::Vector3d(0, 0, 1), o).H.rows(), 1);
+  WheelVelocityObservation wheel(Eigen::Vector3d(1, 0, 0));
+  WheelVelocityMeasurement w;
+  w.valid = true;
+  EXPECT_TRUE(wheel.valid(x, Eigen::Vector3d::Zero(), w));
+}
+TEST(Replay, DelayedAndDuplicate)
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000LL;
+  e.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = Eigen::Vector3d(0, 0, 9.80665);
+  DelayedReplay r(e,
+                  held,
+                  ImuNoise{},
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Matrix3d::Identity());
+  ImuSample a = held;
+  a.stamp_ns = 1010000000LL;
+  ImuSample b = held;
+  b.stamp_ns = 1020000000LL;
+  EXPECT_TRUE(r.ingest({a.stamp_ns, 1, a}).accepted);
+  EXPECT_TRUE(r.ingest({b.stamp_ns, 2, b}).accepted);
+  WheelVelocityMeasurement w;
+  w.stamp_ns = 1015000000LL;
+  w.valid = true;
+  EXPECT_TRUE(r.ingest({w.stamp_ns, 3, w}).accepted);
+  EXPECT_EQ(r.ingest({w.stamp_ns, 3, w}).reason, "DUPLICATE");
+  EXPECT_EQ(r.ingest({w.stamp_ns, 99, w}).reason, "DUPLICATE_HEADER_STAMP");
+  Estimate mid;
+  EXPECT_TRUE(r.at(1015000000LL, mid));
+  EXPECT_EQ(mid.x.stamp_ns, 1015000000LL);
+  EXPECT_EQ(r.current().x.stamp_ns, 1020000000LL);
+  DelayedReplay ordered(e,
+                        held,
+                        ImuNoise{},
+                        Eigen::Vector3d::Zero(),
+                        Eigen::Vector3d::Zero(),
+                        Eigen::Vector3d::Zero(),
+                        Eigen::Matrix3d::Identity());
+  ASSERT_TRUE(ordered.ingest({a.stamp_ns, 1, a}).accepted);
+  ASSERT_TRUE(ordered.ingest({w.stamp_ns, 3, w}).accepted);
+  ASSERT_TRUE(ordered.ingest({b.stamp_ns, 2, b}).accepted);
+  EXPECT_NEAR((r.current().x.p - ordered.current().x.p).norm(), 0., 1e-12);
+  EXPECT_NEAR((r.current().P - ordered.current().P).norm(), 0., 1e-12);
+  GnssMeasurement bad;
+  bad.stamp_ns = 1016000000LL;
+  bad.fix_valid = false;
+  auto rejection = r.ingest({bad.stamp_ns, 4, bad});
+  EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
+}
+
+TEST(Replay, GnssPreviewUsesHistoricalCovarianceWithoutCommit)
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000LL;
+  e.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = Eigen::Vector3d(0, 0, 9.80665);
+  DelayedReplay replay(e, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d(1, 0, 0), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  for (int i = 1; i <= 3; ++i) {
+    ImuSample imu = held;
+    imu.stamp_ns = 1000000000LL + i * 10000000LL;
+    ASSERT_TRUE(replay.ingest({imu.stamp_ns, static_cast<uint64_t>(i), imu}).accepted);
+  }
+  const auto before = replay.current();
+  GnssMeasurement gps;
+  gps.stamp_ns = 1015000000LL;
+  gps.fix_valid = true;
+  gps.position_map = Eigen::Vector3d(1.2, -0.1, 0.0);
+  gps.covariance = Eigen::Matrix2d::Identity() * 0.04;
+  const auto preview = replay.previewGnss(gps.stamp_ns, gps);
+  ASSERT_TRUE(preview.accepted);
+  ASSERT_EQ(preview.update.innovation.size(), 2);
+  EXPECT_NEAR(preview.update.innovation_covariance(0, 0),
+              preview.update.projected_state_covariance(0, 0) + gps.covariance(0, 0), 1e-12);
+  EXPECT_NEAR(preview.update.innovation_covariance(1, 1),
+              preview.update.projected_state_covariance(1, 1) + gps.covariance(1, 1), 1e-12);
+  EXPECT_NEAR((replay.current().x.p - before.x.p).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((replay.current().P - before.P).norm(), 0.0, 1e-12);
+  EXPECT_EQ(replay.current().x.stamp_ns, before.x.stamp_ns);
+}
+
+TEST(Replay, ResetStartsNewEventIdentityEpoch)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 2000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  ImuSample next = held;
+  next.stamp_ns += 10000000LL;
+  ASSERT_TRUE(replay.ingest({next.stamp_ns, 7, next}).accepted);
+  EXPECT_EQ(replay.ingest({next.stamp_ns, 7, next}).reason, "DUPLICATE");
+
+  estimate.x.p = Eigen::Vector3d(20.0, 4.0, 0.0);
+  estimate.x.stamp_ns = 3000000000LL;
+  held.stamp_ns = estimate.x.stamp_ns;
+  replay.reset(estimate, held);
+  next = held;
+  next.stamp_ns += 10000000LL;
+  EXPECT_TRUE(replay.ingest({next.stamp_ns, 7, next}).accepted);
+  EXPECT_NEAR(replay.current().x.p.x(), 20.0, 1e-9);
+}
+TEST(Replay, LongImuGapIsDeferredWithoutCommittingPartialState)
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000LL;
+  e.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = Eigen::Vector3d(0, 0, 9.80665);
+  DelayedReplay r(e,
+                  held,
+                  ImuNoise{},
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Vector3d::Zero(),
+                  Eigen::Matrix3d::Identity());
+  ImuSample late = held;
+  late.stamp_ns = 1100000000LL;
+  auto result = r.ingest({late.stamp_ns, 1, late});
+  EXPECT_FALSE(result.accepted);
+  EXPECT_EQ(result.reason, "DEFERRED_IMU_GAP");
+  EXPECT_EQ(r.current().x.stamp_ns, e.x.stamp_ns);
+  for (int i = 1; i <= 10; ++i) {
+    ImuSample sample = held;
+    sample.stamp_ns = 1000000000LL + i * 10000000LL;
+    r.ingest({sample.stamp_ns, static_cast<uint64_t>(i + 1), sample});
+  }
+  EXPECT_EQ(r.current().x.stamp_ns, late.stamp_ns);
+  EXPECT_EQ(r.ingest({late.stamp_ns, 1, late}).reason, "DUPLICATE_HEADER_STAMP");
+}
+
+TEST(Replay, ShortHeldImuGapIsSubdividedAndKeepsSensorTime)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 1000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+
+  ImuSample after_gap = held;
+  after_gap.stamp_ns += 40000000LL;
+  const auto result = replay.ingest({after_gap.stamp_ns, 1, after_gap});
+  EXPECT_TRUE(result.accepted);
+  EXPECT_EQ(result.reason, "IN_ORDER");
+  EXPECT_EQ(replay.current().x.stamp_ns, after_gap.stamp_ns);
+  Estimate within_gap;
+  EXPECT_TRUE(replay.at(1030000000LL, within_gap));
+  EXPECT_EQ(within_gap.x.stamp_ns, 1030000000LL);
+  EXPECT_NEAR(replay.current().x.p.norm(), 0.0, 1e-12);
+  EXPECT_NEAR(replay.current().x.v.norm(), 0.0, 1e-12);
+  EXPECT_TRUE(validCovariance(replay.current().P));
+}
+TEST(Replay, MeasurementsInsertedIntoDenseImuHistory)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 1000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0, 0, 9.80665);
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  for (int i = 1; i <= 49; ++i) {
+    ImuSample sample = held;
+    sample.stamp_ns += static_cast<int64_t>(i) * 10000000LL;
+    ASSERT_TRUE(replay.ingest({sample.stamp_ns, static_cast<uint64_t>(i), sample}).accepted);
+  }
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = 1210000000LL;
+  optical.xy = Eigen::Vector2d(2.0, 0.2);
+  optical.status_good = true;
+  auto result = replay.ingest({optical.stamp_ns, 100, optical});
+  EXPECT_TRUE(result.accepted) << result.reason;
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = 1280000000LL;
+  lidar.R_base = Eigen::Matrix3d::Identity();
+  result = replay.ingest({lidar.stamp_ns, 101, lidar});
+  EXPECT_TRUE(result.accepted) << result.reason;
+  EXPECT_EQ(replay.current().x.stamp_ns, 1490000000LL);
+}
+TEST(Update, JosephAndResetPreservePositiveCovariance)
+{
+  Estimate e;
+  e.P = initialCovariance();
+  GnssPositionObservation model(Eigen::Vector3d::Zero());
+  GnssMeasurement z;
+  z.fix_valid = true;
+  z.position_map = Eigen::Vector3d(1, 0, 0);
+  z.covariance = Eigen::Matrix2d::Identity() * 0.25;
+  const double prior = e.P(0, 0);
+  const auto result = josephUpdate(e, model.linearize(e.x, z));
+  EXPECT_TRUE(result.accepted) << result.reason;
+  EXPECT_GT(e.x.p.x(), 0.);
+  EXPECT_DOUBLE_EQ(e.x.p.z(), 0.);
+  EXPECT_LT(e.P(0, 0), prior);
+  EXPECT_TRUE(validCovariance(e.P));
+  Vector15 d = Vector15::Zero();
+  d[8] = 0.02;
+  EXPECT_NEAR(resetJacobian(d)(6, 7), 0.01, 1e-5);
+}
+TEST(Modes, AutoIsRoadSegmentAndHealth)
+{
+  SensorModeManager m;
+  SensorModes s;
+  s.use_gnss = 2;
+  std::string why;
+  ASSERT_TRUE(m.set(s, why));
+  EXPECT_FALSE(m.gnssEnabled(4, 100, true));
+  EXPECT_TRUE(m.gnssEnabled(4, 1000, true));
+  EXPECT_FALSE(m.gnssEnabled(4, 1000, false));
+}
+TEST(Health, ImuOnlyPropagationEventuallyLost)
+{
+  HealthMonitor h;
+  h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
+  for (int64_t t = 1010000000LL; t <= 5000000000LL; t += 10000000LL) {
+    h.record("IMU", true, t, "IN_ORDER");
+  }
+  EXPECT_EQ(h.state(1500000000LL, true), TrackingState::INITIALIZED);
+  h.record("LIDAR", true, 1500000000LL, "LIDAR:ACCEPT");
+  h.record("LIDAR", true, 1200000000LL, "LIDAR:ACCEPT");
+  EXPECT_EQ(h.sources().at("LIDAR").last_good_ns, 1500000000LL);
+  EXPECT_EQ(h.state(2500000001LL, true), TrackingState::DEGRADED);
+  EXPECT_EQ(h.state(5000000000LL, true), TrackingState::LOST);
+}

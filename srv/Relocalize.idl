@@ -1,0 +1,15 @@
+#include "geometry_msgs/msg/PoseWithCovarianceStamped.idl"
+
+module eskf_localizer {
+  module srv {
+    struct Relocalize_Request {
+      geometry_msgs::msg::PoseWithCovarianceStamped pose;
+      boolean stationary_confirmed;
+    };
+
+    struct Relocalize_Response {
+      boolean success;
+      string reason;
+    };
+  };
+};

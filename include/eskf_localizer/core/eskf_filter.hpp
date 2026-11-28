@@ -1,0 +1,47 @@
+#pragma once
+
+#include <string>
+
+#include "eskf_localizer/core/eskf_state.hpp"
+
+namespace eskf_localizer {
+/**
+ * @brief Measurement residual and linearization for `residual = z - h(x)`.
+ * `H` maps the 15D right-error state into measurement coordinates; `R` is the
+ * measurement covariance in the same units and order as the residual.
+ */
+struct LinearizedObservation
+{
+  /// Measurement residual `z - h(x)` in the observation's declared units.
+  Eigen::VectorXd residual;
+  /// Jacobian with columns ordered `[dp,dv,dtheta,dbg,dba]`.
+  Eigen::MatrixXd H;
+  /// Observation covariance matching residual row order and units.
+  Eigen::MatrixXd R;
+  /// Stable source name used by replay diagnostics.
+  std::string source;
+  /// Maximum normalized innovation squared; zero disables this gate.
+  double nis_limit = 0.;
+};
+
+/** @brief Joseph update outcome, including NIS when its solve is valid. */
+struct UpdateResult
+{
+  bool accepted = false;
+  std::string reason;
+  double nis = 0.;
+  double nis_limit = 0.;
+  Eigen::VectorXd innovation;
+  Eigen::MatrixXd projected_state_covariance;
+  Eigen::MatrixXd measurement_covariance;
+  Eigen::MatrixXd innovation_covariance;
+};
+
+/**
+ * @brief Apply a gated error-state update with Joseph covariance and SO(3) reset.
+ * @param e Nominal state and 15 x 15 covariance, modified only on acceptance.
+ * @param o Residual, Jacobian, covariance and optional NIS limit.
+ * @return Acceptance flag, diagnostic reason and normalized innovation squared.
+ */
+UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o);
+} // namespace eskf_localizer

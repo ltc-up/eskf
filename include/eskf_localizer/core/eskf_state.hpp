@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+
+#include <Eigen/Dense>
+#include <Eigen/Geometry>
+
+namespace eskf_localizer {
+using Vector15 = Eigen::Matrix<double, 15, 1>;
+using Matrix15 = Eigen::Matrix<double, 15, 15>;
+using Matrix15x12 = Eigen::Matrix<double, 15, 12>;
+using Matrix12 = Eigen::Matrix<double, 12, 12>;
+
+/**
+ * @brief Nominal state for the 15D right-error ESKF.
+ *
+ * `p`, `v`, and `R` describe the IMU origin and body attitude in the ENU map
+ * frame. `bg` and `ba` are constant body-frame gyro and specific-force biases.
+ * The tangent error order is `[dp, dv, dtheta, dbg, dba]`; `dtheta` is a right
+ * perturbation of `R`.
+ */
+struct EskfState
+{
+  /// Map ENU position of the IMU origin, metres.
+  Eigen::Vector3d p = Eigen::Vector3d::Zero();
+  /// Map ENU velocity of the IMU origin, metres per second.
+  Eigen::Vector3d v = Eigen::Vector3d::Zero();
+  /// Rotation from body/IMU axes into map ENU axes.
+  Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+  /// Gyroscope bias in body axes, radians per second.
+  Eigen::Vector3d bg = Eigen::Vector3d::Zero();
+  /// Accelerometer specific-force bias in body axes, metres per second squared.
+  Eigen::Vector3d ba = Eigen::Vector3d::Zero();
+  /// State time from the last propagated sensor Header, nanoseconds.
+  int64_t stamp_ns = 0;
+};
+
+struct Estimate
+{
+  /// Nominal state and its 15 x 15 covariance in the documented tangent order.
+  EskfState x;
+  Matrix15 P = Matrix15::Identity();
+};
+
+/** @brief Return the 3 x 3 skew-symmetric matrix for a cross product. */
+Eigen::Matrix3d skew(const Eigen::Vector3d& v);
+
+/** @brief SO(3) exponential map, with the input angle-axis vector in radians. */
+Eigen::Matrix3d so3Exp(const Eigen::Vector3d& v);
+
+/** @brief SO(3) logarithm map, returning a right-tangent rotation vector in radians. */
+Eigen::Vector3d so3Log(const Eigen::Matrix3d& R);
+
+/** @brief Right Jacobian of SO(3), matching the right perturbation convention. */
+Eigen::Matrix3d rightJacobian(const Eigen::Vector3d& v);
+
+/**
+ * @brief Inject a 15D tangent error into the nominal state.
+ * @param x State in map/body convention above.
+ * @param delta `[dp,dv,dtheta,dbg,dba]`, with rotation error on the right.
+ */
+void inject(EskfState& x, const Vector15& delta);
+
+/** @brief Map covariance after error injection using the SO(3) reset Jacobian. */
+Matrix15 resetJacobian(const Vector15& delta);
+} // namespace eskf_localizer

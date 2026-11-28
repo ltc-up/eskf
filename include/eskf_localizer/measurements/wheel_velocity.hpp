@@ -1,0 +1,39 @@
+#pragma once
+
+#include "eskf_localizer/core/eskf_filter.hpp"
+
+namespace eskf_localizer {
+/** @brief Steering-corrected base longitudinal Wheel speed in m/s. */
+struct WheelVelocityMeasurement
+{
+  /// Longitudinal base_link speed, metres per second.
+  double speed_m_s = 0.;
+  /// Adapter-level variance, (m/s)^2, before the fixed observation floor.
+  double variance = 0.01;
+  /// Original EAV26 WheelSpeed Header timestamp, nanoseconds.
+  int64_t stamp_ns = 0;
+  /// False means no observation is available; zero speed remains a valid value.
+  bool valid = false;
+};
+
+/** @brief Wheel vx observation with IMU-to-base angular-rate compensation. */
+class WheelVelocityObservation
+{
+public:
+  /** @param imu_in_base IMU origin in base_link coordinates, metres. */
+  explicit WheelVelocityObservation(const Eigen::Vector3d& imu_in_base) : lever_(imu_in_base)
+  {
+  }
+
+  /** @brief Build one-dimensional longitudinal body-frame velocity residual. */
+  LinearizedObservation linearize(const EskfState& x,
+                                  const Eigen::Vector3d& omega,
+                                  const WheelVelocityMeasurement& z) const;
+  /** @brief Reject invalid speed and implausible longitudinal residuals. */
+  bool
+  valid(const EskfState& x, const Eigen::Vector3d& omega, const WheelVelocityMeasurement& z) const;
+
+private:
+  Eigen::Vector3d lever_;
+};
+} // namespace eskf_localizer

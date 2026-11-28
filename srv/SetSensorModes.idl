@@ -1,0 +1,16 @@
+module eskf_localizer {
+  module srv {
+    struct SetSensorModes_Request {
+      boolean use_lidar_pose;
+      uint8 use_gnss;
+      boolean use_kistler;
+      boolean use_wheel_fallback;
+    };
+
+    struct SetSensorModes_Response {
+      boolean success;
+      string message;
+      string current_state;
+    };
+  };
+};

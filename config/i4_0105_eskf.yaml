@@ -1,0 +1,29 @@
+/**:
+  ros__parameters:
+    use_lidar_pose: true
+    use_gnss: 0
+    use_kistler: true
+    use_wheel_fallback: false
+    use_legacy_wheel_twist: false
+    use_vectornav_fallback: false
+    topics:
+      bosch_imu: /sensor/bosch/imu
+      kistler: /sensor/kistler/measurement
+      kistler_status: /sensor/kistler/status
+      gnss: /vectornav/raw/gps
+      lidar_pose: /localization/ndt_pose
+      initial_pose: /initialpose3d
+      odom: /localization/pose_twist_fusion_filter/kinematic_state
+      # Keep the unconsumed ESKF prediction distinct from the independent
+      # lidar_pose_estimation trajectory feeding lidar_deskew.
+      pose_prediction: /i4/eskf_pose_prediction_unused
+      twist_compat: /localization/twist_estimator/twist_from_ins
+      acc_compat: /localization/acc_lowpass
+    extrinsics:
+      imu_bosch: [1.465, 0.172, 0.0403, 0.0, 0.0, 1.0, 0.0]
+      kistler: [3.066, 0.0, 0.189, 0.0, 0.0, 0.0, 1.0]
+      vectornav_ant1: [3.247, 0.0, 0.583, 0.0, 0.0, 0.0, 1.0]
+      vectornav: [1.677, 0.0, 0.056, 1.0, 0.0, 0.0, 0.0]
+      lidar_front: [2.308, 0.0, 0.666, -0.7019102036, -0.0008611177, -0.7122609284, 0.0023862871]
+      lidar_left: [1.640, 0.190, 0.737, -0.3516801814, -0.6105421494, -0.3522360302, 0.6160268767]
+      lidar_right: [1.640, -0.190, 0.737, 0.3546162544, -0.6098349929, 0.3542029976, 0.6139127219]

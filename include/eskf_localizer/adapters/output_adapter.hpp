@@ -1,0 +1,42 @@
+#pragma once
+
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include "eskf_localizer/core/eskf_state.hpp"
+#include "eskf_localizer/core/imu_propagation.hpp"
+
+namespace eskf_localizer {
+/**
+ * @brief Publish compatible Odometry and sensor-motion outputs.
+ *
+ * State is at the IMU origin while production outputs describe `base_link`.
+ * The adapter applies the fixed IMU-to-base lever arm to position, body
+ * velocity and covariance. It does not broadcast dynamic TF.
+ */
+class OutputAdapter
+{
+public:
+  /** @param node ROS node owning publishers and output topic parameters.
+   *  @param imu_in_base IMU origin in base_link coordinates, metres. */
+  OutputAdapter(rclcpp::Node& node, const Eigen::Vector3d& imu_in_base);
+
+  /** @brief Publish map/base_link Odometry at the estimate Header time. */
+  void publishEstimate(const Estimate& e, const ImuSample& imu);
+
+  /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
+  void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, double variance);
+
+private:
+  /// Production-compatible fused state and raw selected-motion publishers.
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
+  rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
+  /// IMU origin in base_link axes, metres, for reference-point conversion.
+  Eigen::Vector3d lever_;
+};
+} // namespace eskf_localizer
