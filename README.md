@@ -149,11 +149,21 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 ## Validation status
 
 The architecture closeout checks source ownership, health mode constraints,
-diagnostic keys and a Release build. The current changes still require normal
-initialization and activation, paused-clock recovery, EAV25/EAV26 Wheel health,
-GNSS modes 0/1/2, Bosch backup handoff under TRACKING, and full Loop44 runtime
-regression before production acceptance. No replay result below is evidence
-for the current static closeout revision.
+diagnostic keys and a Release build. On 2026-11-28 the final reliability run
+passed the Core and Adapter suites (22 and 10 tests), the LOST relocalization
+integration test, and a deterministic ESKF/DelayedReplay comparison (1,128
+records bitwise identical to the 8a9e097 reference). The runtime attempt used
+the official Release binary in `REPLAY:1` at 1×. It exposed and corrected a
+global_init/NDT map-path mismatch, then completed global initialization,
+paused-clock activation and Observer handoff. After playback resumed, NDT
+repeatedly returned `TARGET_TOO_SMALL`; LiDAR observations carried the covariance
+sentinel 100 and the ESKF entered LOST. The normal closed-loop gate therefore
+did not pass. GNSS 0/1/2 live behavior, EAV25/EAV26 source switching, Bosch
+handoff under TRACKING, and the full Loop44 regression were not run after that
+gate failed. Current release deployment remains NO-GO pending resolution of the
+NDT target-size failure and successful closed-loop revalidation. Raw logs and
+the phase results are archived on the added volume under
+`/media/ltc/新加卷/autoeagle/phase_i1_eskf/acceptance_2026-11-28/`.
 
 A Release build and the current Core/Adapter/StateMachine/VelocityInputManager
 tests pass. This result covers module behavior; it does not certify a new full
