@@ -166,6 +166,7 @@ private:
   std::map<std::string, std::string> last_source_log_state_;
   std::string last_sensor_health_log_state_;
   std::string last_vx_source_log_state_;
+  std::string last_fusion_mode_log_state_;
   /// One-second summary counters; callback synchronization uses mutex_.
   std::chrono::steady_clock::time_point last_lidar_summary_ = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point last_imu_summary_ = std::chrono::steady_clock::now();
@@ -194,6 +195,10 @@ private:
   uint64_t lidar_rejected_window_ = 0;
   uint64_t lidar_deferred_window_ = 0;
   std::map<std::string, uint64_t> lidar_reject_reasons_window_;
+  /// Most recent LiDAR measurement covariance/NIS actually committed by Replay.
+  int64_t last_lidar_fused_stamp_ns_ = 0;
+  Eigen::Vector3d last_lidar_fused_covariance_ = Eigen::Vector3d::Zero();
+  double last_lidar_fused_nis_ = std::numeric_limits<double>::quiet_NaN();
 
   // Sensor cache times are original Header nanoseconds; velocity uses base_link axes in m/s.
   /// Latest KistlerStatus and raw Kistler/Wheel acquisition times, nanoseconds.
@@ -228,7 +233,8 @@ private:
   /// False until a valid Kistler vy sample exists in the active arbitration window.
   bool have_lateral_ = false;
   /// Most recent Wheel Header time selected/queued for a longitudinal update.
-  int64_t last_wheel_fused_ns_ = 0;
+  int64_t last_wheel_selected_ns_ = 0;
+  int64_t last_fused_kistler_vy_stamp_ns_ = 0;
   /// Latest raw Kistler vx for the low-speed mutual-exclusion rule, m/s.
   double last_kistler_vx_ = 0.0;
   /// Latest EAV26 wheel speed for Kistler fault comparison, m/s.
