@@ -366,6 +366,13 @@ TEST(Health, FirstPositionTimeoutStartsOnlyAfterActivation)
   EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 4000000000LL),
             TrackingState::TRACKING);
 }
+TEST(Health, SmallFutureHeaderLeadDoesNotFlipFreshPositionToDegraded)
+{
+  HealthMonitor h;
+  h.record("LIDAR", true, 5010000000LL, "LIDAR:ACCEPT");
+  EXPECT_EQ(h.state(5000000000LL, true, true, false), TrackingState::TRACKING);
+  EXPECT_EQ(h.state(4980000000LL, true, true, false), TrackingState::DEGRADED);
+}
 TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
 {
   HealthMonitor h;

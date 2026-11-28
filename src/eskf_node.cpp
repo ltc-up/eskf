@@ -417,44 +417,108 @@ void EskfNode::createServices()
           res->message = "activation rejected: filter is not initialized";
           return;
         }
-        const auto state = trackingState(now().nanoseconds());
-        // Initial publication is the bootstrap needed for NDT to receive a
-        // fresh ESKF Seed. Permit a healthy initialized state before the first
-        // accepted NDT observation; degraded/lost states remain blocked.
-        if (state != TrackingState::INITIALIZED && state != TrackingState::TRACKING) {
-          active_ = false;
-          output_->setPublishingEnabled(false);
-          res->success = false;
-          res->message = "activation rejected: state must be INITIALIZED or TRACKING";
-          return;
-        }
+        const auto now_ns = now().nanoseconds();
         const auto steady_now = std::chrono::steady_clock::now();
-        const bool imu_fresh = have_imu_ && last_imu_.stamp_ns > 0 &&
-            last_imu_.omega.allFinite() && last_imu_.force.allFinite() &&
+        const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
+        const auto state = trackingState(now_ns);
+        const auto modes = modes_.get();
+        const bool gnss_health_enabled = modes.use_gnss == 1 ||
+            (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj_, planner_s_, true));
+        const bool waiting_for_first_position = !active_ &&
+            !health_.hasAcceptedPosition(modes.use_lidar_pose, gnss_health_enabled);
+        // Before the first publication, NDT cannot receive the ESKF Odometry
+        // seed it needs to produce the first position update. Permit only this
+        // bootstrap-only DEGRADED state; the independent freshness and finite
+        // state checks below still reject stale IMU/velocity or invalid state.
+        const bool bootstrap_degraded = state == TrackingState::DEGRADED &&
+            waiting_for_first_position;
+        const int64_t imu_age_ns = last_imu_.stamp_ns > 0 ? now_ns - last_imu_.stamp_ns
+                                                           : std::numeric_limits<int64_t>::max();
+        const int64_t velocity_age_ns = last_velocity_stamp_ns_ > 0
+            ? now_ns - last_velocity_stamp_ns_ : std::numeric_limits<int64_t>::max();
+        const bool imu_header_fresh = imu_age_ns >= -25000000LL &&
+            imu_age_ns <= kCommittedImuDegradedAfterNs;
+        const bool velocity_header_fresh = velocity_age_ns >= -25000000LL &&
+            velocity_age_ns <= kVelocityArbitrationWindowNs;
+        const bool imu_steady_fresh =
             last_selected_imu_steady_.time_since_epoch().count() > 0 &&
             steady_now - last_selected_imu_steady_ <=
                 std::chrono::nanoseconds(kCommittedImuDegradedAfterNs);
-        const bool velocity_fresh = have_velocity_ && last_velocity_stamp_ns_ > 0 &&
-            last_velocity_.allFinite() && last_velocity_steady_.time_since_epoch().count() > 0 &&
+        const bool velocity_steady_fresh =
+            last_velocity_steady_.time_since_epoch().count() > 0 &&
             steady_now - last_velocity_steady_ <=
                 std::chrono::nanoseconds(kVelocityArbitrationWindowNs);
+        const bool imu_fresh = have_imu_ && last_imu_.stamp_ns > 0 &&
+            last_imu_.omega.allFinite() && last_imu_.force.allFinite() &&
+            (imu_steady_fresh || (sim_paused && imu_header_fresh));
+        const bool velocity_fresh = have_velocity_ && last_velocity_stamp_ns_ > 0 &&
+            last_velocity_.allFinite() &&
+            (velocity_steady_fresh || (sim_paused && velocity_header_fresh));
         const auto& estimate = replay_->current();
-        const bool filter_finite = estimate.x.stamp_ns > 0 && estimate.x.p.allFinite() &&
+        const bool filter_time_fresh = estimate.x.stamp_ns > 0 &&
+            std::abs(now_ns - estimate.x.stamp_ns) <= kCommittedImuDegradedAfterNs;
+        const bool filter_finite = filter_time_fresh && estimate.x.p.allFinite() &&
             estimate.x.v.allFinite() && estimate.x.R.allFinite() && estimate.x.bg.allFinite() &&
             estimate.x.ba.allFinite() && estimate.P.allFinite() &&
             estimate.P.diagonal().minCoeff() >= 0.0 &&
             (estimate.x.R.transpose() * estimate.x.R - Eigen::Matrix3d::Identity()).norm() < 1e-3 &&
             std::abs(estimate.x.R.determinant() - 1.0) < 1e-3;
-        if (!imu_fresh || !velocity_fresh || !filter_finite) {
+        const bool state_allowed = state == TrackingState::INITIALIZED ||
+            state == TrackingState::TRACKING || bootstrap_degraded;
+        if (!imu_fresh || !velocity_fresh || !filter_finite || !state_allowed) {
           active_ = false;
           output_->setPublishingEnabled(false);
           res->success = false;
-          res->message = !imu_fresh ? "activation rejected: selected IMU is not fresh" :
-              !velocity_fresh ? "activation rejected: selected velocity is not fresh" :
-                                "activation rejected: filter state is invalid";
+          std::ostringstream reason;
+          reason << "activation rejected: state=" << stateName(state)
+                 << " imu=" << (imu_fresh ? "fresh" : "stale_or_missing")
+                 << " velocity=" << (velocity_fresh ? "fresh" : "stale_or_missing")
+                 << " filter=" << (filter_finite ? "valid" : "invalid_or_time_misaligned")
+                 << " sim_clock=" << (sim_paused ? "paused" : "advancing");
+          if (!velocity_fresh) {
+            const auto source_reason = [this](const char* name) {
+              const auto it = health_.sources().find(name);
+              return it == health_.sources().end() || it->second.last_reason.empty()
+                  ? std::string("no_accepted_sample") : it->second.last_reason;
+            };
+            reason << " vx_source=none"
+                   << " kistler=" << source_reason("KISTLER_VX")
+                   << " wheel=" << source_reason("WHEEL_VX");
+          }
+          if (!state_allowed) {
+            const auto committed_ns = replay_->currentImu().stamp_ns;
+            const auto source_reason = [this](const char* name) {
+              const auto it = health_.sources().find(name);
+              if (it == health_.sources().end()) return std::string("NOT_SEEN");
+              return it->second.last_reason.empty() ? std::string("NO_RESULT")
+                                                     : it->second.last_reason;
+            };
+            const auto source_age_ms = [this, now_ns](const char* name) {
+              const auto it = health_.sources().find(name);
+              return it == health_.sources().end() || it->second.last_good_ns <= 0
+                  ? -1.0 : (now_ns - it->second.last_good_ns) * 1e-6;
+            };
+            reason << " committed_imu_age_ms="
+                   << (committed_ns > 0 ? (now_ns - committed_ns) * 1e-6 : -1.0)
+                   << " first_position="
+                   << (health_.hasAcceptedPosition(modes.use_lidar_pose, gnss_health_enabled)
+                           ? "seen" : "waiting_for_seed_loop");
+            if (state == TrackingState::DEGRADED || state == TrackingState::LOST) {
+              reason << " sources={KISTLER_VX:" << source_reason("KISTLER_VX")
+                     << '@' << source_age_ms("KISTLER_VX") << "ms,WHEEL_VX:"
+                     << source_reason("WHEEL_VX") << '@' << source_age_ms("WHEEL_VX")
+                     << "ms,LIDAR:" << source_reason("LIDAR") << '@'
+                     << source_age_ms("LIDAR") << "ms,GNSS:" << source_reason("GNSS")
+                     << '@' << source_age_ms("GNSS") << "ms}";
+            }
+          }
+          res->message = reason.str();
           return;
         }
-        if (!active_) active_since_steady_ = steady_now;
+        if (!active_) {
+          active_since_steady_ = steady_now;
+          active_since_ros_ns_ = now_ns;
+        }
         active_ = true;
         output_->setPublishingEnabled(true);
         output_->publishEstimate(replay_->current(), replay_->currentImu());
@@ -702,7 +766,10 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   last_wheel_fused_ns_ = 0;
   health_.resetFreshness();
   health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
-  if (active_) active_since_steady_ = std::chrono::steady_clock::now();
+  if (active_) {
+    active_since_steady_ = std::chrono::steady_clock::now();
+    active_since_ros_ns_ = now().nanoseconds();
+  }
   init_.setState(TrackingState::INITIALIZED);
 
   // The state epoch is stamped at the fresh real IMU time; the pose Header remains
@@ -745,7 +812,10 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   const auto modes = modes_.get();
   const bool gnss_health_enabled = modes.use_gnss == 1 ||
       (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj_, planner_s_, true));
-  const auto active_elapsed = active_since_steady_.time_since_epoch().count() > 0
+  const bool use_sim_time = get_parameter("use_sim_time").as_bool();
+  const auto active_elapsed = use_sim_time && active_since_ros_ns_ > 0
+      ? std::max<int64_t>(0, now_ns - active_since_ros_ns_)
+      : active_since_steady_.time_since_epoch().count() > 0
       ? std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - active_since_steady_).count()
       : 0LL;
@@ -769,7 +839,8 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   const auto fresh_velocity = [&sources, now_ns](const char* name) {
     const auto it = sources.find(name);
     return it != sources.end() && it->second.last_good_ns > 0 &&
-           now_ns >= it->second.last_good_ns && now_ns - it->second.last_good_ns <=
+           now_ns - it->second.last_good_ns >= -25000000LL &&
+           now_ns - it->second.last_good_ns <=
                kVelocityArbitrationWindowNs;
   };
   if (!fresh_velocity("KISTLER_VX") && !fresh_velocity("WHEEL_VX")) {
@@ -789,6 +860,27 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   if (severity(propagation_state) > severity(aggregate)) aggregate = propagation_state;
   if (severity(velocity_state) > severity(aggregate)) aggregate = velocity_state;
   return aggregate;
+}
+
+/** @brief Distinguish a paused simulated clock from a real sensor outage. */
+bool EskfNode::updateSimulationClockState(
+    int64_t now_ns, std::chrono::steady_clock::time_point steady_now)
+{
+  if (!get_parameter("use_sim_time").as_bool() || now_ns <= 0) {
+    last_clock_ros_ns_ = 0;
+    last_clock_advance_steady_ = {};
+    simulation_clock_paused_ = false;
+    return false;
+  }
+  if (last_clock_ros_ns_ == 0 || now_ns != last_clock_ros_ns_) {
+    last_clock_ros_ns_ = now_ns;
+    last_clock_advance_steady_ = steady_now;
+    simulation_clock_paused_ = false;
+  } else if (last_clock_advance_steady_.time_since_epoch().count() > 0) {
+    simulation_clock_paused_ = steady_now - last_clock_advance_steady_ >=
+        std::chrono::milliseconds(200);
+  }
+  return simulation_clock_paused_;
 }
 
 /**
@@ -1908,6 +2000,8 @@ void EskfNode::publishStatus()
 {
   std::lock_guard<std::mutex> l(mutex_);
   const int64_t now_ns = now().nanoseconds();
+  const auto steady_now = std::chrono::steady_clock::now();
+  const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
   const auto s = trackingState(now_ns);
   std_msgs::msg::String state;
   state.data = stateName(s);
@@ -1918,8 +2012,8 @@ void EskfNode::publishStatus()
     diagnostic_msgs::msg::DiagnosticStatus d;
     d.name = "eskf_localizer/" + item.first;
     d.hardware_id = "a2rl";
-    const double age_s =
-        item.second.last_good_ns ? (now_ns - item.second.last_good_ns) * 1e-9 : 1e9;
+    const double age_s = item.second.last_good_ns
+        ? std::max(0.0, (now_ns - item.second.last_good_ns) * 1e-9) : 1e9;
     const double event_header_age_s = item.second.last_event_header_ns > 0
                                           ? (now_ns - item.second.last_event_header_ns) * 1e-9
                                           : std::numeric_limits<double>::infinity();
@@ -1930,6 +2024,29 @@ void EskfNode::publishStatus()
                     ? 2
                     : 0;
     d.message = item.second.last_reason;
+    const auto& reason = item.second.last_reason;
+    const bool inactive = reason == "MODE_DISABLED" || reason == "AUTO_REGION_DISABLED" ||
+        reason == "RESEARCH_FUSION_DISABLED" || reason == "KISTLER_VX_SELECTED" ||
+        reason == "LEGACY_OUTPUT_DUPLICATE";
+    const bool accepted = reason == "IN_ORDER" || reason == "REPROPAGATED" ||
+        reason == "INITIALIZED" || reason == "RELOCALIZED" ||
+        reason.find("ACCEPT") != std::string::npos;
+    const std::string source_state = inactive ? "INACTIVE"
+        : (d.level == 1 || d.level == 3) ? "STALE"
+        : accepted ? "VALID" : "INVALID_OR_REJECTED";
+    auto [source_log, source_inserted] =
+        last_source_log_state_.try_emplace(item.first, source_state);
+    if (item.first != "INITIALIZATION" && !source_inserted &&
+        source_log->second != source_state) {
+      if (source_state == "VALID") {
+        RCLCPP_INFO(get_logger(), "SENSOR %s recovered (%s)",
+                    item.first.c_str(), d.message.c_str());
+      } else if (source_state != "INACTIVE") {
+        RCLCPP_WARN(get_logger(), "SENSOR %s %s (%s)",
+                    item.first.c_str(), source_state.c_str(), d.message.c_str());
+      }
+      source_log->second = source_state;
+    }
     diagnostic_msgs::msg::KeyValue v;
     v.key = "accepted";
     v.value = std::to_string(item.second.accepted);
@@ -1948,7 +2065,6 @@ void EskfNode::publishStatus()
     a.status.push_back(d);
   }
   const auto receives = health_.receiveSnapshot();
-  const auto steady_now = std::chrono::steady_clock::now();
   const auto receive_timeout = [](const std::string& name) {
     if (name.rfind("IMU_", 0) == 0) return 0.10;
     if (name == "LIDAR") return 0.25;
@@ -1964,9 +2080,21 @@ void EskfNode::publishStatus()
     diagnostic_msgs::msg::DiagnosticStatus d;
     d.name = "eskf_localizer/receive/" + item.first;
     d.hardware_id = "a2rl";
-    d.level = receive_age > receive_timeout(item.first) ? 1 : 0;
-    d.message = item.second.received == 0 ? "NEVER_RECEIVED" :
+    d.level = sim_paused ? 3 : receive_age > receive_timeout(item.first) ? 1 : 0;
+    d.message = sim_paused ? "SIM_CLOCK_PAUSED" :
+                item.second.received == 0 ? "NEVER_RECEIVED" :
                 d.level ? "RECEIVE_TIMEOUT" : "RECEIVING";
+    auto [receive_log, receive_inserted] =
+        last_receive_log_state_.try_emplace(item.first, d.message);
+    if (!sim_paused && !receive_inserted && receive_log->second != d.message) {
+      if (d.message == "RECEIVING") {
+        RCLCPP_INFO(get_logger(), "SENSOR_RECEIVE %s recovered", item.first.c_str());
+      } else if (d.message == "RECEIVE_TIMEOUT") {
+        RCLCPP_WARN(get_logger(), "SENSOR_RECEIVE %s timeout (%.3f s)",
+                    item.first.c_str(), receive_age);
+      }
+      receive_log->second = d.message;
+    }
     diagnostic_msgs::msg::KeyValue v;
     v.key = "receive_age_s";
     v.value = std::isfinite(receive_age) ? std::to_string(receive_age) : "unreceived";
@@ -2007,6 +2135,7 @@ void EskfNode::publishStatus()
   auto fresh = [&](const char* name, int64_t max_age) {
     auto it = health_.sources().find(name);
     return it != health_.sources().end() && it->second.last_good_ns > 0 &&
+           now_ns - it->second.last_good_ns >= -25000000LL &&
            now_ns - it->second.last_good_ns <= max_age;
   };
   // Sensor availability is reported separately from aggregate filter state.
@@ -2062,6 +2191,25 @@ void EskfNode::publishStatus()
     sensor.values.push_back(detail);
   }
   a.status.push_back(sensor);
+  if (!last_sensor_health_log_state_.empty() &&
+      last_sensor_health_log_state_ != sensor.message) {
+    if (sensor.message == "SENSORS_AVAILABLE") {
+      RCLCPP_INFO(get_logger(), "SENSOR_HEALTH recovered (%s)", sensor.message.c_str());
+    } else {
+      RCLCPP_WARN(get_logger(), "SENSOR_HEALTH %s", sensor.message.c_str());
+    }
+  }
+  last_sensor_health_log_state_ = sensor.message;
+  const auto log_source_change = [this](const char* label, const std::string& current,
+                                        std::string& previous) {
+    if (!previous.empty() && previous != current) {
+      RCLCPP_INFO(get_logger(), "SENSOR_SOURCE %s %s -> %s",
+                  label, previous.c_str(), current.c_str());
+    }
+    previous = current;
+  };
+  log_source_change("vx", optical_vx ? "kistler" : wheel_vx ? "wheel" : "none",
+                    last_vx_source_log_state_);
   diag_pub_->publish(a);
 
   // State changes are rare, so report them immediately rather than polling logs.
@@ -2075,6 +2223,64 @@ void EskfNode::publishStatus()
       RCLCPP_INFO(get_logger(), "%s", message.c_str());
     }
     last_reported_state_ = s;
+  }
+
+  if (steady_now - last_health_summary_ >= std::chrono::seconds(1)) {
+    const auto current_modes = modes_.get();
+    const bool gnss_enabled = current_modes.use_gnss == 1 ||
+        (current_modes.use_gnss == 2 &&
+         modes_.gnssEnabled(planner_traj_, planner_s_, true));
+    const auto color = [](const std::string& value) {
+      if (value == "OK" || value == "TRACKING" || value == "RX" ||
+          value == "wheel" || value == "kistler") return "\033[32m";
+      if (value == "WARN" || value == "WAIT" || value == "STALE" || value == "PAUSED")
+        return "\033[33m";
+      if (value == "BAD" || value == "LOST" || value == "NO_RX" ||
+          value == "INVALID" || value == "none")
+        return "\033[31m";
+      return "\033[90m";
+    };
+    const auto tagged = [&color](const char* name, const std::string& value) {
+      return std::string(color(value)) + name + "=" + value + "\033[0m";
+    };
+    const auto receive_state = [&receives, sim_paused, steady_now](const char* name, bool enabled) {
+      if (!enabled) return std::string("OFF");
+      if (sim_paused) return std::string("PAUSED");
+      const auto it = receives.find(name);
+      if (it == receives.end() || it->second.received == 0) return std::string("NO_RX");
+      const double age = std::chrono::duration<double>(steady_now - it->second.last_receive).count();
+      const double timeout = std::string(name).rfind("IMU_", 0) == 0 ? 0.10 : 0.25;
+      return age <= timeout ? std::string("RX") : std::string("STALE");
+    };
+    const auto source_state = [this, now_ns](const char* name, bool enabled,
+                                              int64_t max_age_ns) {
+      if (!enabled) return std::string("OFF");
+      const auto it = health_.sources().find(name);
+      if (it == health_.sources().end() || it->second.last_good_ns <= 0)
+        return it != health_.sources().end() && it->second.rejected > 0
+            ? std::string("INVALID") : std::string("WAIT");
+      const int64_t age_ns = now_ns - it->second.last_good_ns;
+      if (age_ns < -25000000LL || age_ns > max_age_ns) return std::string("STALE");
+      return std::string("OK");
+    };
+    const bool kistler_enabled = current_modes.use_kistler;
+    const bool wheel_enabled = current_modes.use_wheel_fallback;
+    const std::string vx_source = optical_vx ? "kistler" : wheel_vx ? "wheel" : "none";
+    const char* overall_color = s == TrackingState::TRACKING ? "\033[32m"
+        : s == TrackingState::DEGRADED ? "\033[33m"
+        : s == TrackingState::LOST ? "\033[31m" : "\033[90m";
+    RCLCPP_INFO(get_logger(),
+        "%sESKF health %s\033[0m %s %s %s %s %s %s %s active=%s clock=%s",
+        overall_color, state.data.c_str(),
+        tagged("Bosch", receive_state("IMU_BOSCH", true)).c_str(),
+        tagged("VectorNav", receive_state("IMU_VECTORNAV", true)).c_str(),
+        tagged("Kistler", source_state("KISTLER_VX", kistler_enabled, kVelocityArbitrationWindowNs)).c_str(),
+        tagged("Wheel", source_state("WHEEL_VX", wheel_enabled, kVelocityArbitrationWindowNs)).c_str(),
+        tagged("LiDAR", source_state("LIDAR", current_modes.use_lidar_pose, 3000000000LL)).c_str(),
+        tagged("GNSS", source_state("GNSS", gnss_enabled, 3000000000LL)).c_str(),
+        tagged("VX", vx_source).c_str(), active_ ? "YES" : "NO",
+        sim_paused ? "PAUSED" : "RUNNING");
+    last_health_summary_ = steady_now;
   }
 
   if (steady_now - last_imu_summary_ >= std::chrono::seconds(1)) {
@@ -2116,7 +2322,7 @@ void EskfNode::publishStatus()
     }
     const std::string imu_reason_text =
         imu_reason_summary.tellp() > 0 ? imu_reason_summary.str() : "none";
-    RCLCPP_INFO(get_logger(),
+    if (std::getenv("ESKF_RESEARCH_DIAGNOSTICS") != nullptr) RCLCPP_INFO(get_logger(),
                 "IMU_CALLBACK_DIAG received=%lu processed=%lu bosch=%lu vectornav=%lu "
                 "max_receive_gap_ms=%.3f queue_wait_ms=%.3f queue_max=%zu queue_dropped=%lu "
                 "input_wait_ms=%.3f oldest_input_age_ms=%.3f input_dropped=%lu "
@@ -2177,14 +2383,14 @@ void EskfNode::publishStatus()
     const auto source = health_.sources().find("LIDAR");
     const uint64_t cumulative_fused = source == health_.sources().end() ? 0 : source->second.accepted;
     const uint64_t cumulative_rejected = source == health_.sources().end() ? 0 : source->second.rejected;
-    RCLCPP_INFO(get_logger(),
+    if (std::getenv("ESKF_RESEARCH_DIAGNOSTICS") != nullptr) RCLCPP_INFO(get_logger(),
                 "LiDAR 1s summary: fused=%lu rejected=%lu deferred=%lu cumulative=%lu/%lu",
                 static_cast<unsigned long>(lidar_fused_window_),
                 static_cast<unsigned long>(lidar_rejected_window_),
                 static_cast<unsigned long>(lidar_deferred_window_),
                 static_cast<unsigned long>(cumulative_fused),
                 static_cast<unsigned long>(cumulative_rejected));
-    if (lidar_rejected_window_ > 0) {
+    if (std::getenv("ESKF_RESEARCH_DIAGNOSTICS") != nullptr && lidar_rejected_window_ > 0) {
       std::ostringstream reasons;
       bool first = true;
       for (const auto& item : lidar_reject_reasons_window_) {
@@ -2193,7 +2399,7 @@ void EskfNode::publishStatus()
       }
       RCLCPP_ERROR(get_logger(), "LiDAR final rejects this second: %s", reasons.str().c_str());
     }
-    if (lidar_deferred_window_ > 0) {
+    if (std::getenv("ESKF_RESEARCH_DIAGNOSTICS") != nullptr && lidar_deferred_window_ > 0) {
       RCLCPP_WARN(get_logger(), "LiDAR events deferred for IMU coverage this second: %lu",
                   static_cast<unsigned long>(lidar_deferred_window_));
     }

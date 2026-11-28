@@ -9,6 +9,7 @@ constexpr int64_t kObservationDegradedAfterNs = 1000000000LL;
 constexpr int64_t kObservationLostAfterNs = 3000000000LL;
 constexpr int64_t kFirstPositionDegradedAfterNs = 1000000000LL;
 constexpr int64_t kFirstPositionLostAfterNs = 3000000000LL;
+constexpr int64_t kHeaderFutureToleranceNs = 25000000LL;
 } // namespace
 
 /**
@@ -92,7 +93,7 @@ TrackingState HealthMonitor::state(int64_t now, bool initialized,
   const auto fresh = [this, now](const char* key) {
     const auto it = sources_.find(key);
     return it != sources_.end() && it->second.last_good_ns > 0 &&
-           now >= it->second.last_good_ns;
+           now - it->second.last_good_ns >= -kHeaderFutureToleranceNs;
   };
   const bool lidar_fresh = fresh("LIDAR") && now - sources_.at("LIDAR").last_good_ns <=
                                                   kObservationLostAfterNs;

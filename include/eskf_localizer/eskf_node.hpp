@@ -119,6 +119,8 @@ private:
 
   // Reporting: health state separates filter state from source availability.
   TrackingState trackingState(int64_t now_ns) const;
+  bool updateSimulationClockState(
+      int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void publishStatus();
 
   // Callback synchronization and event identity.
@@ -153,9 +155,21 @@ private:
   bool have_imu_ = false;
   /// Last published health state; transition logs are emitted once per change.
   std::optional<TrackingState> last_reported_state_;
+  /// ROS time progress is sampled on the wall timer so a deliberate bag pause
+  /// can be distinguished from a real sensor outage without changing headers.
+  int64_t last_clock_ros_ns_ = 0;
+  std::chrono::steady_clock::time_point last_clock_advance_steady_{};
+  bool simulation_clock_paused_ = false;
+  int64_t active_since_ros_ns_ = 0;
+  /// Last logged diagnostic categories; the 100 ms status timer logs only edges.
+  std::map<std::string, std::string> last_receive_log_state_;
+  std::map<std::string, std::string> last_source_log_state_;
+  std::string last_sensor_health_log_state_;
+  std::string last_vx_source_log_state_;
   /// One-second summary counters; callback synchronization uses mutex_.
   std::chrono::steady_clock::time_point last_lidar_summary_ = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point last_imu_summary_ = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point last_health_summary_ = std::chrono::steady_clock::now();
   std::optional<std::chrono::steady_clock::time_point> last_imu_callback_entry_;
   uint64_t imu_callback_count_window_ = 0;
   uint64_t bosch_callback_count_window_ = 0;
