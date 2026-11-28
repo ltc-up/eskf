@@ -397,18 +397,48 @@ void EskfNode::createServices()
           res->message = "activation rejected: filter is not initialized";
           return;
         }
-        if (trackingState(now().nanoseconds()) != TrackingState::TRACKING) {
+        const auto state = trackingState(now().nanoseconds());
+        // Initial publication is the bootstrap needed for NDT to receive a
+        // fresh ESKF Seed. Permit a healthy initialized state before the first
+        // accepted NDT observation; degraded/lost states remain blocked.
+        if (state != TrackingState::INITIALIZED && state != TrackingState::TRACKING) {
           active_ = false;
           output_->setPublishingEnabled(false);
           res->success = false;
-          res->message = "activation rejected: localization is not TRACKING";
+          res->message = "activation rejected: state must be INITIALIZED or TRACKING";
+          return;
+        }
+        const auto steady_now = std::chrono::steady_clock::now();
+        const bool imu_fresh = have_imu_ && last_imu_.stamp_ns > 0 &&
+            last_imu_.omega.allFinite() && last_imu_.force.allFinite() &&
+            last_selected_imu_steady_.time_since_epoch().count() > 0 &&
+            steady_now - last_selected_imu_steady_ <=
+                std::chrono::nanoseconds(kCommittedImuDegradedAfterNs);
+        const bool velocity_fresh = have_velocity_ && last_velocity_stamp_ns_ > 0 &&
+            last_velocity_.allFinite() && last_velocity_steady_.time_since_epoch().count() > 0 &&
+            steady_now - last_velocity_steady_ <=
+                std::chrono::nanoseconds(kVelocityArbitrationWindowNs);
+        const auto& estimate = replay_->current();
+        const bool filter_finite = estimate.x.stamp_ns > 0 && estimate.x.p.allFinite() &&
+            estimate.x.v.allFinite() && estimate.x.R.allFinite() && estimate.x.bg.allFinite() &&
+            estimate.x.ba.allFinite() && estimate.P.allFinite() &&
+            estimate.P.diagonal().minCoeff() >= 0.0 &&
+            (estimate.x.R.transpose() * estimate.x.R - Eigen::Matrix3d::Identity()).norm() < 1e-3 &&
+            std::abs(estimate.x.R.determinant() - 1.0) < 1e-3;
+        if (!imu_fresh || !velocity_fresh || !filter_finite) {
+          active_ = false;
+          output_->setPublishingEnabled(false);
+          res->success = false;
+          res->message = !imu_fresh ? "activation rejected: selected IMU is not fresh" :
+              !velocity_fresh ? "activation rejected: selected velocity is not fresh" :
+                                "activation rejected: filter state is invalid";
           return;
         }
         active_ = true;
         output_->setPublishingEnabled(true);
         output_->publishEstimate(replay_->current(), replay_->currentImu());
         res->success = true;
-        res->message = "publication enabled; localization state TRACKING";
+        res->message = std::string("publication enabled; startup state ") + stateName(state);
       });
   mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
       "set_sensor_modes",
@@ -679,6 +709,17 @@ void EskfNode::onRelocalize(
 /** @brief Combine observation freshness with selected-IMU availability. */
 TrackingState EskfNode::trackingState(int64_t now_ns) const
 {
+  const auto severity = [](TrackingState state) {
+    switch (state) {
+      case TrackingState::UNINITIALIZED: return 5;
+      case TrackingState::WAITING_IMU: return 4;
+      case TrackingState::LOST: return 3;
+      case TrackingState::DEGRADED: return 2;
+      case TrackingState::INITIALIZED: return 1;
+      case TrackingState::TRACKING: return 0;
+    }
+    return 5;
+  };
   const auto modes = modes_.get();
   const bool gnss_health_enabled = modes.use_gnss == 1 ||
       (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj_, planner_s_, true));
@@ -687,15 +728,16 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   if (!init_.ready()) {
     return observation_state;
   }
+  TrackingState propagation_state = TrackingState::TRACKING;
   const int64_t committed_imu_ns = replay_->currentImu().stamp_ns;
   if (committed_imu_ns <= 0 ||
       now_ns - committed_imu_ns > kSelectedImuLostAfterNs) {
-    return TrackingState::LOST;
-  }
-  if (imu_input_->bothUnavailable(now_ns) ||
+    propagation_state = TrackingState::LOST;
+  } else if (imu_input_->bothUnavailable(now_ns) ||
       now_ns - committed_imu_ns > kCommittedImuDegradedAfterNs) {
-    return TrackingState::DEGRADED;
+    propagation_state = TrackingState::DEGRADED;
   }
+  TrackingState velocity_state = TrackingState::TRACKING;
   const auto& sources = health_.sources();
   const auto fresh_velocity = [&sources, now_ns](const char* name) {
     const auto it = sources.find(name);
@@ -711,9 +753,15 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
                  : std::max<int64_t>(0, now_ns - it->second.last_good_ns);
     };
     const auto age = std::min(age_ns("KISTLER_VX"), age_ns("WHEEL_VX"));
-    return age > kSelectedImuLostAfterNs ? TrackingState::LOST : TrackingState::DEGRADED;
+    velocity_state = age > kSelectedImuLostAfterNs ? TrackingState::LOST
+                                                   : TrackingState::DEGRADED;
   }
-  return observation_state;
+  // Preserve the most severe independent fault. A fresh velocity sample must
+  // never hide stale LiDAR/GNSS, and a stale velocity must not downgrade LOST.
+  TrackingState aggregate = observation_state;
+  if (severity(propagation_state) > severity(aggregate)) aggregate = propagation_state;
+  if (severity(velocity_state) > severity(aggregate)) aggregate = velocity_state;
+  return aggregate;
 }
 
 /**

@@ -98,8 +98,10 @@ void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
       m.twist.covariance[i * 6 + j] = twist_cov(i, j);
     }
   }
+  // This prediction topic is an independent diagnostic/visualization stream;
+  // formal localization and compatibility interfaces remain trigger-gated.
+  prediction_pose_->publish(prediction);
   if (publishing_enabled_.load()) {
-    prediction_pose_->publish(prediction);
     odom_->publish(m);
   }
 }

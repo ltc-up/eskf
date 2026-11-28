@@ -31,9 +31,6 @@ void HealthMonitor::record(const std::string& source,
     if (source == "LIDAR" || source == "GNSS") {
       last_observation_ns_ = std::max(last_observation_ns_, t);
     }
-    if (source == "INITIALIZATION") {
-      initialized_ns_ = std::max(initialized_ns_, t);
-    }
   } else {
     ++h.rejected;
   }
@@ -44,7 +41,6 @@ void HealthMonitor::record(const std::string& source,
 void HealthMonitor::resetFreshness()
 {
   last_observation_ns_ = 0;
-  initialized_ns_ = 0;
   for (auto& item : sources_) {
     item.second.last_good_ns = 0;
     item.second.last_reason = "FILTER_RESET_WAITING_FOR_OBSERVATION";
@@ -77,10 +73,11 @@ TrackingState HealthMonitor::state(int64_t now, bool initialized,
       (use_lidar_pose && sources_.count("LIDAR") && sources_.at("LIDAR").last_good_ns > 0) ||
       (use_gnss && sources_.count("GNSS") && sources_.at("GNSS").last_good_ns > 0);
   if (!required_source_seen) {
-    const int64_t age = initialized_ns_ > 0 ? std::max<int64_t>(0, now - initialized_ns_) : 0;
-    return age > kObservationLostAfterNs ? TrackingState::LOST
-           : age > kObservationDegradedAfterNs ? TrackingState::DEGRADED
-                                               : TrackingState::INITIALIZED;
+    // Before the first accepted position update, elapsed time alone cannot
+    // distinguish a slow manual initialization from a failed localization.
+    // The node combines INITIALIZED with independent IMU/velocity freshness;
+    // observation-loss timeouts begin after a source has actually tracked.
+    return TrackingState::INITIALIZED;
   }
   if (!position_fresh || !last_observation_ns_) {
     int64_t latest_required_ns = 0;

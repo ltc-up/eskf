@@ -85,7 +85,7 @@ standardized-Twist interfaces; the current EAV26 raw-wheel contract is separate.
 | Parameter / service | Production name | Type |
 |---|---|---|
 | `topics.odom` | `localization/pose_twist_fusion_filter/kinematic_state` | `nav_msgs/Odometry`, map/base_link |
-| `topics.pose_prediction` | `/localization/eskf/prediction` | `PoseStamped`, ESKF prediction; separate from Deskew |
+| `topics.pose_prediction` | `/localization/eskf/prediction` | `PoseStamped`, initialized ESKF prediction for Foxglove; separate from Deskew and not consumed by production nodes |
 | `topics.twist_compat` | `localization/twist_estimator/twist_from_ins` | `TwistWithCovarianceStamped`, selected sensor motion |
 | `topics.acc_compat` | `localization/acc_lowpass` | `Vector3Stamped`, transformed specific force |
 | `/eskf_state`, `/diagnostics` | root namespace | init/tracking state; source and publication diagnostics |
@@ -106,8 +106,14 @@ rejected observations and overall TRACKING/DEGRADED/LOST.
 The legacy converter must be stopped when ESKF is the selected estimator. Its
 `filter_inited` parameter does not gate the Twist/acceleration publishers, so
 setting it false does not prevent duplicate compatibility messages.
-`mode_eskf_ndt.sh` checks that fused Odometry, Twist and acceleration each have
-exactly one publisher before activating ESKF.
+`mode_eskf_ndt.sh` checks bounded service replies, a healthy initialized or
+tracking state, fresh IMU/selected velocity, finite filter state, publisher
+ownership and the NDT Seed subscription. It opens formal ESKF output first so
+NDT can consume a fresh Odometry Seed; only after an NDT pose is accepted and
+the ESKF reports TRACKING does it switch the Observer and stop initialization
+helpers. It prints concise OK/ERROR lines; inspect detailed state and sensor
+diagnostics in Foxglove. The independent prediction remains available after
+initialization; formal Odometry, Twist and acceleration remain trigger-gated.
 
 Static `base_link <- sensor` extrinsics come from TF2 when available, with
 explicit seven-element `[x,y,z,qx,qy,qz,qw]` YAML fallbacks. They are checked
@@ -120,14 +126,15 @@ The I2 reference run is recorded at
 `auto-eagle/build/phase_i2_loop44_0105/runs/manual_window_cuda_ndt_qos200_20261120/REPORT.md`:
 917.804 s full raw-bag replay, 18,270 CUDA-NDT frames, 18,212 accepted LiDAR
 updates and 183,016 accepted IMU updates. It used the I2 source/configuration,
-not this Phase I3 refactor. For the current production-adaptation changes, a
-Release build passed, all 24 Core/Adapter unit tests passed, and the isolated
-ROS smoke passed: pre-initialization activation was rejected, mode service
-updated the new request fields, GNSS/LiDAR/Kistler inputs were accepted,
-publication began only after activation, and ESKF prediction stayed separate
-from Deskew. The root-namespace production launch also started AHRS and ESKF
-successfully in an isolated ROS domain. These checks are not a full-bag
-regression or hardware acceptance test.
+not this Phase I3 refactor. For the current activation changes, the Release
+build and all 24 Core/Adapter unit tests passed. A 45 s Loop44 raw-bag test in
+isolated ROS Domain 88 completed global initialization, activated from
+`INITIALIZED`, accepted NDT updates, reached `TRACKING`, switched the actual
+`/base_observer_node`, stopped `global_init`, and retained ESKF Odometry and
+Tracking afterward. The run fused 680 LiDAR updates with zero rejects or
+deferred updates; the existing 120 ms NDT Seed age limit remained enabled.
+This was a short startup/closure test, not a full-bag regression or hardware
+acceptance test.
 
 There is no independent trajectory ground truth, validated dual-IMU outage
 recovery, loop44 EAV25 Wheel input fused by this ESKF version, or hardware
@@ -170,11 +177,15 @@ ros2 launch eskf_localizer eskf_localizer.launch.py
 ```
 
 Run `bash script/mode_eskf_ndt.sh` after global initialization and NDT tracking
-have started. It sets the AHRS heading reference, requests LiDAR plus GNSS-off
-mode, waits for `/eskf_state=TRACKING`, checks single publishers on production
-Odometry/Twist/acceleration topics, activates `/trigger_node`, switches
-`/observer_node use_ekf` on, verifies NDT subscribes to the ESKF Odometry, stops
-`ndt_init_guess` and `global_init`, and confirms the Odometry stream continues.
+have started and an operator has confirmed the initial match. The script sets
+the AHRS heading reference and LiDAR/GNSS mode, then requires healthy
+`INITIALIZED` or `TRACKING` state, fresh IMU/selected velocity, finite filter
+state, sole publisher ownership and an NDT Seed subscriber. It opens formal
+output to bootstrap the NDT Seed loop, waits a bounded interval for an accepted
+NDT pose and `TRACKING`, then switches the discovered Observer node to ESKF
+and stops `ndt_init_guess` and `global_init`. If the NDT loop does not close,
+the script disables formal output and reports failure. It does not require the
+first NDT observation before activation.
 Do not run the replaced converter alongside ESKF: it publishes the observer
 Twist/acceleration topics, and `filter_inited` does not suppress those outputs.
 

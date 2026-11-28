@@ -41,7 +41,5 @@ private:
   std::map<std::string, SourceHealth> sources_;
   /// Latest accepted non-IMU observation Header time for filter-health transitions.
   int64_t last_observation_ns_ = 0;
-  /// Epoch start, used to age an initialized filter that never receives a usable pose.
-  int64_t initialized_ns_ = 0;
 };
 } // namespace eskf_localizer

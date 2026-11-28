@@ -1,7 +1,8 @@
-"""Manual isolated ROS smoke: gated publication, live sensors, and mode switch."""
+"""Manual isolated ROS smoke: prediction visibility and gated formal output."""
 import os
 import subprocess
 import time
+import math
 
 import rclpy
 from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -9,7 +10,9 @@ from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import Imu
 from nav_msgs.msg import Odometry
 from diagnostic_msgs.msg import DiagnosticArray
+from std_msgs.msg import String
 from vectornav_msgs.msg import GpsGroup
+from vectornav_msgs.msg import ImuGroup
 from eav25_bsu_msgs.msg import Kistler, KistlerStatus
 from eav26_bsu_msgs.msg import WheelSpeed
 from rclpy.node import Node
@@ -27,17 +30,20 @@ def main():
     rclpy.init()
     node = Node('eskf_smoke')
     poses = []
-    deskew_poses = []
+    prediction_poses = []
     diagnostics = []
+    state_messages = []
     node.create_subscription(Odometry, '/localization/pose_twist_fusion_filter/kinematic_state',
                              poses.append, 10)
     node.create_subscription(PoseStamped, '/localization/eskf/prediction',
-                             deskew_poses.append, qos_profile_sensor_data)
+                             prediction_poses.append, qos_profile_sensor_data)
     node.create_subscription(DiagnosticArray, '/eskf_test/diagnostics', diagnostics.append, 10)
+    node.create_subscription(String, '/eskf_state', state_messages.append, 10)
     init_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                           durability=DurabilityPolicy.TRANSIENT_LOCAL)
     pose_pub = node.create_publisher(PoseWithCovarianceStamped, '/initialpose3d', init_qos)
     imu_pub = node.create_publisher(Imu, '/sensor/bosch/imu', qos_profile_sensor_data)
+    vectornav_pub = node.create_publisher(ImuGroup, '/vectornav/raw/imu', qos_profile_sensor_data)
     lidar_pub = node.create_publisher(PoseWithCovarianceStamped, '/localization/ndt_pose', 10)
     gnss_pub = node.create_publisher(GpsGroup, '/vectornav/raw/gps', 10)
     optical_pub = node.create_publisher(Kistler, '/sensor/kistler/measurement', qos_profile_sensor_data)
@@ -49,23 +55,33 @@ def main():
     def stamp(message, ns):
         message.header.stamp.sec = ns // 1_000_000_000
         message.header.stamp.nanosec = ns % 1_000_000_000
-    def maintain_live_inputs(duration_s):
+    def maintain_live_inputs(duration_s, imu_enabled=True, vectornav_enabled=True,
+                             velocity_enabled=True, lidar_enabled=True):
         end = time.monotonic() + duration_s
         next_lidar = 0.0
         while time.monotonic() < end:
             ns = time.time_ns()
-            imu = Imu()
-            imu.header.frame_id = 'imu_bosch'
-            stamp(imu, ns)
-            imu.linear_acceleration.z = 9.80665
-            imu_pub.publish(imu)
-            stamp(status, ns)
-            optical_status_pub.publish(status)
-            stamp(optical, ns)
-            optical_pub.publish(optical)
-            stamp(wheel, ns)
-            wheel_pub.publish(wheel)
-            if time.monotonic() >= next_lidar:
+            if imu_enabled:
+                imu = Imu()
+                imu.header.frame_id = 'imu_bosch'
+                stamp(imu, ns)
+                imu.linear_acceleration.z = 9.80665
+                imu_pub.publish(imu)
+            if vectornav_enabled:
+                vn = ImuGroup()
+                vn.header.frame_id = 'vectornav'
+                stamp(vn, ns)
+                vn.group_fields = ImuGroup.IMUGROUP_UNCOMPACCEL | ImuGroup.IMUGROUP_UNCOMPGYRO
+                vn.uncompaccel.z = 9.80665
+                vectornav_pub.publish(vn)
+            if velocity_enabled:
+                stamp(kistler_status, ns)
+                optical_status_pub.publish(kistler_status)
+                stamp(optical, ns)
+                optical_pub.publish(optical)
+                stamp(wheel, ns)
+                wheel_pub.publish(wheel)
+            if lidar_enabled and time.monotonic() >= next_lidar:
                 pose = PoseWithCovarianceStamped()
                 stamp(pose, ns - 30_000_000)
                 pose.header.frame_id = 'map'
@@ -111,16 +127,8 @@ def main():
             imu_pub.publish(m)
             rclpy.spin_once(node, timeout_sec=0.02)
         assert not poses, 'formal Odometry must remain gated before trigger activation'
-        assert not deskew_poses, 'formal ESKF prediction output must remain gated before activation'
-        request = GetHistoricalPose.Request()
-        request.stamp.sec = (t + 150_000_000) // 1_000_000_000
-        request.stamp.nanosec = (t + 150_000_000) % 1_000_000_000
-        future = history_client.call_async(request)
-        rclpy.spin_until_future_complete(node, future, timeout_sec=3)
-        assert future.done() and future.result().success
-        assert abs(future.result().pose.pose.pose.position.x - 10.0) < 0.1
-        status = KistlerStatus()
-        status.stst = 0
+        kistler_status = KistlerStatus()
+        kistler_status.stst = 0
         optical = Kistler()
         optical.header.frame_id = 'kistler'
         optical.velocity_raw.x = 2.0
@@ -142,15 +150,27 @@ def main():
         gnss_pub.publish(gps)
         wheel = WheelSpeed()
         wheel.rl_rad_s = wheel.rr_rad_s = 4.0
-        maintain_live_inputs(1.2)
+        # Exercise the bootstrap activation path before any NDT update exists.
+        maintain_live_inputs(0.2, lidar_enabled=False)
         assert not poses, 'Odometry appeared before publication activation'
+        assert prediction_poses, 'initialized ESKF prediction should be visible before activation'
+        assert state_messages[-1].data == 'INITIALIZED', state_messages[-1].data
+        request = GetHistoricalPose.Request()
+        query_ns = time.time_ns() - 50_000_000
+        request.stamp.sec = query_ns // 1_000_000_000
+        request.stamp.nanosec = query_ns % 1_000_000_000
+        future = history_client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=3)
+        assert future.done() and future.result().success, (
+            future.result().reason if future.done() else 'history query timeout')
+        assert math.isfinite(future.result().pose.pose.pose.position.x)
         enabled = SetBool.Request()
         enabled.data = True
         future = trigger_client.call_async(enabled)
         rclpy.spin_until_future_complete(node, future, timeout_sec=3)
         assert future.done() and future.result().success, future.result().message if future.done() else 'activation timeout'
-        for _ in range(30):
-            rclpy.spin_once(node, timeout_sec=0.05)
+        maintain_live_inputs(1.2)
+        assert state_messages[-1].data == 'TRACKING', 'NDT updates did not close the activation loop'
         names = {s.name for array in diagnostics for s in array.status}
         assert 'eskf_localizer/LIDAR' in names, names
         assert 'eskf_localizer/GNSS' in names, names
@@ -164,7 +184,13 @@ def main():
             assert counts[source] > 0, (source, status.message,
                                         {key: (value.message, next((x.value for x in value.values if x.key == 'accepted'), ''))
                                          for key, value in latest.items()})
-        print(f'SMOKE_OK odometry_count={len(poses)} history=true mode_switch=true accepted={counts}')
+        maintain_live_inputs(0.45, velocity_enabled=False)
+        assert state_messages[-1].data in ('DEGRADED', 'LOST'), (
+            'velocity outage must be visible in health state')
+        maintain_live_inputs(0.8)
+        assert state_messages[-1].data == 'TRACKING', 'health did not recover after velocity restore'
+        print(f'SMOKE_OK odometry_count={len(poses)} prediction_count={len(prediction_poses)} '
+              f'history=true mode_switch=true velocity_dropout_recovery=true accepted={counts}')
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -339,14 +339,14 @@ TEST(Modes, AutoIsRoadSegmentAndHealth)
   EXPECT_TRUE(m.gnssEnabled(4, 1000, true));
   EXPECT_FALSE(m.gnssEnabled(4, 1000, false));
 }
-TEST(Health, ImuOnlyPropagationEventuallyLost)
+TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
 {
   HealthMonitor h;
   h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
   for (int64_t t = 1010000000LL; t <= 5000000000LL; t += 10000000LL) {
     h.record("IMU", true, t, "IN_ORDER");
   }
-  EXPECT_EQ(h.state(1500000000LL, true), TrackingState::INITIALIZED);
+  EXPECT_EQ(h.state(5000000000LL, true), TrackingState::INITIALIZED);
   h.record("LIDAR", true, 1500000000LL, "LIDAR:ACCEPT");
   h.record("LIDAR", true, 1200000000LL, "LIDAR:ACCEPT");
   EXPECT_EQ(h.sources().at("LIDAR").last_good_ns, 1500000000LL);
@@ -359,7 +359,7 @@ TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
   h.record("INITIALIZATION", true, 1000000000LL, "INITIALIZED");
   h.record("WHEEL_VX", true, 2000000000LL, "ACCEPT");
   h.record("KISTLER_VY", true, 3000000000LL, "ACCEPT");
-  EXPECT_EQ(h.state(4000000000LL, true, true, false), TrackingState::DEGRADED);
+  EXPECT_EQ(h.state(4000000000LL, true, true, false), TrackingState::INITIALIZED);
   h.record("LIDAR", true, 3500000000LL, "ACCEPT");
   h.record("WHEEL_VX", true, 5000000000LL, "ACCEPT");
   EXPECT_EQ(h.state(4200000000LL, true, true, false), TrackingState::TRACKING);
