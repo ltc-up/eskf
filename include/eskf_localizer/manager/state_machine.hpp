@@ -81,6 +81,8 @@ public:
     int64_t active_elapsed_ns = 0;
     int64_t committed_imu_ns = 0;
     bool both_imu_unavailable = false;
+    bool use_kistler = true;
+    bool use_wheel = true;
   };
   /** @brief Combine accepted position, committed IMU and fused velocity health. */
   TrackingState trackingState(const TrackingInputs& input) const;
@@ -91,6 +93,7 @@ public:
     bool publication_active = false;
     bool kistler_enabled = true;
     bool wheel_enabled = true;
+    bool legacy_wheel_input = false;
     bool gnss_enabled = false;
     bool lidar_enabled = true;
     bool vectornav_selected = false;
@@ -135,13 +138,13 @@ public:
   }
 
 private:
+  int64_t lastAccepted(const char* source) const;
+  bool acceptedFresh(const char* source, int64_t now_ns, int64_t max_age_ns) const;
   int64_t last_clock_ros_ns_ = 0;
   std::chrono::steady_clock::time_point last_clock_advance_steady_{};
   bool simulation_clock_paused_ = false;
   std::map<std::string, SourceHealth> sources_;
   mutable std::mutex receive_mutex_;
   std::map<std::string, ReceiveHealth> received_;
-  /// Latest accepted non-IMU observation Header time for filter-health transitions.
-  int64_t last_observation_ns_ = 0;
 };
 } // namespace eskf_localizer

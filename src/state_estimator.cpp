@@ -501,9 +501,11 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
     bool active, int64_t active_elapsed_ns,
     double planner_traj, double planner_s) const
 {
-  return {now_ns, init_.ready(), modes_.get().use_lidar_pose,
+  const auto modes = modes_.get();
+  return {now_ns, init_.ready(), modes.use_lidar_pose,
       gnssEnabled(planner_traj, planner_s), active, active_elapsed_ns,
-      replay_.currentImu().stamp_ns, imu_input_.bothUnavailable(now_ns)};
+      replay_.currentImu().stamp_ns, imu_input_.bothUnavailable(now_ns),
+      modes.use_kistler, modes.use_wheel_fallback};
 }
 
 TrackingState StateEstimator::trackingState(int64_t now_ns, bool active,
@@ -515,7 +517,7 @@ TrackingState StateEstimator::trackingState(int64_t now_ns, bool active,
 
 StateMachine::StatusSnapshot StateEstimator::status(int64_t now_ns,
     std::chrono::steady_clock::time_point steady_now, bool active,
-    int64_t active_elapsed_ns, bool sim_paused,
+    int64_t active_elapsed_ns, bool sim_paused, bool legacy_wheel_input,
     double planner_traj, double planner_s) const
 {
   const auto modes = modes_.get();
@@ -528,6 +530,7 @@ StateMachine::StatusSnapshot StateEstimator::status(int64_t now_ns,
   input.publication_active = active;
   input.kistler_enabled = modes.use_kistler;
   input.wheel_enabled = modes.use_wheel_fallback;
+  input.legacy_wheel_input = legacy_wheel_input;
   input.gnss_enabled = gnss_enabled;
   input.lidar_enabled = modes.use_lidar_pose;
   input.bosch_selected = imu_input_.source() == ImuSource::BOSCH;

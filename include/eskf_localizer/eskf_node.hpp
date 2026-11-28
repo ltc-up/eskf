@@ -132,7 +132,7 @@ private:
   /// Formal publication is explicitly activated after a healthy initialized state.
   bool active_ = false;
   std::chrono::steady_clock::time_point active_since_steady_{};
-  /// Latest Kistler status (`stst == 0`) and its sample Header time.
+  /// Latest Kistler status (`stst == 0`).
   bool kistler_good_ = false;
   int64_t active_since_ros_ns_ = 0;
   /// One-second summary counters; callback synchronization uses mutex_.
@@ -143,11 +143,6 @@ private:
   uint64_t lidar_deferred_window_ = 0;
   std::map<std::string, uint64_t> lidar_reject_reasons_window_;
 
-  // Sensor cache times are original Header nanoseconds; velocity uses base_link axes in m/s.
-  /// Latest KistlerStatus Header time, nanoseconds.
-  int64_t kistler_status_ns_ = 0;
-  /// Steady-clock processing time of the latest valid Kistler planar-speed sample.
-  std::chrono::steady_clock::time_point last_kistler_steady_{};
   /// Latest EAV26 steering value used by wheel conversion, radians.
   double steering_rad_ = 0.0;
   /// Selects the legacy EAV25-derived Twist input instead of the native EAV26 subscription.

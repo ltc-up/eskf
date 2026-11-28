@@ -108,7 +108,7 @@ public:
                               double planner_traj, double planner_s) const;
   StateMachine::StatusSnapshot status(int64_t now_ns,
       std::chrono::steady_clock::time_point steady_now,
-      bool active, int64_t active_elapsed_ns, bool sim_paused,
+      bool active, int64_t active_elapsed_ns, bool sim_paused, bool legacy_wheel_input,
       double planner_traj, double planner_s) const;
   StateMachine::ActivationDecision activationDecision(int64_t now_ns,
       std::chrono::steady_clock::time_point steady_now,

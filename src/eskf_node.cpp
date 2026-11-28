@@ -254,8 +254,7 @@ void EskfNode::createSubscriptions()
         enqueueInput([this, x] {
           std::lock_guard<std::mutex> l(mutex_);
           kistler_good_ = x->stst == 0;
-          kistler_status_ns_ = stampNs(x->header.stamp);
-          velocity_adapter_.setStatus(kistler_status_ns_, x->stst);
+          velocity_adapter_.setStatus(stampNs(x->header.stamp), x->stst);
         }, false, "KISTLER_STATUS");
       });
   wheel_sub_ = create_subscription<eav26_bsu_msgs::msg::WheelSpeed>(
@@ -507,8 +506,6 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
     imu_queue_.clear();
   }
   kistler_good_ = false;
-  kistler_status_ns_ = 0;
-  last_kistler_steady_ = {};
   if (active_) {
     active_since_steady_ = request.steady_now;
     active_since_ros_ns_ = request.now_ns;
@@ -883,10 +880,8 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
     estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
     return;
   }
-  last_kistler_steady_ = std::chrono::steady_clock::now();
   publishVelocityReports(estimator_->processOptical(z));
   publishVelocityReports(estimator_->drainVelocity(z.stamp_ns));
-  estimator_->updateStationaryEvidence();
 }
 
 /** @brief Retain the scan Header from the latest successful global_init result. */
@@ -966,7 +961,8 @@ void EskfNode::publishStatus()
     const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
     const auto active_elapsed = activeElapsedNs(now_ns, steady_now);
     report.health = estimator_->status(now_ns, steady_now, active_, active_elapsed,
-                                       sim_paused, planner_traj_, planner_s_);
+                                       sim_paused, use_legacy_wheel_twist_.load(),
+                                       planner_traj_, planner_s_);
     report.summary_ready = last_diagnostics_summary_.time_since_epoch().count() == 0 ||
         steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);
     if (report.summary_ready) {

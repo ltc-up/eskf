@@ -55,6 +55,15 @@ logger's PCL/OpenMP dependencies. Its color tags and throttled warning pattern
 follow the existing NDT console convention. Source and state transitions print
 on change; the health and actual-fusion summaries print once per second.
 
+Health uses only enabled sources for position and longitudinal velocity age.
+In EAV25 compatibility mode, the Wheel health label follows the legacy Twist
+receive channel while its accepted-fusion counts retain the `WHEEL` name.
+The raw EAV25 receive channel remains visible separately. `/diagnostics` keeps
+the existing `eskf_localizer/state`, `sensor_health`, source, and `receive/*`
+names and fields for Foxglove and audit scripts. `CompletedEvent` retains a
+state snapshot needed for output publication; its copy and allocation cost
+requires runtime profiling before data-path optimization.
+
 ## Sensor inputs
 
 | Parameter | Default topic | Type / meaning |
@@ -138,6 +147,13 @@ and cached at startup; TF/YAML conflicts are reported. Odometry pose, body
 velocity and 6×6 covariance include the IMU-to-base lever correction.
 
 ## Validation status
+
+The architecture closeout checks source ownership, health mode constraints,
+diagnostic keys and a Release build. The current changes still require normal
+initialization and activation, paused-clock recovery, EAV25/EAV26 Wheel health,
+GNSS modes 0/1/2, Bosch backup handoff under TRACKING, and full Loop44 runtime
+regression before production acceptance. No replay result below is evidence
+for the current static closeout revision.
 
 A Release build and the current Core/Adapter/StateMachine/VelocityInputManager
 tests pass. This result covers module behavior; it does not certify a new full
