@@ -45,8 +45,11 @@ inventing missing IMU data. During a complete outage the node reports
 degraded/lost tracking; it never refreshes a stale pose by changing its time.
 Receive age uses a monotonic clock at the subscription boundary; Header
 freshness remains on sensor/ROS time, while content validity, fusion acceptance
-and compute-queue wait are reported independently. The watchdog is diagnostic
-only and does not change source arbitration or estimator scheduling. After
+and compute-queue wait are reported independently. During an intentional rosbag
+pause, receive diagnostics will age into `RECEIVE_TIMEOUT` on wall time even
+though `/clock` and Header-based filter health remain paused. This receive
+watchdog is diagnostic only and does not change source arbitration, estimator
+health or scheduling. After
 formal activation, failure to accept the first enabled position observation
 changes state to DEGRADED after 1 s and LOST after 3 s. Before activation,
 manual initialization may wait without a timeout. A later accepted position
@@ -114,15 +117,17 @@ rejected observations and overall TRACKING/DEGRADED/LOST.
 The legacy converter must be stopped when ESKF is the selected estimator. Its
 `filter_inited` parameter does not gate the Twist/acceleration publishers, so
 setting it false does not prevent duplicate compatibility messages.
-`mode_eskf_ndt.sh` is a short sequential operator script. Run it after
-global_init succeeds and the operator accepts the initial match. It checks
-bounded service replies, initialized health, publisher ownership and the NDT
-Seed subscription. It opens formal ESKF output first so NDT can consume a fresh
-Odometry Seed; only after an NDT pose is accepted and ESKF reports TRACKING does
-it switch the Observer and stop initialization helpers. Post-activation
-failures disable formal output. It prints key OK/ERROR steps and final
-`/eskf_state`; inspect per-source receive age, Header age, content/fusion result,
-source selection and health in Foxglove. Research matrix and per-event traces
+`mode_eskf_ndt.sh` is a sequential operator script. Run it after `global_init`
+succeeds and the operator accepts the initial match. It checks bounded service
+replies, unique formal Odometry/Twist/Acc publishers and the NDT Seed
+subscription; the trigger service validates initialization. It opens formal
+ESKF output so NDT can consume a fresh Odometry Seed; only after an NDT pose is
+accepted and ESKF reports TRACKING does it switch the Observer and stop
+initialization helpers. A failure before Observer handoff disables formal
+output; after handoff starts, the script leaves ESKF output on if the result is
+ambiguous. It checks the parameter service response and prints key OK/ERROR
+steps and final `/eskf_state`. Inspect per-source receive age, Header age,
+content/fusion result, source selection and health in Foxglove. Research matrix and per-event traces
 are opt-in via `I6_TRACE_STATE`, `I6_TRACE_GNSS` and `I6_TRACE_LIDAR`; production
 leaves them disabled. The independent prediction remains available after
 initialization; formal Odometry, Twist and acceleration remain trigger-gated.
@@ -140,6 +145,9 @@ from `INITIALIZED`, accepted NDT updates, reached `TRACKING`, switched
 `/base_observer_node`, and stopped `global_init`. It fused 1,054 LiDAR updates
 with zero rejects; Bosch Header intervals were about 5.6–6.1 ms, input queue
 wait about 1.0 ms and maximum Replay time 0.39 ms.
+After the final script changes, a real 38.5 s replay from the Loop44 start
+completed the script, switched the Observer, printed TRACKING and remained
+TRACKING for another 5 s. Logs are under `/tmp/i5_script_final/`.
 
 The final 917.804 s Loop44 run used Release binaries, Domain 1,
 `rmw_cyclonedds_cpp`, 1× playback and `map_0105_voxel_fix.pcd`. It ended in
