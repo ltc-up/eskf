@@ -398,6 +398,49 @@ TEST(OutputPredictor, ResetStartsFreshPoseEpoch)
   EXPECT_EQ(held.stamp_ns, relocated.x.stamp_ns);
 }
 
+TEST(OutputPredictor, CoupledCriticalFeedbackConvergesPositionVelocityAndSO3)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 2000000000LL;
+  initial.x.v.x() = 1.0;
+  initial.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.01));
+  initial.P = initialCovariance();
+  ImuSample imu;
+  imu.stamp_ns = initial.x.stamp_ns;
+  imu.omega.z() = 0.2;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  OutputPredictor predictor(ImuNoise{}, 0.05,
+      OutputPredictor::FeedbackMode::CoupledCritical);
+  predictor.reset(initial, imu);
+
+  Estimate posterior = initial;
+  constexpr int64_t step_ns = 5000000LL;
+  for (int i = 1; i <= 100; ++i) {
+    posterior.x.stamp_ns += step_ns;
+    imu.stamp_ns = posterior.x.stamp_ns;
+    posterior.x.p.x() = 0.02 + i * 0.005;
+    posterior.x.v.x() = 1.0;
+    posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.01 + i * 0.001));
+    ASSERT_TRUE(predictor.advance(imu, posterior));
+    if (i == 1) {
+      Estimate corrected;
+      ImuSample held;
+      ASSERT_TRUE(predictor.at(imu.stamp_ns, corrected, held));
+      EXPECT_GT(corrected.x.v.x(), posterior.x.v.x());
+      EXPECT_GT(corrected.x.p.x(), initial.x.p.x() + 0.005);
+    }
+  }
+
+  Estimate settled;
+  ImuSample held;
+  ASSERT_TRUE(predictor.at(posterior.x.stamp_ns, settled, held));
+  EXPECT_LT(std::abs(settled.x.p.x() - posterior.x.p.x()), 1e-5);
+  EXPECT_LT(std::abs(settled.x.v.x() - posterior.x.v.x()), 1e-4);
+  EXPECT_LT(so3Log(settled.x.R.transpose() * posterior.x.R).norm(), 1e-4);
+  EXPECT_LT((settled.x.R.transpose() * settled.x.R - Eigen::Matrix3d::Identity()).norm(),
+            1e-12);
+}
+
 TEST(Replay, HistoricalQueryDoesNotCommit)
 {
   Estimate e;

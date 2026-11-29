@@ -85,6 +85,7 @@ void EskfNode::declareParameters()
   declare_parameter("topics.output_candidate_c100_10", std::string("/localization/eskf/i7/c_tau100_delay_10ms"));
   declare_parameter("topics.output_candidate_c200_0", std::string("/localization/eskf/i7/c_tau200_delay_0ms"));
   declare_parameter("topics.output_candidate_c200_10", std::string("/localization/eskf/i7/c_tau200_delay_10ms"));
+  declare_parameter("topics.output_candidate_d_joint_0", std::string("/localization/eskf/i7/d_joint_tau50_delay_0ms"));
   declare_parameter("output.mode", std::string("A"));
   declare_parameter("research.event_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
@@ -170,16 +171,21 @@ void EskfNode::configureCore()
     estimator_->setEventTraceEnabled(true);
   }
   const auto mode = get_parameter("output.mode").as_string();
-  if (mode != "A" && mode != "B" && mode != "C" && mode != "ABC" && mode != "AB4")
-    throw std::invalid_argument("output.mode must be A, B, C, ABC, or AB4");
-  output_mode_ = mode == "ABC" ? 'X' : (mode == "AB4" ? 'Y' : mode[0]);
+  if (mode != "A" && mode != "B" && mode != "C" && mode != "ABC" &&
+      mode != "AB4" && mode != "ABCD")
+    throw std::invalid_argument("output.mode must be A, B, C, ABC, AB4, or ABCD");
+  output_mode_ = mode == "ABC" ? 'X' : (mode == "AB4" ? 'Y' : (mode == "ABCD" ? 'Z' : mode[0]));
   if (output_mode_ == 'C')
     output_predictor_ = std::make_unique<OutputPredictor>(ImuNoise{});
-  if (output_mode_ == 'X' || output_mode_ == 'Y') {
+  if (output_mode_ == 'X' || output_mode_ == 'Y' || output_mode_ == 'Z') {
     constexpr std::array<double, 4> taus{0.02, 0.05, 0.10, 0.20};
-    const size_t count = output_mode_ == 'Y' ? 2 : taus.size();
+    const size_t count = output_mode_ == 'X' ? taus.size() : 2;
     for (size_t i = 0; i < count; ++i)
       comparison_predictors_[i] = std::make_unique<OutputPredictor>(ImuNoise{}, taus[i]);
+    if (output_mode_ == 'Z') {
+      joint_comparison_predictor_ = std::make_unique<OutputPredictor>(
+          ImuNoise{}, 0.05, OutputPredictor::FeedbackMode::CoupledCritical);
+    }
   }
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();
@@ -869,27 +875,35 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
   } else if (source_switched || input_epoch_reset || pose_epoch_reset) {
     next_output_ns_ = 0;
   }
-  if (output_mode_ == 'X' || output_mode_ == 'Y') {
+  if (output_mode_ == 'X' || output_mode_ == 'Y' || output_mode_ == 'Z') {
     if (current.x.stamp_ns == imu.stamp_ns) {
       posterior = current;
     } else if (
         !estimator_->outputAt(imu.stamp_ns, posterior)) {
       for (auto& predictor : comparison_predictors_)
         if (predictor) predictor->reset(Estimate{}, ImuSample{});
+      if (joint_comparison_predictor_)
+        joint_comparison_predictor_->reset(Estimate{}, ImuSample{});
       comparison_next_ns_.fill(0);
       return;
     }
     if (source_switched || input_epoch_reset || pose_epoch_reset) {
       for (auto& predictor : comparison_predictors_)
         if (predictor) predictor->reset(posterior, imu);
+      if (joint_comparison_predictor_)
+        joint_comparison_predictor_->reset(posterior, imu);
       comparison_next_ns_.fill(0);
     } else {
       for (auto& predictor : comparison_predictors_)
         if (predictor) predictor->advance(imu, posterior);
+      if (joint_comparison_predictor_)
+        joint_comparison_predictor_->advance(imu, posterior);
     }
     if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
       for (auto& predictor : comparison_predictors_)
         if (predictor) predictor->reset(posterior, imu);
+      if (joint_comparison_predictor_)
+        joint_comparison_predictor_->reset(posterior, imu);
       comparison_next_ns_.fill(0);
       return;
     }
@@ -935,11 +949,14 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
   constexpr int64_t period_ns = 10000000LL;
   constexpr int64_t delayed_ns = 10000000LL;
   const std::array<size_t, 3> ab4_streams{0, 2, 4};
+  const std::array<size_t, 4> abcd_streams{0, 2, 4, 10};
   if (reset_epoch) comparison_next_ns_.fill(0);
   const int64_t first_slot = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
-  if (output_mode_ == 'Y') {
+  if (output_mode_ == 'Y' || output_mode_ == 'Z') {
     for (const auto stream : ab4_streams)
       if (comparison_next_ns_[stream] == 0) comparison_next_ns_[stream] = first_slot;
+    if (output_mode_ == 'Z' && comparison_next_ns_[10] == 0)
+      comparison_next_ns_[10] = first_slot;
   } else {
     for (auto& next : comparison_next_ns_)
       if (next == 0) next = first_slot;
@@ -952,7 +969,10 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
     while (next <= imu.stamp_ns - delay_ns) {
       Estimate candidate;
       ImuSample held;
-      if (!is_c) {
+      if (stream == 10) {
+        if (!joint_comparison_predictor_ ||
+            !joint_comparison_predictor_->at(next, candidate, held)) break;
+      } else if (!is_c) {
         if (!estimator_->outputAt(next, candidate, &held)) break;
       } else if (delayed) {
         Estimate final_posterior;
@@ -968,6 +988,8 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
   };
   if (output_mode_ == 'Y') {
     for (const auto stream : ab4_streams) publish_stream(stream);
+  } else if (output_mode_ == 'Z') {
+    for (const auto stream : abcd_streams) publish_stream(stream);
   } else {
     for (size_t stream = 0; stream < comparison_next_ns_.size(); ++stream)
       publish_stream(stream);

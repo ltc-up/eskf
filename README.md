@@ -149,7 +149,7 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 
 ### I7 output continuity candidates
 
-`output.mode` accepts `A` (default), `B`, `C`, or research-only `ABC` at startup. A retains the
+`output.mode` accepts `A` (default), `B`, `C`, `ABC`, `AB4`, or `ABCD` at startup. A retains the
 production event-by-event posterior Odometry, including its existing
 `/localization/eskf/prediction` output. B and C additionally publish a
 comparison Odometry on `topics.output_candidate`; they do not change the
@@ -192,6 +192,19 @@ uncertainty-sensitive control. The raw posterior and historical pose service
 remain unchanged. Debug-level output reports slot/frontier times, tracking
 error and correction magnitudes. This is a candidate implementation; no
 production route change is implied by candidate-stream measurements.
+
+`ABCD` publishes B0, C20, C50 and one new D stream at
+`/localization/eskf/i7/d_joint_tau50_delay_0ms`. D uses a 50 ms critically
+damped error transition for the coupled position/velocity residual and the
+same error-state form for SO(3) attitude residual/rate. It retains true IMU
+propagation; it does not add integral feedback or change the ESKF posterior.
+The candidate covariance is NaN, and A remains the only source for formal
+Odometry, NDT Seed, Deskew and Observer. The I7-C short capture failed during
+global_init seed validation, so D has no valid vehicle-data comparison. The
+reference-method and fusion-layer suitability assessment is in
+[`research/i6_9c_loop10/i7c/I7C_FUSION_SMOOTHING_ASSESSMENT.md`](research/i6_9c_loop10/i7c/I7C_FUSION_SMOOTHING_ASSESSMENT.md).
+It recommends a covariance-consistent delayed-clone prototype for offline
+evaluation; this has not been implemented, and A remains the production route.
 
 #### Loop10 A/B/C candidate capture (2026-11-29)
 

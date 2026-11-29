@@ -44,7 +44,7 @@ private:
   /// Production-compatible fused state and raw selected-motion publishers.
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr candidate_;
-  std::array<rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr, 10> comparison_candidates_;
+  std::array<rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr, 11> comparison_candidates_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;

@@ -165,9 +165,10 @@ private:
   std::unique_ptr<StateEstimator> estimator_;
   std::unique_ptr<OutputPredictor> output_predictor_;
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
+  std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
   char output_mode_ = 'A';
   int64_t next_output_ns_ = 0;
-  std::array<int64_t, 10> comparison_next_ns_{};
+  std::array<int64_t, 11> comparison_next_ns_{};
   int64_t last_candidate_imu_ns_ = 0;
   /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
   int64_t last_candidate_pose_epoch_ns_ = 0;

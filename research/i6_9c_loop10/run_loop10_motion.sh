@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODE=${1:?usage: run_loop10_motion.sh A|B|ABC|AB4 [TAG] [DURATION] [START_OFFSET]}
+MODE=${1:?usage: run_loop10_motion.sh A|B|ABC|AB4|ABCD [TAG] [DURATION] [START_OFFSET]}
 TAG=${2:-gps_off_350_475}
 DURATION=${3:-125}
 START_OFFSET=${4:-350}
-[[ "$MODE" == A || "$MODE" == B || "$MODE" == ABC || "$MODE" == AB4 ]] || { echo 'MODE must be A, B, ABC, or AB4' >&2; exit 2; }
+[[ "$MODE" == A || "$MODE" == B || "$MODE" == ABC || "$MODE" == AB4 || "$MODE" == ABCD ]] || { echo 'MODE must be A, B, ABC, AB4, or ABCD' >&2; exit 2; }
 [[ "$DURATION" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo 'DURATION must be seconds' >&2; exit 2; }
 [[ "$START_OFFSET" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo 'START_OFFSET must be seconds' >&2; exit 2; }
 
@@ -20,7 +20,7 @@ BAG=/media/ltc/T7/loop10_loc
 MAP=/home/ltc/flyagle/data/map_data/map_1224.pcd
 GLOBAL_INIT_YAML=$ROOT/src/a2rl_localization/global_init/config/global_init_param.yaml
 NDT_YAML_SOURCE=$ROOT/src/a2rl_localization/lidar_ndt/config/lidar_ndt_param.yaml
-OUT=$RESEARCH/runs/${MODE}_${TAG}
+OUT=${I7_OUT_DIR:-$RESEARCH/runs/${MODE}_${TAG}}
 mkdir -p "$OUT/config" "$OUT/telemetry" "$OUT/ndt_profile"
 if [[ -e "$OUT/COMPLETE" || -e "$OUT/run_environment.txt" ]]; then
   echo "Refusing to overwrite existing run: $OUT" >&2; exit 2
@@ -35,7 +35,7 @@ else
   cp "$B_BASE_RUN/config/ndt.yaml" "$OUT/config/ndt.yaml"
   cp "$B_BASE_RUN/config/eskf.yaml" "$OUT/config/eskf.yaml"
   FILTER_CONFIG="$OUT/config/eskf.yaml"
-  if [[ "$MODE" == ABC || "$MODE" == AB4 ]]; then
+  if [[ "$MODE" == ABC || "$MODE" == AB4 || "$MODE" == ABCD ]]; then
     python3 - "$OUT/config/eskf.yaml" "$OUT/event_trace.csv" "$BAG/metadata.yaml" "$MODE" <<'PY'
 import sys, yaml
 path = sys.argv[1]
@@ -72,7 +72,7 @@ cp "$NDT_YAML_SOURCE" "$OUT/config/ndt_source_before.yaml"
 set +u
 source /opt/ros/jazzy/setup.bash
 source "$ROOT/install/setup.bash"
-source /tmp/i7_install/setup.bash
+source "${I7_INSTALL:-/tmp/i7_install}/setup.bash"
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-1} RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export ROS_HOME="$OUT/ros_home" ROS_LOG_DIR="$OUT/ros_log"
@@ -141,8 +141,8 @@ if [[ "$MODE" == A ]]; then
     "{use_ndt: 1, use_lio: 0, use_gps: 0}" > "$OUT/ekf_modes.log" 2>&1
 fi
 
-if [[ "$MODE" == AB4 ]]; then
-  I7_CANDIDATES='b_delay_0ms,c_tau20_delay_0ms,c_tau50_delay_0ms' \
+if [[ "$MODE" == AB4 || "$MODE" == ABCD ]]; then
+  I7_CANDIDATES='b_delay_0ms,c_tau20_delay_0ms,c_tau50_delay_0ms,d_joint_tau50_delay_0ms' \
     setsid --wait python3 "$BASE_RESEARCH/loop10_recorder.py" --out "$OUT/telemetry" > "$OUT/recorder.log" 2>&1 &
 else
   setsid --wait python3 "$BASE_RESEARCH/loop10_recorder.py" --out "$OUT/telemetry" > "$OUT/recorder.log" 2>&1 &

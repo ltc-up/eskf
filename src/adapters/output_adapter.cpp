@@ -29,12 +29,13 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
   candidate_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.output_candidate").as_string(), 10);
-  const std::array<const char*, 10> comparison_topics{
+  const std::array<const char*, 11> comparison_topics{
       "topics.output_candidate_b0", "topics.output_candidate_b10",
       "topics.output_candidate_c20_0", "topics.output_candidate_c20_10",
       "topics.output_candidate_c50_0", "topics.output_candidate_c50_10",
       "topics.output_candidate_c100_0", "topics.output_candidate_c100_10",
-      "topics.output_candidate_c200_0", "topics.output_candidate_c200_10"};
+      "topics.output_candidate_c200_0", "topics.output_candidate_c200_10",
+      "topics.output_candidate_d_joint_0"};
   for (size_t i = 0; i < comparison_topics.size(); ++i) {
     comparison_candidates_[i] = n.create_publisher<nav_msgs::msg::Odometry>(
         n.get_parameter(comparison_topics[i]).as_string(), 10);
