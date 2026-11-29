@@ -1,0 +1,86 @@
+{
+  "920_945": {
+    "kistler_twist_frame": "kistler",
+    "kistler_vx_mps": {
+      "count": 6249,
+      "p50": 15.159999999999998,
+      "p95": 15.339999999999998,
+      "p99": 15.45,
+      "max": 15.589999999999998
+    },
+    "kistler_abs_vy_mps": {
+      "count": 6249,
+      "p50": 0.18999999999999997,
+      "p95": 0.33999999999999997,
+      "p99": 0.38999999999999996,
+      "max": 0.47
+    },
+    "kistler_abs_vy_over_vx": {
+      "count": 6249,
+      "p50": 0.012541254125412541,
+      "p95": 0.022412656558998025,
+      "p99": 0.026078586375261562,
+      "max": 0.03167115902964959
+    },
+    "bosch_header_interval_s": {
+      "count": 4997,
+      "p50": 0.0050089359283447266,
+      "p95": 0.005903005599975586,
+      "p99": 0.00600886344909668,
+      "max": 0.006209850311279297
+    },
+    "bosch_yaw_rate_radps": {
+      "count": 4998,
+      "p50": 0.002967059703175129,
+      "p95": 0.010995574194120325,
+      "p99": 0.0146607655921606,
+      "max": 0.02042035207479482
+    },
+    "bosch_yaw_rate_first_difference_std_raw": 0.0005066863256907236,
+    "bosch_yaw_rate_first_difference_std_fir5": 0.00046726243073589826,
+    "illustrative_fir5_group_delay_samples": 2,
+    "note": "Kistler twist is a sensor-frame proxy; covariance/status and base lever compensation are not reconstructed here. FIR difference includes real motion."
+  },
+  "1120_1145": {
+    "kistler_twist_frame": "kistler",
+    "kistler_vx_mps": {
+      "count": 6250,
+      "p50": 15.149999999999999,
+      "p95": 15.369999999999997,
+      "p99": 15.459999999999999,
+      "max": 15.569999999999997
+    },
+    "kistler_abs_vy_mps": {
+      "count": 6250,
+      "p50": 0.15999999999999998,
+      "p95": 0.29999999999999993,
+      "p99": 0.35999999999999993,
+      "max": 0.41999999999999993
+    },
+    "kistler_abs_vy_over_vx": {
+      "count": 6250,
+      "p50": 0.010491803278688523,
+      "p95": 0.02002069025099954,
+      "p99": 0.02450646698434309,
+      "max": 0.028945554789800137
+    },
+    "bosch_header_interval_s": {
+      "count": 4998,
+      "p50": 0.0050089359283447266,
+      "p95": 0.005898141860961914,
+      "p99": 0.006007916927337646,
+      "max": 0.006109952926635742
+    },
+    "bosch_yaw_rate_radps": {
+      "count": 4999,
+      "p50": 0.0027925267794590906,
+      "p95": 0.011170107117836362,
+      "p99": 0.0146607655921606,
+      "max": 0.017278759447903653
+    },
+    "bosch_yaw_rate_first_difference_std_raw": 0.00035681477895113895,
+    "bosch_yaw_rate_first_difference_std_fir5": 0.0003236972989190733,
+    "illustrative_fir5_group_delay_samples": 2,
+    "note": "Kistler twist is a sensor-frame proxy; covariance/status and base lever compensation are not reconstructed here. FIR difference includes real motion."
+  }
+}

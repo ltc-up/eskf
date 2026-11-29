@@ -1,0 +1,33 @@
+{
+  "status": "PASS",
+  "wrong_match_injected": true,
+  "poses_accepted_A_E_F": [11,11,11],
+  "final_E_F_state_max_difference": 0.0001741783228081999,
+  "final_A_E_state_max_difference": 0.0001194640718847837,
+  "final_E_F_P_max_difference": 4.759729264813869e-05,
+  "final_E_F_component_difference": {"p_m":2.377137134382001e-05,"v_mps":5.454660436999431e-05,"R_rad":3.216881514466051e-07,"bg_radps":5.685273560137325e-07,"ba_mps2":0.0001741783228081999},
+  "historical_120_E_F_state_max_difference": 0.0004736331071935836,
+  "E_joint_P_min_eigenvalue": -9.098043638470501e-16,
+  "failure_rollback_checks": 4,
+  "prune_deferred_and_committed": [1,10],
+  "peak_simultaneous_pending_pose_factors": 3,
+  "A_ingest_total_ms": 1.55442,
+  "E_propagate_ms": 13.089144,
+  "E_update_ms": 3349.609962,
+  "E_peak_covariance_bytes": 3025800,
+  "E_peak_snapshot_bytes": 7216,
+  "F_propagate_ms": 0.363661,
+  "F_peak_snapshot_bytes": 142272,
+  "F_replay_ms": 10.238378,
+  "F_replay_events": 3067,
+  "E_update_p95_ms": 42.867192,
+  "E_update_max_ms": 58.882748,
+  "F_replay_p95_ms": 0.247414,
+  "F_replay_max_ms": 0.251642,
+  "correction_lateral_abs_p95_m": {"A":0.1332098646216408,"E":0.0284947521739967,"F":0.02849402656716651},
+  "metrics": {
+    "A": {"lateral_step_p95_m": 0.04294472548304037, "speed_error_p95_mps": 0.2398294750292038, "yaw_step_p95_rad": 0.001199340059784726, "position_error_p95_m": 0.4274797785672479, "nees_p95": 0.3212268475488461},
+    "E": {"lateral_step_p95_m": 0.04499243062548425, "speed_error_p95_mps": 0.5875915616177458, "yaw_step_p95_rad": 0.001199437576644813, "position_error_p95_m": 0.4274797785672479, "nees_p95": 0.3192574192829621},
+    "F": {"lateral_step_p95_m": 0.04499268767459674, "speed_error_p95_mps": 0.5874481209461795, "yaw_step_p95_rad": 0.001199289715985263, "position_error_p95_m": 0.4274797785672479, "nees_p95": 0.3192838384088086}
+  }
+}

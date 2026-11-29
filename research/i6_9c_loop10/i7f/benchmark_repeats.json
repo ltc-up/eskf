@@ -1,0 +1,92 @@
+{
+  "runs": [
+    {
+      "A_ingest_total_ms": 1.688371,
+      "E_update_ms": 3368.266822,
+      "E_update_p95_ms": 43.627463,
+      "E_update_max_ms": 58.85543,
+      "F_replay_ms": 10.473696,
+      "F_replay_p95_ms": 0.249808,
+      "F_replay_max_ms": 0.279825,
+      "E_peak_covariance_bytes": 3025800,
+      "F_peak_snapshot_bytes": 142272,
+      "F_replay_events": 3067
+    },
+    {
+      "A_ingest_total_ms": 1.430865,
+      "E_update_ms": 3336.262954,
+      "E_update_p95_ms": 43.278467,
+      "E_update_max_ms": 58.913258,
+      "F_replay_ms": 10.047719,
+      "F_replay_p95_ms": 0.2454,
+      "F_replay_max_ms": 0.268374,
+      "E_peak_covariance_bytes": 3025800,
+      "F_peak_snapshot_bytes": 142272,
+      "F_replay_events": 3067
+    },
+    {
+      "A_ingest_total_ms": 1.492216,
+      "E_update_ms": 3345.968073,
+      "E_update_p95_ms": 43.122535,
+      "E_update_max_ms": 58.949718,
+      "F_replay_ms": 10.212546,
+      "F_replay_p95_ms": 0.246423,
+      "F_replay_max_ms": 0.276409,
+      "E_peak_covariance_bytes": 3025800,
+      "F_peak_snapshot_bytes": 142272,
+      "F_replay_events": 3067
+    }
+  ],
+  "summary": {
+    "A_ingest_total_ms": {
+      "min": 1.430865,
+      "median": 1.492216,
+      "max": 1.688371
+    },
+    "E_update_ms": {
+      "min": 3336.262954,
+      "median": 3345.968073,
+      "max": 3368.266822
+    },
+    "E_update_p95_ms": {
+      "min": 43.122535,
+      "median": 43.278467,
+      "max": 43.627463
+    },
+    "E_update_max_ms": {
+      "min": 58.85543,
+      "median": 58.913258,
+      "max": 58.949718
+    },
+    "F_replay_ms": {
+      "min": 10.047719,
+      "median": 10.212546,
+      "max": 10.473696
+    },
+    "F_replay_p95_ms": {
+      "min": 0.2454,
+      "median": 0.246423,
+      "max": 0.249808
+    },
+    "F_replay_max_ms": {
+      "min": 0.268374,
+      "median": 0.276409,
+      "max": 0.279825
+    },
+    "E_peak_covariance_bytes": {
+      "min": 3025800,
+      "median": 3025800,
+      "max": 3025800
+    },
+    "F_peak_snapshot_bytes": {
+      "min": 142272,
+      "median": 142272,
+      "max": 142272
+    },
+    "F_replay_events": {
+      "min": 3067,
+      "median": 3067,
+      "max": 3067
+    }
+  }
+}

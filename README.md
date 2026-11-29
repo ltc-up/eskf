@@ -219,6 +219,18 @@ No 15D filter or production route was changed; the present single-update
 DelayedReplay remains the selected production structure pending stronger
 same-input 15D evidence.
 
+The [I7-F isolated 15D study](research/i6_9c_loop10/i7f/I7F_15D_FUSION_AND_MOTION.md)
+implements complete-history clone covariance (E) and original-Header replay
+(F) research candidates using the existing 15D propagation and measurement
+math. Deterministic delayed LiDAR and interleaved velocity tests find smaller
+per-update lateral corrections, while an accepted wrong match still produces
+the same eventual bias and a later recovery. The dense E prototype exceeds
+the 100 Hz budget; F needs a real causal short-window performance and closed
+loop assessment. A remains the only production fusion and NDT Seed path.
+Controlled input tests preserve Kistler `vy` and do not support enabling an
+IMU FIR from the available evidence. Reproduce the study with the independent
+Release CMake build documented in its report; no ROS runtime is needed.
+
 #### Loop10 A/B/C candidate capture (2026-11-29)
 
 A single 600 s, 1× Loop10 capture on `map_1224.pcd` exercised formal A and all

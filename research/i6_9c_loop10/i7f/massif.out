@@ -1,0 +1,1289 @@
+desc: --time-unit=B --stacks=no --massif-out-file=research/i6_9c_loop10/i7f/massif.out
+cmd: /tmp/i7f_release/i7f_candidates /tmp/i7f_massif_final
+time_unit: B
+#-----------
+snapshot=0
+#-----------
+time=0
+mem_heap_B=0
+mem_heap_extra_B=0
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=1
+#-----------
+time=115267024
+mem_heap_B=5745482
+mem_heap_extra_B=1382
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=2
+#-----------
+time=201778568
+mem_heap_B=5554790
+mem_heap_extra_B=1602
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=3
+#-----------
+time=263792088
+mem_heap_B=3219778
+mem_heap_extra_B=1654
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=4
+#-----------
+time=355356920
+mem_heap_B=8143690
+mem_heap_extra_B=1694
+mem_stacks_B=0
+heap_tree=detailed
+n8: 8143690 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 3145248 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1036800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1036800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1036800 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 34848 in 5 places, all below massif's threshold (1.00%)
+ n1: 1036800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1036800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 1036800 0x11E9AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1036800 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1036800 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1036800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1036800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 1036800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+        n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1036800 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1036800 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 1036800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1036800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1036800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 1036800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1036800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+      n1: 1036800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 1036800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 518400 0x11E875: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 518400 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 518400 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 518400 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 518400 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 518400 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 518400 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+        n1: 518400 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 518400 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n0: 206378 in 76 places, all below massif's threshold (1.00%)
+ n1: 126464 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 126464 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=5
+#-----------
+time=426915224
+mem_heap_B=1467238
+mem_heap_extra_B=1730
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=6
+#-----------
+time=522498024
+mem_heap_B=2815962
+mem_heap_extra_B=1822
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=7
+#-----------
+time=590010008
+mem_heap_B=3010370
+mem_heap_extra_B=1846
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=8
+#-----------
+time=668323472
+mem_heap_B=7414910
+mem_heap_extra_B=1922
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=9
+#-----------
+time=755294232
+mem_heap_B=7966946
+mem_heap_extra_B=1974
+mem_stacks_B=0
+heap_tree=detailed
+n7: 7966946 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 3069648 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1513800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1513800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 42048 in 6 places, all below massif's threshold (1.00%)
+ n2: 1513800 0x1123D6: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1513800 0x12908D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1513800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1513800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1513800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n2: 1513800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1513800 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1513800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n0: 131898 in 79 places, all below massif's threshold (1.00%)
+ n1: 126464 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 126464 in 4 places, all below massif's threshold (1.00%)
+ n1: 97536 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 97536 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=10
+#-----------
+time=878099752
+mem_heap_B=5560646
+mem_heap_extra_B=2082
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=11
+#-----------
+time=952024544
+mem_heap_B=14573174
+mem_heap_extra_B=2170
+mem_stacks_B=0
+heap_tree=detailed
+n8: 14573174 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 6250568 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2080800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2080800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2080800 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 8168 in 5 places, all below massif's threshold (1.00%)
+ n1: 2080800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2080800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 2080800 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2080800 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 2080800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2080800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2080800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 2080800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2080800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 2080800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1044480 0x11E9AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1044480 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1044480 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1044480 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1044480 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 1044480 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 1044480 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 1044480 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 1044480 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 524288 0x11E875: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n2: 524288 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 524288 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 524288 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n2: 524288 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 524288 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 524288 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 524288 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 524288 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+      n0: 0 in 1 place, below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+ n0: 258510 in 78 places, all below massif's threshold (1.00%)
+ n1: 252928 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 252928 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=12
+#-----------
+time=1002643592
+mem_heap_B=8844886
+mem_heap_extra_B=2162
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=13
+#-----------
+time=1110005272
+mem_heap_B=18123014
+mem_heap_extra_B=2338
+mem_stacks_B=0
+heap_tree=detailed
+n8: 18123014 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 7806728 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2599200 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2599200 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2599200 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2599200 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2599200 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2599200 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2599200 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2599200 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2599200 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 9128 in 5 places, all below massif's threshold (1.00%)
+ n1: 2599200 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2599200 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 2599200 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2599200 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2599200 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2599200 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 2599200 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2599200 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2599200 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 2599200 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2599200 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 2599200 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 2599200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1313280 0x11E9AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1313280 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1313280 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1313280 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1313280 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 1313280 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 1313280 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 1313280 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 1313280 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 663552 0x11E875: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n2: 663552 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 663552 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 663552 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n2: 663552 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 663552 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 663552 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 663552 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 663552 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+      n0: 0 in 1 place, below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+ n0: 288926 in 78 places, all below massif's threshold (1.00%)
+ n1: 252928 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 252928 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=14
+#-----------
+time=1175343240
+mem_heap_B=19783926
+mem_heap_extra_B=2418
+mem_stacks_B=0
+heap_tree=peak
+n8: 19783926 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 8649608 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2880000 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2880000 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2880000 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2880000 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2880000 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2880000 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2880000 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2880000 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2880000 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 9608 in 5 places, all below massif's threshold (1.00%)
+ n1: 2880000 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2880000 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 2880000 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2880000 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2880000 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2880000 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 2880000 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2880000 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2880000 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 2880000 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2880000 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 2880000 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 2880000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1459200 0x11E9AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1459200 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1459200 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1459200 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1459200 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 1459200 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 1459200 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 1459200 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 1459200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 486400 0x11E875: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n2: 486400 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 486400 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 486400 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n2: 486400 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+      n2: 486400 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+       n1: 486400 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+        n1: 486400 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+         n0: 486400 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+       n0: 0 in 2 places, all below massif's threshold (1.00%)
+      n0: 0 in 1 place, below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+ n0: 295790 in 78 places, all below massif's threshold (1.00%)
+ n1: 252928 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 252928 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=15
+#-----------
+time=1235156008
+mem_heap_B=9745302
+mem_heap_extra_B=2434
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=16
+#-----------
+time=1331899336
+mem_heap_B=6662106
+mem_heap_extra_B=2494
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=17
+#-----------
+time=1431181992
+mem_heap_B=3976630
+mem_heap_extra_B=2610
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=18
+#-----------
+time=1505313232
+mem_heap_B=10934618
+mem_heap_extra_B=2646
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=19
+#-----------
+time=1590410000
+mem_heap_B=10427698
+mem_heap_extra_B=2686
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=20
+#-----------
+time=1696909496
+mem_heap_B=11619750
+mem_heap_extra_B=2802
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=21
+#-----------
+time=1784445360
+mem_heap_B=11151218
+mem_heap_extra_B=2830
+mem_stacks_B=0
+heap_tree=detailed
+n7: 11151218 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 4717728 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2332800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2332800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 52128 in 6 places, all below massif's threshold (1.00%)
+ n1: 2332800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2332800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n2: 2332800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2332800 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2332800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2332800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 1175040 0x1123D6: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1175040 0x12908D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1175040 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1175040 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1175040 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1175040 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n3: 252928 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x115DDE: i7f::ReplayCandidate::rebuild(std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >&, unsigned long*) const (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x115F4B: i7f::ReplayCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 126464 0x12FB74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n1: 172720 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 172720 in 4 places, all below massif's threshold (1.00%)
+ n0: 167202 in 83 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=22
+#-----------
+time=1848933560
+mem_heap_B=8474054
+mem_heap_extra_B=2866
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=23
+#-----------
+time=1912683256
+mem_heap_B=7627106
+mem_heap_extra_B=2790
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=24
+#-----------
+time=1997175880
+mem_heap_B=8909362
+mem_heap_extra_B=2854
+mem_stacks_B=0
+heap_tree=detailed
+n7: 8909362 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 4583448 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n3: 3027600 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n2: 1513800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 42048 in 6 places, all below massif's threshold (1.00%)
+ n2: 1513800 0x1123D6: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1513800 0x12908D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1513800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 1513800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1513800 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1513800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 765600 0x1122AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 765600 0x12908D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 765600 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 765600 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 765600 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 765600 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 189696 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 63232 in 3 places, all below massif's threshold (1.00%)
+ n2: 178816 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 93472 0x12F145: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 93472 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 85344 in 3 places, all below massif's threshold (1.00%)
+ n0: 164202 in 83 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=25
+#-----------
+time=2060962032
+mem_heap_B=7018598
+mem_heap_extra_B=2794
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=26
+#-----------
+time=2149230592
+mem_heap_B=8443774
+mem_heap_extra_B=2882
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=27
+#-----------
+time=2214107080
+mem_heap_B=14598854
+mem_heap_extra_B=2818
+mem_stacks_B=0
+heap_tree=detailed
+n7: 14598854 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 7007048 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2332800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2332800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2332800 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 8648 in 5 places, all below massif's threshold (1.00%)
+ n1: 2332800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2332800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 2332800 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2332800 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2332800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2332800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 2332800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2332800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2332800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 2332800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2332800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 2332800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 2332800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 252928 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 252928 in 4 places, all below massif's threshold (1.00%)
+ n1: 176784 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 176784 in 4 places, all below massif's threshold (1.00%)
+ n0: 163694 in 83 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=28
+#-----------
+time=2277714912
+mem_heap_B=4537814
+mem_heap_extra_B=2810
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=29
+#-----------
+time=2383076480
+mem_heap_B=6280534
+mem_heap_extra_B=2762
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=30
+#-----------
+time=2446763760
+mem_heap_B=8166738
+mem_heap_extra_B=2846
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=31
+#-----------
+time=2532098904
+mem_heap_B=4783394
+mem_heap_extra_B=2678
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=32
+#-----------
+time=2635600176
+mem_heap_B=9581590
+mem_heap_extra_B=2906
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=33
+#-----------
+time=2759886232
+mem_heap_B=10135890
+mem_heap_extra_B=2838
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=34
+#-----------
+time=2882681512
+mem_heap_B=8897554
+mem_heap_extra_B=2806
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=35
+#-----------
+time=2974929664
+mem_heap_B=11115146
+mem_heap_extra_B=2902
+mem_stacks_B=0
+heap_tree=detailed
+n6: 11115146 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 6964128 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n3: 3459600 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1729800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1729800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n1: 1729800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1729800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n2: 1729800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1729800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1729800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1729800 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1729800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1729800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 44928 in 5 places, all below massif's threshold (1.00%)
+ n1: 1729800 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1729800 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1729800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1729800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 1729800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1729800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1729800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 1729800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1729800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+      n1: 1729800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 1729800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 316160 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 252928 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 252928 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 63232 in 3 places, all below massif's threshold (1.00%)
+ n0: 200506 in 84 places, all below massif's threshold (1.00%)
+ n1: 174752 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 174752 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=36
+#-----------
+time=3037517568
+mem_heap_B=9951426
+mem_heap_extra_B=2830
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=37
+#-----------
+time=3132086320
+mem_heap_B=14524146
+mem_heap_extra_B=2910
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=38
+#-----------
+time=3225994272
+mem_heap_B=14333186
+mem_heap_extra_B=2878
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=39
+#-----------
+time=3317980568
+mem_heap_B=9944102
+mem_heap_extra_B=2914
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=40
+#-----------
+time=3379427296
+mem_heap_B=4096650
+mem_heap_extra_B=2662
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=41
+#-----------
+time=3472231888
+mem_heap_B=6333714
+mem_heap_extra_B=2910
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=42
+#-----------
+time=3596044176
+mem_heap_B=10170418
+mem_heap_extra_B=2830
+mem_stacks_B=0
+heap_tree=detailed
+n7: 10170418 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 4210848 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2080800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 2080800 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 2080800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 49248 in 6 places, all below massif's threshold (1.00%)
+ n1: 2080800 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 2080800 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n2: 2080800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n2: 2080800 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 2080800 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 2080800 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 2080800 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 2080800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 1044480 0x1123D6: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1044480 0x12908D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1044480 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1044480 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1044480 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1044480 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n3: 379392 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 252928 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 252928 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x115DDE: i7f::ReplayCandidate::rebuild(std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >&, unsigned long*) const (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x115F4B: i7f::ReplayCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 126464 0x12FB74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n0: 201378 in 83 places, all below massif's threshold (1.00%)
+ n2: 172720 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 109728 0x12F145: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 109728 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 62992 in 3 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=43
+#-----------
+time=3658044872
+mem_heap_B=13992806
+mem_heap_extra_B=2978
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=44
+#-----------
+time=3750223696
+mem_heap_B=14760014
+mem_heap_extra_B=2898
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=45
+#-----------
+time=3811367216
+mem_heap_B=12471986
+mem_heap_extra_B=2878
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=46
+#-----------
+time=3902865224
+mem_heap_B=11357366
+mem_heap_extra_B=2930
+mem_stacks_B=0
+heap_tree=detailed
+n7: 11357366 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n4: 6062168 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n3: 3027600 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n2: 1513800 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1513800 0x11B7DA: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 6968 in 5 places, all below massif's threshold (1.00%)
+ n2: 1513800 0x1123D6: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 1, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1513800 0x12833A: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 1513800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n1: 1513800 0x1234D5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 1, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1513800 0x11C0A3: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n2: 1513800 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1513800 0x12826D: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1513800 0x128C9C: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::evalTo<Eigen::Matrix<double, -1, -1, 1, -1, -1> >(Eigen::Matrix<double, -1, -1, 1, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n2: 1513800 0x11BAD7: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1513800 0x11D10E: i7f::CloneCandidate::updateOptical(eskf_localizer::ImuSample const&, eskf_localizer::OpticalVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 1513800 0x131EDC: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+       n0: 1513800 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+     n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n3: 379392 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 252928 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 252928 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x115DDE: i7f::ReplayCandidate::rebuild(std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >&, unsigned long*) const (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x115F4B: i7f::ReplayCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 126464 0x12FB74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n0: 199654 in 83 places, all below massif's threshold (1.00%)
+ n1: 174752 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 174752 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=47
+#-----------
+time=3965391984
+mem_heap_B=8130166
+mem_heap_extra_B=2794
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=48
+#-----------
+time=4058566136
+mem_heap_B=15099374
+mem_heap_extra_B=2922
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=49
+#-----------
+time=4119796472
+mem_heap_B=6006302
+mem_heap_extra_B=2874
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=50
+#-----------
+time=4171408560
+mem_heap_B=4092970
+mem_heap_extra_B=2566
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=51
+#-----------
+time=4222863384
+mem_heap_B=9408054
+mem_heap_extra_B=2866
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=52
+#-----------
+time=4273752320
+mem_heap_B=10018434
+mem_heap_extra_B=2830
+mem_stacks_B=0
+heap_tree=detailed
+n7: 10018434 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 3732768 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1843200 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1843200 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1843200 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1843200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1843200 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1843200 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1843200 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1843200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 46368 in 6 places, all below massif's threshold (1.00%)
+ n1: 1843200 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 1843200 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 1843200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n1: 1843200 0x11E9AA: Eigen::internal::general_matrix_matrix_product<long, double, 0, false, double, 0, false, 0, 1>::run(long, long, long, double const*, long, double const*, long, double*, long, long, double, Eigen::internal::level3_blocking<double, double>&, Eigen::internal::GemmParallelInfo<long>*) [clone .isra.0] (in /tmp/i7f_release/i7f_candidates)
+  n1: 1843200 0x1261FF: void Eigen::internal::generic_product_impl<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, Eigen::Matrix<double, -1, -1, 0, -1, -1> const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1843200 0x12661A: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1843200 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+     n2: 1843200 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+      n1: 1843200 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+       n1: 1843200 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+        n0: 1843200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+      n0: 0 in 2 places, all below massif's threshold (1.00%)
+    n0: 0 in 1 place, below massif's threshold (1.00%)
+ n2: 1843200 0x126A3D: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::PlainObjectBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> >(Eigen::DenseBase<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> > const&) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1843200 0x128FB1: void Eigen::internal::generic_product_impl<Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0>, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> >, Eigen::DenseShape, Eigen::DenseShape, 8>::scaleAndAddTo<Eigen::Matrix<double, -1, -1, 0, -1, -1> >(Eigen::Matrix<double, -1, -1, 0, -1, -1>&, Eigen::Product<Eigen::Matrix<double, -1, -1, 0, -1, -1>, Eigen::Matrix<double, -1, -1, 0, -1, -1>, 0> const&, Eigen::Transpose<Eigen::Matrix<double, -1, -1, 0, -1, -1> > const&, double const&) (in /tmp/i7f_release/i7f_candidates)
+   n2: 1843200 0x11B725: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1843200 0x11D394: i7f::CloneCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+     n1: 1843200 0x12FB0F: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+      n0: 1843200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+    n0: 0 in 2 places, all below massif's threshold (1.00%)
+   n0: 0 in 1 place, below massif's threshold (1.00%)
+  n0: 0 in 1 place, below massif's threshold (1.00%)
+ n3: 379392 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 252928 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 252928 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x115DDE: i7f::ReplayCandidate::rebuild(std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >&, unsigned long*) const (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x115F4B: i7f::ReplayCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 126464 0x12FB74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n0: 201922 in 83 places, all below massif's threshold (1.00%)
+ n1: 174752 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n0: 174752 in 4 places, all below massif's threshold (1.00%)
+#-----------
+snapshot=53
+#-----------
+time=4325975096
+mem_heap_B=10604562
+mem_heap_extra_B=2870
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=54
+#-----------
+time=4377792976
+mem_heap_B=9083934
+mem_heap_extra_B=2866
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=55
+#-----------
+time=4430186920
+mem_heap_B=9126306
+mem_heap_extra_B=2806
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=56
+#-----------
+time=4482481272
+mem_heap_B=13993174
+mem_heap_extra_B=2962
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=57
+#-----------
+time=4533622768
+mem_heap_B=14036762
+mem_heap_extra_B=2918
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=58
+#-----------
+time=4585199032
+mem_heap_B=14805554
+mem_heap_extra_B=2838
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=59
+#-----------
+time=4635918376
+mem_heap_B=8631070
+mem_heap_extra_B=2858
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=60
+#-----------
+time=4687432680
+mem_heap_B=5300022
+mem_heap_extra_B=2802
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=61
+#-----------
+time=4739126400
+mem_heap_B=4319050
+mem_heap_extra_B=2598
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=62
+#-----------
+time=4791438328
+mem_heap_B=4678062
+mem_heap_extra_B=2778
+mem_stacks_B=0
+heap_tree=detailed
+n5: 4678062 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n3: 3928328 0x122CE5: Eigen::PlainObjectBase<Eigen::Matrix<double, -1, -1, 0, -1, -1> >::resize(long, long) (in /tmp/i7f_release/i7f_candidates)
+  n2: 1960200 0x11B443: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1960200 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1960200 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1960200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n2: 1960200 0x11B676: i7f::CloneCandidate::updateBlock(unsigned long, eskf_localizer::LinearizedObservation const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 1960200 0x11CEDE: i7f::CloneCandidate::updateWheel(eskf_localizer::ImuSample const&, eskf_localizer::WheelVelocityMeasurement const&) (in /tmp/i7f_release/i7f_candidates)
+    n1: 1960200 0x131B48: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 1960200 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+   n0: 0 in 2 places, all below massif's threshold (1.00%)
+  n0: 7928 in 6 places, all below massif's threshold (1.00%)
+ n3: 379392 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 252928 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 252928 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x115DDE: i7f::ReplayCandidate::rebuild(std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >&, unsigned long*) const (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x115F4B: i7f::ReplayCandidate::release(unsigned long) (in /tmp/i7f_release/i7f_candidates)
+    n1: 126464 0x12FB74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+     n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n3: 170688 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 69088 0x12F145: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 69088 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 67056 0x12EA74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 67056 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 34544 in 2 places, all below massif's threshold (1.00%)
+ n0: 125926 in 85 places, all below massif's threshold (1.00%)
+ n1: 73728 0x493838E: ??? (in /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33)
+  n1: 73728 0x400571E: call_init.part.0 (dl-init.c:74)
+   n1: 73728 0x4005823: call_init (dl-init.c:120)
+    n1: 73728 0x4005823: _dl_init (dl-init.c:121)
+     n1: 73728 0x401F59F: ??? (in /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+      n1: 73728 0x1: ???
+       n1: 73728 0x1FFEFFEDBA: ???
+        n0: 73728 0x1FFEFFEDDA: ???
+#-----------
+snapshot=63
+#-----------
+time=4844018048
+mem_heap_B=4789178
+mem_heap_extra_B=2662
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=64
+#-----------
+time=4895699752
+mem_heap_B=5215034
+mem_heap_extra_B=2910
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=65
+#-----------
+time=4947844840
+mem_heap_B=7757774
+mem_heap_extra_B=2874
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=66
+#-----------
+time=4998978808
+mem_heap_B=11902258
+mem_heap_extra_B=2902
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=67
+#-----------
+time=5050376200
+mem_heap_B=6007254
+mem_heap_extra_B=2914
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=68
+#-----------
+time=5101840384
+mem_heap_B=8665642
+mem_heap_extra_B=2918
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=69
+#-----------
+time=5152484216
+mem_heap_B=7786770
+mem_heap_extra_B=2854
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=70
+#-----------
+time=5204384896
+mem_heap_B=2302754
+mem_heap_extra_B=2654
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=71
+#-----------
+time=5256198936
+mem_heap_B=4383366
+mem_heap_extra_B=2850
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=72
+#-----------
+time=5306874272
+mem_heap_B=5100418
+mem_heap_extra_B=2702
+mem_stacks_B=0
+heap_tree=detailed
+n6: 5100418 (heap allocation functions) malloc/new/new[], --alloc-fns, etc.
+ n1: 4041000 0x11907F: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 4041000 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 4041000 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+ n3: 632320 0x12116A: void std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> >::_M_realloc_insert<eskf_localizer::Estimate const&>(__gnu_cxx::__normal_iterator<eskf_localizer::Estimate*, std::vector<eskf_localizer::Estimate, std::allocator<eskf_localizer::Estimate> > >, eskf_localizer::Estimate const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 505856 0x132078: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 505856 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 126464 0x118433: i7f::ReplayCandidate::advance(eskf_localizer::ImuSample const&, eskf_localizer::ImuSample const&) (in /tmp/i7f_release/i7f_candidates)
+   n1: 126464 0x12EBDB: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+    n0: 126464 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 0 in 2 places, all below massif's threshold (1.00%)
+ n3: 170688 0x166755: eskf_localizer::DelayedReplay::ingest(eskf_localizer::SensorEvent const&) (in /tmp/i7f_release/i7f_candidates)
+  n1: 67056 0x12EA74: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 67056 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n1: 67056 0x12F145: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 67056 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+  n0: 36576 in 2 places, all below massif's threshold (1.00%)
+ n0: 123282 in 84 places, all below massif's threshold (1.00%)
+ n1: 73728 0x493838E: ??? (in /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33)
+  n1: 73728 0x400571E: call_init.part.0 (dl-init.c:74)
+   n1: 73728 0x4005823: call_init (dl-init.c:120)
+    n1: 73728 0x4005823: _dl_init (dl-init.c:121)
+     n1: 73728 0x401F59F: ??? (in /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+      n1: 73728 0x1: ???
+       n1: 73728 0x1FFEFFEDBA: ???
+        n0: 73728 0x1FFEFFEDDA: ???
+ n1: 59400 0x1193E4: i7f::CloneCandidate::advance(eskf_localizer::ImuSample const&, long) (in /tmp/i7f_release/i7f_candidates)
+  n1: 59400 0x12EB70: (anonymous namespace)::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool) (in /tmp/i7f_release/i7f_candidates)
+   n0: 59400 0x10C884: main (in /tmp/i7f_release/i7f_candidates)
+#-----------
+snapshot=73
+#-----------
+time=5357577336
+mem_heap_B=3220262
+mem_heap_extra_B=2882
+mem_stacks_B=0
+heap_tree=empty
+#-----------
+snapshot=74
+#-----------
+time=5410229864
+mem_heap_B=2268530
+mem_heap_extra_B=2710
+mem_stacks_B=0
+heap_tree=empty
