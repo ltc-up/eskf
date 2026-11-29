@@ -149,16 +149,26 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 
 ### I7 output continuity candidates
 
-`output.mode` accepts `A` (default), `B`, or `C` at startup. A retains the
+`output.mode` accepts `A` (default), `B`, `C`, or research-only `ABC` at startup. A retains the
 production event-by-event posterior Odometry, including its existing
 `/localization/eskf/prediction` output. B and C additionally publish a
 comparison Odometry on `topics.output_candidate`; they do not change the
 production Odometry, NDT Seed, Deskew, Observer input, or TF ownership. This
-keeps the feedback loop identical during the first continuity comparison.
+keeps the feedback loop identical during the continuity comparison.
 Changing B/C into the formal output requires separate closed-loop validation.
 
+`ABC` keeps production A on the existing Odometry route and publishes ten
+isolated comparison topics under `/localization/eskf/i7/`: B at 0 ms and 10 ms
+frontier delay, plus C at 20/50/100/200 ms feedback time constants with both
+0 ms and 10 ms frontier delay. The 10 ms C stream recomputes the final aligned
+same-Header posterior correction from the prior predictor snapshot; it does
+not relabel an older state or replay an already published candidate. All
+comparison streams preserve the sensor Header slot. C covariance remains
+unmodeled (NaN). The added publishers are inactive unless `output.mode=ABC`.
+
 B uses the existing `DelayedReplay::at()` history to obtain the posterior at
-one 10 ms sensor-time slot. C uses a separate `OutputPredictor`: each committed
+one 10 ms sensor-time slot. Exact-time lookup returns the final posterior
+after all committed events sharing that Header. C uses a separate `OutputPredictor`: each committed
 selected IMU propagates its nominal position, velocity and attitude with the
 existing IMU propagation function. At the same IMU Header time it compares
 against the ESKF posterior and applies bounded first-order feedback to
@@ -181,7 +191,51 @@ its candidate Odometry covariance entries are NaN and must not be used for
 uncertainty-sensitive control. The raw posterior and historical pose service
 remain unchanged. Debug-level output reports slot/frontier times, tracking
 error and correction magnitudes. This is a candidate implementation; no
-continuity, latency, accuracy or real-time improvement has been established.
+production route change is implied by candidate-stream measurements.
+
+#### Loop10 A/B/C candidate capture (2026-11-29)
+
+A single 600 s, 1× Loop10 capture on `map_1224.pcd` exercised formal A and all
+ten isolated B/C topics while A remained the NDT Seed and production output.
+All candidate streams were about 99.94 Hz with 10.000 ms median Header
+interval, zero repeated or descending Headers. No candidate was routed to
+Observer, Deskew, NDT Seed, TF or formal Odometry.
+
+In TRACKING samples above 1 m/s, B with 10 ms frontier delay had 2.15 mm
+P95 lateral step. C at 20 ms reduced this metric to 1.00 mm; its P95 XY
+difference from the final raw A posterior was 3.56 mm. C at 50 ms had the
+lowest P95 position-derivative versus body-twist discrepancy (0.181 m/s)
+among tested settings, while C20 was 0.202 m/s. C100 and C200 increased
+P95 difference from raw A to 16.98 mm and 34.32 mm. These are descriptive
+metrics from one capture, not ground-truth accuracy or proof that the
+predictor is a fully coupled motion observer. B0/B10 common-Header arrival
+times differed by 10.05 ms median; their P95 same-Header pose difference was
+1.68 mm. The 10 ms delay adds receive latency by design and does not alter
+Header timestamps.
+
+The A event stream contained 38,990 repeated-Header event rows across 34,322
+multi-event Header groups. Its net same-Header XY correction was 2.49 mm P95
+and 190.6 mm maximum; the maximum occurred during startup about 6.24 s into
+the bag, consistent with a delayed NDT update, so the maximum is not
+representative of steady tracking. The requested screenshot coordinate
+`map XY=(-179,423)` was not covered: the nearest recorded B10 sample was about
+213.8 m away. The exact displayed anomaly therefore remains unattributed.
+At about 214 s the run briefly transitioned DEGRADED→LOST→TRACKING during
+Bosch/VectorNav and Deskew coverage interruption; this interval is excluded
+from the stable tracking-conditioned lateral metric. NDT produced 11,835 pose
+messages; there were no `TARGET_TOO_SMALL` errors and one startup
+`no pos_data around timestamp` wait while Deskew pose history was becoming
+available.
+
+For the next isolated study, C20 is the most conservative predictor candidate
+for lateral-step reduction, while B10 is the lower-complexity option that
+preserves the final posterior closely. Neither result justifies changing the
+production route: the capture lacks independent truth, omits the target
+anomaly location, and does not establish C covariance semantics. The latest
+Release build and 37 unit/integration test cases pass, including same-Header
+final posterior lookup and predictor epoch reset. Full details, CSV, plot,
+configuration hashes and run evidence are in
+[`research/i6_9c_loop10/I7_LOOP10_REPORT.md`](research/i6_9c_loop10/I7_LOOP10_REPORT.md).
 
 Design sources: production EKF `timerCallback`, `pose_queue_` and
 `poseMeasurementCovariance`; FAR-LIO

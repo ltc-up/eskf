@@ -264,7 +264,15 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
   }
   for (size_t i = 0; i < events_.size() && i < snapshots_.size(); ++i) {
     if (events_[i].stamp_ns == t) {
-      out = snapshots_[i].estimate;
+      // Several independent sensor channels may share one Header stamp. Return
+      // the state after the last already-committed event at that stamp so a
+      // historical output matches the final same-time posterior.
+      size_t last = i;
+      while (last + 1 < events_.size() && last + 1 < snapshots_.size() &&
+             events_[last + 1].stamp_ns == t) {
+        ++last;
+      }
+      out = snapshots_[last].estimate;
       return true;
     }
     if (events_[i].stamp_ns > t) {

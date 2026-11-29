@@ -18,10 +18,14 @@ public:
     double correction_attitude_rad = 0.0;
   };
 
-  explicit OutputPredictor(const ImuNoise& noise) : noise_(noise) {}
+  explicit OutputPredictor(const ImuNoise& noise, double feedback_tau_s = 0.20)
+      : noise_(noise), feedback_tau_s_(feedback_tau_s) {}
   void reset(const Estimate& posterior, const ImuSample& imu);
   bool advance(const ImuSample& imu, const Estimate& aligned_posterior);
   bool at(int64_t stamp_ns, Estimate& output, ImuSample& held) const;
+  /** Recompute one aligned output interval using a final same-Header posterior. */
+  bool correctedAt(int64_t stamp_ns, const Estimate& aligned_posterior,
+                   Estimate& output, ImuSample& held);
   bool ready() const { return !history_.empty(); }
   TrackingError error() const { return error_; }
 
@@ -31,13 +35,11 @@ private:
     ImuSample held;
   };
   ImuNoise noise_;
+  double feedback_tau_s_;
   std::deque<Snapshot> history_;
   TrackingError error_;
   static constexpr int64_t kMaximumGapNs = 50000000LL;
   static constexpr int64_t kHistoryNs = 2000000000LL;
-  static constexpr double kPositionTauS = 0.20;
-  static constexpr double kVelocityTauS = 0.20;
-  static constexpr double kAttitudeTauS = 0.20;
 };
 
 } // namespace eskf_localizer

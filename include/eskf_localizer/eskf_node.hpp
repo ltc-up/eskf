@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -96,6 +97,7 @@ private:
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
   void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
+  void publishComparisonCandidates(const ImuSample& committed_imu, bool reset_epoch);
   void publishVelocityReports(const StateEstimator::VelocityReports& reports);
   bool resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& message,
                    bool stationary_confirmed,
@@ -161,8 +163,13 @@ private:
   /// Frozen process-noise and map-gravity configuration for the 15D core.
   std::unique_ptr<StateEstimator> estimator_;
   std::unique_ptr<OutputPredictor> output_predictor_;
+  std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   char output_mode_ = 'A';
   int64_t next_output_ns_ = 0;
+  std::array<int64_t, 10> comparison_next_ns_{};
+  int64_t last_candidate_imu_ns_ = 0;
+  /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
+  int64_t last_candidate_pose_epoch_ns_ = 0;
 
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;

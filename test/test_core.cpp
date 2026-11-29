@@ -2,6 +2,7 @@
 
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/output_predictor.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
@@ -280,6 +281,121 @@ TEST(Replay, DelayedAndDuplicate)
   bad.fix_valid = false;
   auto rejection = r.ingest({bad.stamp_ns, 4, bad});
   EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
+}
+
+TEST(Replay, ExactTimestampQueryReturnsFinalSameHeaderPosterior)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 1000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+
+  constexpr int64_t stamp = 1010000000LL;
+  ImuSample imu = held;
+  imu.stamp_ns = stamp;
+  ASSERT_TRUE(replay.ingest({stamp, 1, imu}).accepted);
+
+  GnssMeasurement gnss;
+  gnss.stamp_ns = stamp;
+  gnss.fix_valid = true;
+  gnss.position_map = Eigen::Vector3d(1.0, 0.0, 0.0);
+  gnss.covariance = Eigen::Matrix2d::Identity() * 0.25;
+  ASSERT_TRUE(replay.ingest({stamp, 2, gnss}).accepted);
+
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = stamp;
+  wheel.valid = true;
+  wheel.speed_m_s = 2.0;
+  ASSERT_TRUE(replay.ingest({stamp, 3, wheel}).accepted);
+
+  Estimate at_stamp;
+  ASSERT_TRUE(replay.at(stamp, at_stamp));
+  EXPECT_NEAR((at_stamp.x.p - replay.current().x.p).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((at_stamp.x.v - replay.current().x.v).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((at_stamp.P - replay.current().P).norm(), 0.0, 1e-12);
+
+  Estimate output_at_stamp;
+  ImuSample held_at_stamp;
+  ASSERT_TRUE(replay.atAfterEvents(stamp, output_at_stamp, &held_at_stamp));
+  EXPECT_NEAR((output_at_stamp.x.p - replay.current().x.p).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((output_at_stamp.P - replay.current().P).norm(), 0.0, 1e-12);
+  EXPECT_EQ(held_at_stamp.stamp_ns, stamp);
+}
+
+TEST(OutputPredictor, DelayedCorrectionUsesFinalAlignedPosteriorOnSO3)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1000000000LL;
+  initial.P = initialCovariance();
+  ImuSample imu;
+  imu.stamp_ns = initial.x.stamp_ns;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  OutputPredictor predictor(ImuNoise{}, 0.02);
+  predictor.reset(initial, imu);
+
+  constexpr int64_t stamp = 1005000000LL;
+  imu.stamp_ns = stamp;
+  Estimate first_posterior = initial;
+  first_posterior.x.stamp_ns = stamp;
+  first_posterior.x.p.x() = 1.0;
+  first_posterior.x.v.x() = 0.5;
+  first_posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.1));
+  ASSERT_TRUE(predictor.advance(imu, first_posterior));
+
+  Estimate early;
+  ImuSample early_imu;
+  ASSERT_TRUE(predictor.at(stamp, early, early_imu));
+  Estimate final_posterior = first_posterior;
+  final_posterior.x.p.x() = 2.0;
+  final_posterior.x.v.x() = 1.0;
+  final_posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.2));
+  Estimate delayed;
+  ImuSample delayed_imu;
+  ASSERT_TRUE(predictor.correctedAt(stamp, final_posterior, delayed, delayed_imu));
+  EXPECT_GT(delayed.x.p.x(), early.x.p.x());
+  EXPECT_LT(delayed.x.p.x(), final_posterior.x.p.x());
+  EXPECT_GT(delayed.x.v.x(), early.x.v.x());
+  EXPECT_LT((delayed.x.R.transpose() * delayed.x.R - Eigen::Matrix3d::Identity()).norm(),
+            1e-12);
+  EXPECT_NEAR(delayed.x.stamp_ns, stamp, 0);
+  EXPECT_EQ(delayed_imu.stamp_ns, initial.x.stamp_ns);
+}
+
+TEST(OutputPredictor, ResetStartsFreshPoseEpoch)
+{
+  Estimate first;
+  first.x.stamp_ns = 1000000000LL;
+  first.x.p.x() = 1.0;
+  ImuSample imu;
+  imu.stamp_ns = first.x.stamp_ns;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  OutputPredictor predictor(ImuNoise{}, 0.05);
+  predictor.reset(first, imu);
+
+  Estimate next = first;
+  next.x.stamp_ns += 10000000LL;
+  next.x.p.x() = 2.0;
+  imu.stamp_ns = next.x.stamp_ns;
+  ASSERT_TRUE(predictor.advance(imu, next));
+  EXPECT_TRUE(predictor.ready());
+
+  Estimate relocated = next;
+  relocated.x.stamp_ns += 10000000LL;
+  relocated.x.p = Eigen::Vector3d(-20.0, 30.0, 4.0);
+  imu.stamp_ns = relocated.x.stamp_ns;
+  predictor.reset(relocated, imu);
+  EXPECT_TRUE(predictor.ready());
+  Estimate before_epoch;
+  ImuSample held;
+  EXPECT_FALSE(predictor.at(next.x.stamp_ns, before_epoch, held));
+  ASSERT_TRUE(predictor.at(relocated.x.stamp_ns, before_epoch, held));
+  EXPECT_NEAR((before_epoch.x.p - relocated.x.p).norm(), 0.0, 1e-12);
+  EXPECT_EQ(held.stamp_ns, relocated.x.stamp_ns);
 }
 
 TEST(Replay, HistoricalQueryDoesNotCommit)
