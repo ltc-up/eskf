@@ -201,10 +201,12 @@ propagation; it does not add integral feedback or change the ESKF posterior.
 The candidate covariance is NaN, and A remains the only source for formal
 Odometry, NDT Seed, Deskew and Observer. The I7-C short capture failed during
 global_init seed validation, so D has no valid vehicle-data comparison. The
-reference-method and fusion-layer suitability assessment is in
-[`research/i6_9c_loop10/i7c/I7C_FUSION_SMOOTHING_ASSESSMENT.md`](research/i6_9c_loop10/i7c/I7C_FUSION_SMOOTHING_ASSESSMENT.md).
-It recommends a covariance-consistent delayed-clone prototype for offline
-evaluation; this has not been implemented, and A remains the production route.
+[I7-D fusion-layer study](research/i6_9c_loop10/i7d/I7D_FUSION_LAYER_STUDY.md)
+audits the original EKF AgingQueue and FAR-LIO's periodic fusion path, corrects
+the earlier [I7-C assessment](research/i6_9c_loop10/i7c/I7C_FUSION_SMOOTHING_ASSESSMENT.md),
+and compares a full delayed clone design with an equivalent replay design.
+Its independent linear prototype passes; neither design is implemented in the
+production filter. A remains the production route, and D research is paused.
 
 #### Loop10 A/B/C candidate capture (2026-11-29)
 
