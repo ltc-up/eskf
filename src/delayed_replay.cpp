@@ -280,4 +280,19 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
   return false;
 }
 
+bool DelayedReplay::atAfterEvents(int64_t t, Estimate& out,
+                                  ImuSample* held_out) const
+{
+  if (!at(t, out)) return false;
+  if (held_out) *held_out = base_.held;
+  for (size_t i = events_.size(); i > 0; --i) {
+    if (events_[i - 1].stamp_ns <= t) {
+      if (events_[i - 1].stamp_ns == t) out = snapshots_[i - 1].estimate;
+      if (held_out) *held_out = snapshots_[i - 1].held;
+      break;
+    }
+  }
+  return true;
+}
+
 } // namespace eskf_localizer

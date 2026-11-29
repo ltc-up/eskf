@@ -1,5 +1,7 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
 
+#include <limits>
+
 namespace eskf_localizer {
 
 namespace {
@@ -25,6 +27,8 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
 {
   odom_ =
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
+  candidate_ = n.create_publisher<nav_msgs::msg::Odometry>(
+      n.get_parameter("topics.output_candidate").as_string(), 10);
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
       n.get_parameter("topics.pose_prediction").as_string(), rclcpp::QoS(200).best_effort());
   twist_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -39,6 +43,19 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
  * @param imu Held sample used for angular lever-arm velocity compensation.
  */
 void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
+{
+  publishOdometry(e, imu, false, true);
+}
+
+void OutputAdapter::publishCandidate(const Estimate& e, const ImuSample& imu,
+                                     bool covariance_available)
+{
+  if (publishing_enabled_.load())
+    publishOdometry(e, imu, true, covariance_available);
+}
+
+void OutputAdapter::publishOdometry(const Estimate& e, const ImuSample& imu,
+                                    bool candidate, bool covariance_available)
 {
   nav_msgs::msg::Odometry m;
   m.header.stamp = toStamp(e.x.stamp_ns);
@@ -97,6 +114,16 @@ void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
     for (int j = 0; j < 6; ++j) {
       m.twist.covariance[i * 6 + j] = twist_cov(i, j);
     }
+  }
+  if (!covariance_available) {
+    // The observer's covariance has not been modeled. NaN explicitly prevents
+    // treating the posterior covariance as calibrated output uncertainty.
+    m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+    m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+  }
+  if (candidate) {
+    candidate_->publish(m);
+    return;
   }
   // This prediction topic is an independent diagnostic/visualization stream;
   // formal localization and compatibility interfaces remain trigger-gated.

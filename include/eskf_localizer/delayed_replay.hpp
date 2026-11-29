@@ -87,6 +87,9 @@ public:
    * @return False when the requested time lies outside retained checkpoints.
    */
   bool at(int64_t stamp_ns, Estimate& out) const;
+  /** Output-only query: include every already committed event at this Header time. */
+  bool atAfterEvents(int64_t stamp_ns, Estimate& out,
+                     ImuSample* held_out = nullptr) const;
 
   /** @brief Drop replay events and replace the current checkpoint. */
   void reset(const Estimate& initial, const ImuSample& held);

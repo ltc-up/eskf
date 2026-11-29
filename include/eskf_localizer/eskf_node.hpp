@@ -39,6 +39,7 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/state_estimator.hpp"
+#include "eskf_localizer/output_predictor.hpp"
 #include "eskf_localizer/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
 #include "eskf_localizer/srv/relocalize.hpp"
@@ -94,6 +95,7 @@ private:
   bool addEvent(const SensorEvent& event, const std::string& source);
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
+  void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
   void publishVelocityReports(const StateEstimator::VelocityReports& reports);
   bool resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& message,
                    bool stationary_confirmed,
@@ -158,6 +160,9 @@ private:
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   /// Frozen process-noise and map-gravity configuration for the 15D core.
   std::unique_ptr<StateEstimator> estimator_;
+  std::unique_ptr<OutputPredictor> output_predictor_;
+  char output_mode_ = 'A';
+  int64_t next_output_ns_ = 0;
 
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;

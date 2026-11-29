@@ -15,7 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.idl" "srv/GetHist
 add_library(eskf_core
   src/kalman_filter/eskf_state.cpp src/kalman_filter/imu_propagation.cpp src/kalman_filter/covariance.cpp src/kalman_filter/eskf_filter.cpp src/delayed_replay.cpp
   src/measurements/lidar_pose.cpp src/measurements/gnss_position.cpp src/measurements/optical_velocity.cpp src/measurements/wheel_velocity.cpp
-  src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp)
+  src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp src/output_predictor.cpp)
 target_include_directories(eskf_core PUBLIC include)
 target_link_libraries(eskf_core Eigen3::Eigen)
 add_library(eskf_ros

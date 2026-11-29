@@ -28,6 +28,9 @@ public:
   Estimate current() const { return replay_.current(); }
   ImuSample currentImu() const { return replay_.currentImu(); }
   bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }
+  bool outputAt(int64_t stamp_ns, Estimate& out, ImuSample* held = nullptr) const {
+    return replay_.atAfterEvents(stamp_ns, out, held);
+  }
   bool initialized() const { return init_.ready(); }
   SensorModes modes() const { return modes_.get(); }
   bool setModes(const SensorModes& modes, std::string& reason) {

@@ -73,6 +73,8 @@ void EskfNode::declareParameters()
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
   declare_parameter("topics.odom",
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
+  declare_parameter("topics.output_candidate", std::string("/localization/eskf/output_candidate"));
+  declare_parameter("output.mode", std::string("A"));
   declare_parameter("topics.pose_prediction", std::string("localization/deskew/pose"));
   declare_parameter("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -139,6 +141,12 @@ void EskfNode::configureCore()
   estimator_ = std::make_unique<StateEstimator>(
       imu_config, ImuNoise{}, imu_in_base_, antenna.translation() - imu.translation(),
       optical.translation() - imu.translation(), optical.rotation());
+  const auto mode = get_parameter("output.mode").as_string();
+  if (mode != "A" && mode != "B" && mode != "C")
+    throw std::invalid_argument("output.mode must be A, B, or C");
+  output_mode_ = mode[0];
+  if (output_mode_ == 'C')
+    output_predictor_ = std::make_unique<OutputPredictor>(ImuNoise{});
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();
   m.use_gnss = get_parameter("use_gnss").as_int();
@@ -498,6 +506,8 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   request.steady_now = std::chrono::steady_clock::now();
   request.stationary_confirmed = stationary_confirmed;
   if (!estimator_->relocalize(request, reason)) return false;
+  if (output_predictor_) output_predictor_->reset(estimator_->current(), estimator_->currentImu());
+  next_output_ns_ = 0;
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -725,6 +735,66 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     } else {
       output_->publishRawMotion(step.selected, nullptr, 0.0);
     }
+    publishScheduledCandidate(step.selected, selection.switched);
+  }
+}
+
+/** Generate candidate slots from committed IMU Header time; no wall-clock prediction. */
+void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switched)
+{
+  if (output_mode_ == 'A' || !estimator_->initialized()) return;
+  constexpr int64_t period_ns = 10000000LL;
+  Estimate posterior;
+  const auto current = estimator_->current();
+  if (output_predictor_) {
+    if (current.x.stamp_ns == imu.stamp_ns) {
+      posterior = current;
+    } else if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
+      output_predictor_->reset(Estimate{}, ImuSample{});
+      next_output_ns_ = 0;
+      return;
+    }
+    if (source_switched || !output_predictor_->ready()) {
+      output_predictor_->reset(posterior, imu);
+      next_output_ns_ = 0;
+    } else {
+      output_predictor_->advance(imu, posterior);
+    }
+    if (!output_predictor_->ready()) return;
+  } else if (source_switched) {
+    next_output_ns_ = 0;
+  }
+  if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
+    if (output_predictor_) output_predictor_->reset(posterior, imu);
+    next_output_ns_ = 0;
+    return;
+  }
+  if (next_output_ns_ == 0)
+    next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  // One old slot may have become unreachable after a source gap or replay reset.
+  if (imu.stamp_ns - next_output_ns_ > 50000000LL)
+    next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  // Hold one output period so events with the same Header can reach the
+  // compute queue before this slot is published. Late replay never republishes.
+  while (next_output_ns_ <= imu.stamp_ns - period_ns) {
+    Estimate candidate;
+    ImuSample held;
+    if (output_mode_ == 'B') {
+      if (!estimator_->outputAt(next_output_ns_, candidate, &held)) break;
+    } else if (!output_predictor_->at(next_output_ns_, candidate, held)) {
+      break;
+    }
+    output_->publishCandidate(candidate, held, output_mode_ == 'B');
+    const auto error = output_predictor_ ? output_predictor_->error() :
+        OutputPredictor::TrackingError{};
+    RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 1000,
+        "ESKF output mode=%c stamp_ns=%ld frontier_ns=%ld err_p_m=%.4f "
+        "err_v_mps=%.4f err_R_rad=%.4f correction_p_m=%.4f correction_R_rad=%.4f",
+        output_mode_, static_cast<long>(next_output_ns_),
+        static_cast<long>(current.x.stamp_ns), error.position_m,
+        error.velocity_m_s, error.attitude_rad,
+        error.correction_position_m, error.correction_attitude_rad);
+    next_output_ns_ += period_ns;
   }
 }
 

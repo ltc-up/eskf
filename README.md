@@ -105,6 +105,7 @@ standardized-Twist interfaces; the current EAV26 raw-wheel contract is separate.
 | Parameter / service | Production name | Type |
 |---|---|---|
 | `topics.odom` | `localization/pose_twist_fusion_filter/kinematic_state` | `nav_msgs/Odometry`, map/base_link |
+| `topics.output_candidate` | `/localization/eskf/output_candidate` | `nav_msgs/Odometry`, optional 100 Hz B/C comparison stream |
 | `topics.pose_prediction` | `/localization/eskf/prediction` | `PoseStamped`, initialized ESKF prediction for Foxglove; separate from Deskew and not consumed by production nodes |
 | `topics.twist_compat` | `localization/twist_estimator/twist_from_ins` | `TwistWithCovarianceStamped`, selected sensor motion |
 | `topics.acc_compat` | `localization/acc_lowpass` | `Vector3Stamped`, transformed specific force |
@@ -145,6 +146,52 @@ Static `base_link <- sensor` extrinsics come from TF2 when available, with
 explicit seven-element `[x,y,z,qx,qy,qz,qw]` YAML fallbacks. They are checked
 and cached at startup; TF/YAML conflicts are reported. Odometry pose, body
 velocity and 6×6 covariance include the IMU-to-base lever correction.
+
+### I7 output continuity candidates
+
+`output.mode` accepts `A` (default), `B`, or `C` at startup. A retains the
+production event-by-event posterior Odometry, including its existing
+`/localization/eskf/prediction` output. B and C additionally publish a
+comparison Odometry on `topics.output_candidate`; they do not change the
+production Odometry, NDT Seed, Deskew, Observer input, or TF ownership. This
+keeps the feedback loop identical during the first continuity comparison.
+Changing B/C into the formal output requires separate closed-loop validation.
+
+B uses the existing `DelayedReplay::at()` history to obtain the posterior at
+one 10 ms sensor-time slot. C uses a separate `OutputPredictor`: each committed
+selected IMU propagates its nominal position, velocity and attitude with the
+existing IMU propagation function. At the same IMU Header time it compares
+against the ESKF posterior and applies bounded first-order feedback to
+position and velocity and a right-tangent SO(3) correction to attitude. The
+initial candidate time constants are 0.20 s for all three channels; they have
+not been tuned or validated. The predictor resets on initialization,
+relocalization, selected IMU source change, time rollback, gaps above 50 ms,
+and LOST. Its history is bounded to two seconds. No candidate is generated
+from a wall clock during a paused replay or absent IMU data.
+
+The candidate scheduler emits each 10 ms Header-time slot at most once, after
+the selected IMU frontier has advanced at least one further output period.
+This 10 ms hold gives same-Header observations an opportunity to commit before
+publication; later delayed replay changes future output but never republishes
+an old slot. `header.stamp` is the slot time, while the estimator frontier is
+at least 10 ms newer. Slots whose IMU coverage has been lost are
+skipped rather than filled by extrapolation. For B, covariance is the ESKF
+posterior covariance at that slot. C has no calibrated output covariance:
+its candidate Odometry covariance entries are NaN and must not be used for
+uncertainty-sensitive control. The raw posterior and historical pose service
+remain unchanged. Debug-level output reports slot/frontier times, tracking
+error and correction magnitudes. This is a candidate implementation; no
+continuity, latency, accuracy or real-time improvement has been established.
+
+Design sources: production EKF `timerCallback`, `pose_queue_` and
+`poseMeasurementCovariance`; FAR-LIO
+[`state_estimation.hpp`](https://github.com/TUMFTM/FAR-LIO/blob/ef20510316ad1f8dbf2e428e4a193f700493eccd/lib_cpp/state_estimation_cpp/tam_state_estimation/include/tam_state_estimation/state_estimation.hpp)
+and [`node.hpp`](https://github.com/TUMFTM/FAR-LIO/blob/ef20510316ad1f8dbf2e428e4a193f700493eccd/ros_packages/tam_state_estimation_node/include/tam_state_estimation_node/node.hpp);
+PX4 [`output_predictor.cpp`](https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/EKF/output_predictor/output_predictor.cpp);
+ArduPilot [`calcOutputStates()`](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_NavEKF3/AP_NavEKF3_core.cpp);
+and archived IESKF `src/geometry_ieskf/{inertial,replay,external_pose}.py`.
+FAR-LIO's delay compensation and virtual observation covariance inflation
+were reviewed only; virtual observations are not added to this filter.
 
 ## Validation status
 

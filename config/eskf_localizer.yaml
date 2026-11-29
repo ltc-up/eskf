@@ -6,6 +6,8 @@
     use_wheel_fallback: true
     use_legacy_wheel_twist: false
     use_vectornav_fallback: true
+    output:
+      mode: A
     imu:
       bosch_timeout_ms: 50.0
       pair_window_ms: 10.0
@@ -24,6 +26,7 @@
       gnss: /vectornav/raw/gps
       lidar_pose: /localization/ndt_pose
       initial_pose: /initialpose3d
+      output_candidate: /localization/eskf/output_candidate
       planner_s: /flyeagle/a2rl/planner/reference_s_distance
       odom: /localization/pose_twist_fusion_filter/kinematic_state
       pose_prediction: /localization/eskf/prediction

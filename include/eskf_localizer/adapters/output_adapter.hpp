@@ -27,6 +27,9 @@ public:
 
   /** @brief Publish map/base_link Odometry at the estimate Header time. */
   void publishEstimate(const Estimate& e, const ImuSample& imu);
+  /** Candidate stream is isolated from production Odometry and NDT Seed. */
+  void publishCandidate(const Estimate& e, const ImuSample& imu,
+                        bool covariance_available);
   /** @brief Gate formal localization and compatibility output independently of filtering. */
   void setPublishingEnabled(bool enabled) { publishing_enabled_.store(enabled); }
 
@@ -36,11 +39,14 @@ public:
 private:
   /// Production-compatible fused state and raw selected-motion publishers.
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr candidate_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
   /// IMU origin in base_link axes, metres, for reference-point conversion.
   Eigen::Vector3d lever_;
   std::atomic_bool publishing_enabled_{false};
+  void publishOdometry(const Estimate& e, const ImuSample& imu,
+                       bool candidate, bool covariance_available);
 };
 } // namespace eskf_localizer
