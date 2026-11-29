@@ -4,6 +4,7 @@ import argparse
 import csv
 import gzip
 import math
+import os
 import time
 from pathlib import Path
 
@@ -44,6 +45,9 @@ class Recorder(Node):
             'c_tau50_delay_0ms', 'c_tau50_delay_10ms',
             'c_tau100_delay_0ms', 'c_tau100_delay_10ms',
             'c_tau200_delay_0ms', 'c_tau200_delay_10ms')
+        selected_candidates = os.environ.get('I7_CANDIDATES')
+        if selected_candidates:
+            i7_candidates = tuple(x for x in selected_candidates.split(',') if x)
         for name in i7_candidates:
             self.sub(Odometry, '/localization/eskf/i7/' + name,
                      lambda m, n=name: self.candidate(n, m), self.best)

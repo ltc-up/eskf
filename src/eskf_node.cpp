@@ -3,6 +3,7 @@
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <iomanip>
 #include <sstream>
 #include <utility>
 
@@ -85,6 +86,9 @@ void EskfNode::declareParameters()
   declare_parameter("topics.output_candidate_c200_0", std::string("/localization/eskf/i7/c_tau200_delay_0ms"));
   declare_parameter("topics.output_candidate_c200_10", std::string("/localization/eskf/i7/c_tau200_delay_10ms"));
   declare_parameter("output.mode", std::string("A"));
+  declare_parameter("research.event_trace_path", std::string(""));
+  declare_parameter("research.event_trace_start_ns", int64_t{0});
+  declare_parameter("research.event_trace_end_ns", int64_t{0});
   declare_parameter("topics.pose_prediction", std::string("localization/deskew/pose"));
   declare_parameter("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -151,15 +155,30 @@ void EskfNode::configureCore()
   estimator_ = std::make_unique<StateEstimator>(
       imu_config, ImuNoise{}, imu_in_base_, antenna.translation() - imu.translation(),
       optical.translation() - imu.translation(), optical.rotation());
+  const auto trace_path = get_parameter("research.event_trace_path").as_string();
+  event_trace_start_ns_ = get_parameter("research.event_trace_start_ns").as_int();
+  event_trace_end_ns_ = get_parameter("research.event_trace_end_ns").as_int();
+  if (!trace_path.empty()) {
+    event_trace_file_.open(trace_path, std::ios::out | std::ios::trunc);
+    if (!event_trace_file_) throw std::runtime_error("cannot open research.event_trace_path");
+    event_trace_file_
+        << "source,event_stamp_ns,frontier_before_ns,frontier_after_ns,frontier_age_ms,accepted,reason,replayed,"
+        << "before_x,before_y,before_z,after_x,after_y,after_z,dx,dy,dz,forward,lateral,dyaw,"
+        << "before_vx,before_vy,before_vz,after_vx,after_vy,after_vz,nis,"
+        << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
+        << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7\n";
+    estimator_->setEventTraceEnabled(true);
+  }
   const auto mode = get_parameter("output.mode").as_string();
-  if (mode != "A" && mode != "B" && mode != "C" && mode != "ABC")
-    throw std::invalid_argument("output.mode must be A, B, C, or ABC");
-  output_mode_ = mode == "ABC" ? 'X' : mode[0];
+  if (mode != "A" && mode != "B" && mode != "C" && mode != "ABC" && mode != "AB4")
+    throw std::invalid_argument("output.mode must be A, B, C, ABC, or AB4");
+  output_mode_ = mode == "ABC" ? 'X' : (mode == "AB4" ? 'Y' : mode[0]);
   if (output_mode_ == 'C')
     output_predictor_ = std::make_unique<OutputPredictor>(ImuNoise{});
-  if (output_mode_ == 'X') {
+  if (output_mode_ == 'X' || output_mode_ == 'Y') {
     constexpr std::array<double, 4> taus{0.02, 0.05, 0.10, 0.20};
-    for (size_t i = 0; i < taus.size(); ++i)
+    const size_t count = output_mode_ == 'Y' ? 2 : taus.size();
+    for (size_t i = 0; i < count; ++i)
       comparison_predictors_[i] = std::make_unique<OutputPredictor>(ImuNoise{}, taus[i]);
   }
   SensorModes m;
@@ -613,6 +632,69 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   const auto& event = completed.event;
   const auto& source = completed.source;
   const auto& result = completed.result;
+  if (event_trace_file_ && completed.has_trace_before &&
+      (event_trace_start_ns_ == 0 || event.stamp_ns >= event_trace_start_ns_) &&
+      (event_trace_end_ns_ == 0 || event.stamp_ns <= event_trace_end_ns_)) {
+    const auto& before_p = completed.p_before;
+    const auto& after_p = completed.current.x.p;
+    const auto& before_v = completed.v_before;
+    const auto& after_v = completed.current.x.v;
+    const Eigen::Quaterniond before_q = completed.q_before.normalized();
+    const Eigen::Quaterniond after_q(completed.current.x.R);
+    const double yaw_before = before_q.toRotationMatrix().eulerAngles(2, 1, 0)[0];
+    const double yaw_after = after_q.toRotationMatrix().eulerAngles(2, 1, 0)[0];
+    const double yaw_mid = yaw_before + 0.5 * std::remainder(
+        yaw_after - yaw_before, 2.0 * M_PI);
+    const double dx = after_p.x() - before_p.x();
+    const double dy = after_p.y() - before_p.y();
+    const double dz = after_p.z() - before_p.z();
+    std::array<double, 6> innovation, covariance;
+    std::array<double, 8> measurement;
+    innovation.fill(std::numeric_limits<double>::quiet_NaN());
+    covariance.fill(std::numeric_limits<double>::quiet_NaN());
+    measurement.fill(std::numeric_limits<double>::quiet_NaN());
+    const auto& update = completed.result.update;
+    const auto n = std::min<size_t>(innovation.size(), update.innovation.size());
+    for (size_t i = 0; i < n; ++i) innovation[i] = update.innovation[i];
+    const auto rn = std::min<size_t>(covariance.size(), update.measurement_covariance.rows());
+    for (size_t i = 0; i < rn; ++i) covariance[i] = update.measurement_covariance(i, i);
+    if (const auto* imu = std::get_if<ImuSample>(&event.data)) {
+      for (int i = 0; i < 3; ++i) {
+        measurement[i] = imu->omega(i);
+        measurement[i + 3] = imu->force(i);
+      }
+    } else if (const auto* lidar = std::get_if<LidarPoseMeasurement>(&event.data)) {
+      measurement[0] = lidar->p_base.x(); measurement[1] = lidar->p_base.y();
+      measurement[2] = lidar->p_base.z();
+      measurement[3] = Eigen::Quaterniond(lidar->R_base).toRotationMatrix().eulerAngles(2, 1, 0)[0];
+    } else if (const auto* gnss = std::get_if<GnssMeasurement>(&event.data)) {
+      measurement[0] = gnss->position_map.x(); measurement[1] = gnss->position_map.y();
+      measurement[2] = gnss->covariance(0, 0); measurement[3] = gnss->covariance(1, 1);
+    } else if (const auto* optical = std::get_if<OpticalVelocityMeasurement>(&event.data)) {
+      measurement[0] = optical->xy.x(); measurement[1] = optical->xy.y();
+      measurement[2] = optical->variance; measurement[3] = optical->variance;
+      measurement[4] = optical->use_x ? 1.0 : 0.0; measurement[5] = optical->use_y ? 1.0 : 0.0;
+    } else if (const auto* wheel = std::get_if<WheelVelocityMeasurement>(&event.data)) {
+      measurement[0] = wheel->speed_m_s; measurement[1] = wheel->variance;
+    }
+    const double age_ms = (completed.frontier_before_ns - event.stamp_ns) * 1e-6;
+    event_trace_file_ << std::setprecision(17) << source << ',' << event.stamp_ns << ','
+        << completed.frontier_before_ns << ',' << completed.current.x.stamp_ns << ',' << age_ms
+        << ',' << (result.accepted ? 1 : 0) << ',' << result.reason << ',' << result.replayed
+        << ',' << before_p.x() << ',' << before_p.y() << ',' << before_p.z()
+        << ',' << after_p.x() << ',' << after_p.y() << ',' << after_p.z()
+        << ',' << dx << ',' << dy << ',' << dz
+        << ',' << dx * std::cos(yaw_mid) + dy * std::sin(yaw_mid)
+        << ',' << -dx * std::sin(yaw_mid) + dy * std::cos(yaw_mid)
+        << ',' << std::remainder(yaw_after - yaw_before, 2.0 * M_PI)
+        << ',' << before_v.x() << ',' << before_v.y() << ',' << before_v.z()
+        << ',' << after_v.x() << ',' << after_v.y() << ',' << after_v.z()
+        << ',' << update.nis;
+    for (const auto value : innovation) event_trace_file_ << ',' << value;
+    for (const auto value : covariance) event_trace_file_ << ',' << value;
+    for (const auto value : measurement) event_trace_file_ << ',' << value;
+    event_trace_file_ << '\n';
+  }
   if (source == "LIDAR") logLidarEvent(completed.fused, result.reason);
   if (completed.imu_gap) {
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
@@ -787,27 +869,27 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
   } else if (source_switched || input_epoch_reset || pose_epoch_reset) {
     next_output_ns_ = 0;
   }
-  if (output_mode_ == 'X') {
+  if (output_mode_ == 'X' || output_mode_ == 'Y') {
     if (current.x.stamp_ns == imu.stamp_ns) {
       posterior = current;
     } else if (
         !estimator_->outputAt(imu.stamp_ns, posterior)) {
       for (auto& predictor : comparison_predictors_)
-        predictor->reset(Estimate{}, ImuSample{});
+        if (predictor) predictor->reset(Estimate{}, ImuSample{});
       comparison_next_ns_.fill(0);
       return;
     }
     if (source_switched || input_epoch_reset || pose_epoch_reset) {
       for (auto& predictor : comparison_predictors_)
-        predictor->reset(posterior, imu);
+        if (predictor) predictor->reset(posterior, imu);
       comparison_next_ns_.fill(0);
     } else {
       for (auto& predictor : comparison_predictors_)
-        predictor->advance(imu, posterior);
+        if (predictor) predictor->advance(imu, posterior);
     }
     if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
       for (auto& predictor : comparison_predictors_)
-        predictor->reset(posterior, imu);
+        if (predictor) predictor->reset(posterior, imu);
       comparison_next_ns_.fill(0);
       return;
     }
@@ -852,12 +934,17 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
 {
   constexpr int64_t period_ns = 10000000LL;
   constexpr int64_t delayed_ns = 10000000LL;
+  const std::array<size_t, 3> ab4_streams{0, 2, 4};
   if (reset_epoch) comparison_next_ns_.fill(0);
   const int64_t first_slot = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
-  for (auto& next : comparison_next_ns_) {
-    if (next == 0) next = first_slot;
+  if (output_mode_ == 'Y') {
+    for (const auto stream : ab4_streams)
+      if (comparison_next_ns_[stream] == 0) comparison_next_ns_[stream] = first_slot;
+  } else {
+    for (auto& next : comparison_next_ns_)
+      if (next == 0) next = first_slot;
   }
-  for (size_t stream = 0; stream < comparison_next_ns_.size(); ++stream) {
+  const auto publish_stream = [this, &imu, period_ns, delayed_ns](size_t stream) {
     const bool is_c = stream >= 2;
     const bool delayed = (stream % 2) == 1;
     const int64_t delay_ns = delayed ? delayed_ns : 0;
@@ -878,6 +965,12 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
       output_->publishComparisonCandidate(stream, candidate, held, !is_c);
       next += period_ns;
     }
+  };
+  if (output_mode_ == 'Y') {
+    for (const auto stream : ab4_streams) publish_stream(stream);
+  } else {
+    for (size_t stream = 0; stream < comparison_next_ns_.size(); ++stream)
+      publish_stream(stream);
   }
 }
 

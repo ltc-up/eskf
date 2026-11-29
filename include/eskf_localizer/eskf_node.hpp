@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -170,6 +171,9 @@ private:
   int64_t last_candidate_imu_ns_ = 0;
   /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
   int64_t last_candidate_pose_epoch_ns_ = 0;
+  std::ofstream event_trace_file_;
+  int64_t event_trace_start_ns_ = 0;
+  int64_t event_trace_end_ns_ = 0;
 
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;

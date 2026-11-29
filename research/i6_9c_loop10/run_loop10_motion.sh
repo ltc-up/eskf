@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODE=${1:?usage: run_loop10_motion.sh A|B|ABC [TAG] [DURATION] [START_OFFSET]}
+MODE=${1:?usage: run_loop10_motion.sh A|B|ABC|AB4 [TAG] [DURATION] [START_OFFSET]}
 TAG=${2:-gps_off_350_475}
 DURATION=${3:-125}
 START_OFFSET=${4:-350}
-[[ "$MODE" == A || "$MODE" == B || "$MODE" == ABC ]] || { echo 'MODE must be A, B, or ABC' >&2; exit 2; }
+[[ "$MODE" == A || "$MODE" == B || "$MODE" == ABC || "$MODE" == AB4 ]] || { echo 'MODE must be A, B, ABC, or AB4' >&2; exit 2; }
 [[ "$DURATION" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo 'DURATION must be seconds' >&2; exit 2; }
 [[ "$START_OFFSET" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo 'START_OFFSET must be seconds' >&2; exit 2; }
 
@@ -35,14 +35,19 @@ else
   cp "$B_BASE_RUN/config/ndt.yaml" "$OUT/config/ndt.yaml"
   cp "$B_BASE_RUN/config/eskf.yaml" "$OUT/config/eskf.yaml"
   FILTER_CONFIG="$OUT/config/eskf.yaml"
-  if [[ "$MODE" == ABC ]]; then
-    python3 - "$OUT/config/eskf.yaml" <<'PY'
+  if [[ "$MODE" == ABC || "$MODE" == AB4 ]]; then
+    python3 - "$OUT/config/eskf.yaml" "$OUT/event_trace.csv" "$BAG/metadata.yaml" "$MODE" <<'PY'
 import sys, yaml
 path = sys.argv[1]
 with open(path) as f:
     data = yaml.safe_load(f)
 params = data.setdefault('/**', {}).setdefault('ros__parameters', {})
-params.setdefault('output', {})['mode'] = 'ABC'
+params.setdefault('output', {})['mode'] = sys.argv[4]
+if sys.argv[4] == 'AB4':
+    bag_start = int(yaml.safe_load(open(sys.argv[3]))['rosbag2_bagfile_information']['starting_time']['nanoseconds_since_epoch'])
+    params.setdefault('research', {})['event_trace_path'] = sys.argv[2]
+    params['research']['event_trace_start_ns'] = bag_start + int(920e9)
+    params['research']['event_trace_end_ns'] = bag_start + int(1160e9)
 with open(path, 'w') as f:
     yaml.safe_dump(data, f, sort_keys=False)
 PY
@@ -58,7 +63,7 @@ cp "$NDT_YAML_SOURCE" "$OUT/config/ndt_source_before.yaml"
 {
   echo "mode=$MODE"; echo "tag=$TAG"; echo "bag=$BAG/loop10_loc_0.mcap"; echo "duration=$DURATION"
   echo "playback=rate 1, start offset $START_OFFSET, duration $DURATION, clock 200Hz; initialized from real sensor stream after seek"
-  echo "map=$MAP"; echo "ROS_DOMAIN_ID=1"; echo "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp"
+  echo "map=$MAP"; echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-1}"; echo "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp"
   echo "branch=$(git -C "$ROOT" branch --show-current)"; echo "head=$(git -C "$ROOT" rev-parse HEAD)"
   sha256sum "$MAP" "$OUT/config/ndt.yaml" "$OUT/config/global_init.yaml" "$OUT/config/deskew.yaml" \
     "$FILTER_CONFIG" 2>/dev/null || true
@@ -69,11 +74,11 @@ source /opt/ros/jazzy/setup.bash
 source "$ROOT/install/setup.bash"
 source /tmp/i7_install/setup.bash
 set -u
-export ROS_DOMAIN_ID=1 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-1} RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export ROS_HOME="$OUT/ros_home" ROS_LOG_DIR="$OUT/ros_log"
 mkdir -p "$ROS_HOME" "$ROS_LOG_DIR"
 
-PIDS=(); PLAYER_PID=; RECORDER_PID=; ACTIVATOR_PID=; RESTORED=0
+PIDS=(); PLAYER_PID=; RECORDER_PID=; ACTIVATOR_PID=; RESOURCE_PID=; RESTORED=0
 restore_source_configs() {
   if [[ "$RESTORED" -eq 0 ]]; then
     cp "$OUT/config/global_init_source_before.yaml" "$GLOBAL_INIT_YAML"
@@ -87,6 +92,7 @@ cleanup() {
   [[ -n "$PLAYER_PID" ]] && kill -INT "$PLAYER_PID" 2>/dev/null || true
   [[ -n "$PLAYER_PID" ]] && kill -INT -- "-$PLAYER_PID" 2>/dev/null || true
   [[ -n "$ACTIVATOR_PID" ]] && kill "$ACTIVATOR_PID" 2>/dev/null || true
+  [[ -n "$RESOURCE_PID" ]] && kill -INT "$RESOURCE_PID" 2>/dev/null || true
   for pid in "${PIDS[@]:-}"; do kill -INT -- "-$pid" 2>/dev/null || true; done
   sleep 2
   [[ -n "$RECORDER_PID" ]] && wait "$RECORDER_PID" 2>/dev/null || true
@@ -110,6 +116,9 @@ else
     > "$OUT/stack.log" 2>&1 &
 fi
 PIDS+=("$!")
+# Record host/process scheduling load during the long, single-pass capture.
+pidstat -u -d -w 1 > "$OUT/resource_pidstat.log" 2>&1 &
+RESOURCE_PID=$!
 ready=0
 for _ in $(seq 1 240); do
   if rg -q "$READY" "$OUT/stack.log"; then ready=1; break; fi
@@ -132,7 +141,12 @@ if [[ "$MODE" == A ]]; then
     "{use_ndt: 1, use_lio: 0, use_gps: 0}" > "$OUT/ekf_modes.log" 2>&1
 fi
 
-setsid --wait python3 "$BASE_RESEARCH/loop10_recorder.py" --out "$OUT/telemetry" > "$OUT/recorder.log" 2>&1 &
+if [[ "$MODE" == AB4 ]]; then
+  I7_CANDIDATES='b_delay_0ms,c_tau20_delay_0ms,c_tau50_delay_0ms' \
+    setsid --wait python3 "$BASE_RESEARCH/loop10_recorder.py" --out "$OUT/telemetry" > "$OUT/recorder.log" 2>&1 &
+else
+  setsid --wait python3 "$BASE_RESEARCH/loop10_recorder.py" --out "$OUT/telemetry" > "$OUT/recorder.log" 2>&1 &
+fi
 RECORDER_PID=$!
 sleep 2
 kill -0 "$RECORDER_PID"
