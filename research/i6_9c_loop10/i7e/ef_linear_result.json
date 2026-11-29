@@ -1,0 +1,19 @@
+{
+  "status": "PASS",
+  "checks": 18,
+  "delayed_observations": 3,
+  "pending_at_deferred_prune": 3,
+  "max_mean_error": 1.7763568394002505e-15,
+  "max_covariance_error": 1.3877787807814457e-16,
+  "max_batch_reference_error": 3.801403636316536e-13,
+  "final_mean": [
+    10.985296282116693,
+    12.04624119875093
+  ],
+  "final_covariance_diag": [
+    0.04694247496933549,
+    0.010883076993152323
+  ],
+  "failure_rollback_checks": 4,
+  "completed_prune_checkpoint": 7
+}

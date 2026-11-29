@@ -208,6 +208,17 @@ and compares a full delayed clone design with an equivalent replay design.
 Its independent linear prototype passes; neither design is implemented in the
 production filter. A remains the production route, and D research is paused.
 
+The [I7-E fusion-layer ablation](research/i6_9c_loop10/i7e/I7E_FUSION_DECISION.md)
+uses two recorded Loop10 high-speed windows with identical NDT/Twist inputs
+in an isolated reproduction of the original 6D EKF. Changing only
+`pose_smoothing_steps` from 1 to 5 lowers lateral 10 ms step P95 by 2.37× and
+1.99×. This is a real contribution within that model, but it does not explain
+the full ESKF-to-original-EKF gap. Independent linear E/F prototypes agree
+with a batch posterior under overlapping delayed observations and rollback.
+No 15D filter or production route was changed; the present single-update
+DelayedReplay remains the selected production structure pending stronger
+same-input 15D evidence.
+
 #### Loop10 A/B/C candidate capture (2026-11-29)
 
 A single 600 s, 1× Loop10 capture on `map_1224.pcd` exercised formal A and all
