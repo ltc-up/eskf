@@ -118,14 +118,15 @@ TEST(PeriodicCandidate, DirectionalPositionBoundUsesBodyAxes)
   LidarPoseMeasurement pose;
   pose.stamp_ns = initial.x.stamp_ns + 10000000;
   pose.R_base = initial.x.R;
-  pose.p_base.y() = 1.5;
+  // With 90-degree heading, map +x is body lateral, whose squared bound is 1.
+  pose.p_base.x() = 1.5;
   SensorEvent event{pose.stamp_ns, 1, pose};
   event.robust_mode = SensorEvent::RobustMode::FarReference;
   event.robust_bound_diagonal = {5., 1., 4., 0.3, 0.3, 0.3};
   const auto result = replay.ingest(event);
   ASSERT_TRUE(result.update.accepted);
-  EXPECT_LT(result.update.robust_distance, 1.);
-  EXPECT_NEAR(result.update.innovation[1], 1.5, 1e-10);
+  EXPECT_GT(result.update.robust_distance, 1.);
+  EXPECT_NEAR(result.update.innovation[0], 1.0, 1e-10);
 }
 
 TEST(PeriodicCandidate, RawNisRejectsAnOutlierBeforeRobustScaling)
