@@ -36,6 +36,8 @@ struct SensorEvent
   /// A virtual event is stamped at its update tick; this retains the source Header.
   int64_t physical_origin_stamp_ns = 0;
   double covariance_scale = 1.0;
+  /// Candidate raw-NIS gate scale, independent of repeated-use update weight.
+  double gate_covariance_scale = 1.0;
   /// Optional measured diagonal, before age scaling; empty keeps model R.
   std::vector<double> covariance_diagonal;
   /// FAR uses these values as a residual-space covariance diagonal, not metre bounds.

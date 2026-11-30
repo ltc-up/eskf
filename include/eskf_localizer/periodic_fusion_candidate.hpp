@@ -20,7 +20,10 @@ public:
     int64_t velocity_timeout_ns = 100000000;
     int64_t imu_fresh_ns = 25000000;
     double age_covariance_gain_per_s = 10.0;
+    /// LiDAR policy; kept as reuse_mode for existing isolated callers.
     ReuseMode reuse_mode = ReuseMode::BoundedInformation;
+    /// Production EKF uses pose smoothing but single-use velocity updates.
+    ReuseMode velocity_reuse_mode = ReuseMode::SingleUse;
     SensorEvent::RobustMode robust_mode = SensorEvent::RobustMode::RawGateConservative;
     std::array<double, 6> lidar_robust_diagonal{5.0, 1.0, 4.0, 0.3, 0.3, 0.3};
     std::array<double, 2> optical_robust_diagonal{2.0, 1.0};
@@ -28,6 +31,12 @@ public:
   };
   struct TickResult
   {
+    struct PhysicalUsage
+    {
+      int64_t last_header_ns = 0;
+      uint32_t accepted_shares = 0;
+      double nominal_precision_used = 0.;
+    };
     bool advanced = false;
     Estimate posterior;
     int64_t output_stamp_ns = 0;
@@ -42,6 +51,9 @@ public:
     int64_t newest_lidar_origin_ns = 0;
     size_t virtual_submissions = 0;
     size_t accepted_updates = 0;
+    uint64_t epoch = 0;
+    /// LiDAR, Kistler x, Kistler y, Wheel in that order; survives cache eviction.
+    std::array<PhysicalUsage, 4> physical_usage{};
     std::vector<ReplayResult> updates;
   };
 
@@ -81,7 +93,12 @@ private:
   {
     LidarPoseMeasurement pose;
     std::array<double, 6> variance{};
-    uint32_t uses = 0;
+  };
+  struct PhysicalChannel
+  {
+    int64_t last_header_ns = 0;
+    uint32_t accepted_uses = 0;
+    double nominal_precision_used = 0.;
   };
   bool statesFor(int64_t origin_ns, int64_t tick_ns,
                  Estimate& origin, Estimate& tick,
@@ -93,11 +110,17 @@ private:
   OpticalVelocityObservation optical_model_;
   WheelVelocityObservation wheel_model_;
   std::optional<LidarCache> lidar_;
-  std::optional<OpticalVelocityMeasurement> optical_;
+  std::optional<OpticalVelocityMeasurement> optical_x_;
+  std::optional<OpticalVelocityMeasurement> optical_y_;
   std::optional<WheelVelocityMeasurement> wheel_;
   std::array<double, 6> adaptive_pose_variance_{};
-  uint32_t optical_uses_ = 0;
-  uint32_t wheel_uses_ = 0;
+  PhysicalChannel lidar_identity_;
+  PhysicalChannel optical_x_identity_;
+  PhysicalChannel optical_y_identity_;
+  PhysicalChannel wheel_identity_;
+  enum class VxSource { None, Optical, Wheel };
+  VxSource selected_vx_source_ = VxSource::None;
+  uint64_t epoch_ = 1;
   uint64_t next_id_ = 1;
   int64_t last_tick_ns_ = 0;
   int64_t last_accepted_imu_ns_ = 0;

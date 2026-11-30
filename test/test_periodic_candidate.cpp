@@ -231,6 +231,8 @@ TEST(PeriodicCandidate, InvalidPoseClearsCacheAndRecoveryUsesFreshPhysicalPose)
   EXPECT_FALSE(candidate.cacheLidar(pose, {0., 0.25, 0.25, 0.001, 0.001, 0.001}));
   advance(candidate, start + 30000000);
   EXPECT_EQ(candidate.tick(start + 30000000).accepted_updates, 0U);
+  EXPECT_FALSE(candidate.cacheLidar(pose, variance)); // invalid Header cannot be replayed as valid
+  pose.stamp_ns = start + 30000001;
   pose.p_base.x() = 0.8;
   ASSERT_TRUE(candidate.cacheLidar(pose, variance));
   advance(candidate, start + 40000000);
@@ -303,4 +305,194 @@ TEST(PeriodicCandidate, CurrentNdtVarianceChangesCurrentTickCovariance)
   ASSERT_EQ(high_r.tick(start + 10000000).accepted_updates, 1U);
   EXPECT_LT(low_r.current().P(0, 0), high_r.current().P(0, 0));
   EXPECT_GT(low_r.current().x.p.x(), high_r.current().x.p.x());
+}
+
+TEST(PeriodicCandidate, PhysicalHeaderSurvivesInvalidationAndResetsOnlyAtNewEpoch)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 0.5;
+  const std::array<double, 6> variance{0.25, 0.25, 0.25, 0.001, 0.001, 0.001};
+  ASSERT_TRUE(candidate.cacheLidar(lidar, variance));
+  advance(candidate, start + 10000000);
+  const auto first = candidate.tick(start + 10000000);
+  ASSERT_EQ(first.accepted_updates, 1U);
+  candidate.invalidateLidar();
+  EXPECT_FALSE(candidate.cacheLidar(lidar, variance));
+  advance(candidate, start + 20000000);
+  EXPECT_EQ(candidate.tick(start + 20000000).accepted_updates, 0U);
+  lidar.stamp_ns = start + 20000001;
+  ASSERT_TRUE(candidate.cacheLidar(lidar, variance));
+  advance(candidate, start + 30000000);
+  EXPECT_EQ(candidate.tick(start + 30000000).accepted_updates, 1U);
+  Estimate initial;
+  initial.x.stamp_ns = start;
+  initial.P *= 0.1;
+  ImuSample held;
+  held.stamp_ns = start;
+  candidate.reset(initial, held);
+  lidar.stamp_ns = start + 1;
+  EXPECT_TRUE(candidate.cacheLidar(lidar, variance));
+  EXPECT_EQ(candidate.tick(start + 10000000).epoch, 0U); // no real IMU frontier yet
+}
+
+TEST(PeriodicCandidate, RawNisUsesPhysicalGateRNotRepeatedUpdateR)
+{
+  constexpr int64_t start = 1000000000;
+  auto bounded = makeCandidate(start);
+  PeriodicFusionCandidate::Config config;
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::FarReferenceRepeated;
+  auto reference = makeCandidate(start, config);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 0.5;
+  const std::array<double, 6> variance{0.25, 0.25, 0.25, 0.001, 0.001, 0.001};
+  ASSERT_TRUE(bounded.cacheLidar(lidar, variance));
+  ASSERT_TRUE(reference.cacheLidar(lidar, variance));
+  advance(bounded, start + 10000000);
+  advance(reference, start + 10000000);
+  const auto b = bounded.tick(start + 10000000);
+  const auto r = reference.tick(start + 10000000);
+  ASSERT_EQ(b.accepted_updates, 1U);
+  ASSERT_EQ(r.accepted_updates, 1U);
+  ASSERT_EQ(b.updates.size(), 1U);
+  ASSERT_EQ(r.updates.size(), 1U);
+  EXPECT_NEAR(b.updates[0].update.raw_nis, r.updates[0].update.raw_nis, 1e-10);
+  EXPECT_GT(b.updates[0].update.measurement_covariance(0, 0),
+            b.updates[0].update.gate_measurement_covariance(0, 0));
+  EXPECT_NEAR(r.updates[0].update.measurement_covariance(0, 0),
+              r.updates[0].update.gate_measurement_covariance(0, 0), 1e-10);
+  EXPECT_GT(b.posterior.P(0, 0), r.posterior.P(0, 0));
+}
+
+TEST(PeriodicCandidate, SplitKistlerAxesHaveSeparatePhysicalIdentities)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  OpticalVelocityMeasurement x;
+  x.stamp_ns = start + 1;
+  x.status_good = true;
+  x.xy.x() = 1.;
+  x.use_y = false;
+  OpticalVelocityMeasurement y = x;
+  y.xy.y() = 0.2;
+  y.use_x = false;
+  y.use_y = true;
+  ASSERT_TRUE(candidate.cacheOptical(x));
+  ASSERT_TRUE(candidate.cacheOptical(y));
+  advance(candidate, start + 10000000);
+  EXPECT_EQ(candidate.tick(start + 10000000).accepted_updates, 2U);
+  candidate.invalidateOptical();
+  EXPECT_FALSE(candidate.cacheOptical(x));
+  EXPECT_FALSE(candidate.cacheOptical(y));
+  WheelVelocityMeasurement wheel;
+  wheel.valid = true;
+  wheel.speed_m_s = 1.;
+  wheel.stamp_ns = start + 10000001;
+  EXPECT_TRUE(candidate.cacheWheel(wheel));
+  y.stamp_ns = wheel.stamp_ns;
+  EXPECT_TRUE(candidate.cacheOptical(y));
+  x.stamp_ns = wheel.stamp_ns;
+  EXPECT_FALSE(candidate.cacheOptical(x));
+}
+
+TEST(PeriodicCandidate, LidarAndVelocityCanUseIndependentReusePolicies)
+{
+  constexpr int64_t start = 1000000000;
+  PeriodicFusionCandidate::Config config;
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::FarReferenceRepeated;
+  config.velocity_reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::SingleUse;
+  config.robust_mode = SensorEvent::RobustMode::None;
+  auto candidate = makeCandidate(start, config);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 0.5;
+  ASSERT_TRUE(candidate.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = start + 1;
+  wheel.valid = true;
+  wheel.speed_m_s = 1.;
+  ASSERT_TRUE(candidate.cacheWheel(wheel));
+  advance(candidate, start + 10000000);
+  ASSERT_EQ(candidate.tick(start + 10000000).accepted_updates, 2U);
+  advance(candidate, start + 20000000);
+  EXPECT_EQ(candidate.tick(start + 20000000).accepted_updates, 1U);
+}
+
+TEST(PeriodicCandidate, BoundedSharesKeepPhysicalInformationBudget)
+{
+  constexpr int64_t start = 1000000000;
+  PeriodicFusionCandidate::Config config;
+  config.robust_mode = SensorEvent::RobustMode::RawGateConservative;
+  auto candidate = makeCandidate(start, config);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 0.2;
+  ASSERT_TRUE(candidate.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+  for (int share = 1; share <= 3; ++share) {
+    const int64_t stamp = start + share * 10000000LL;
+    advance(candidate, stamp);
+    const auto result = candidate.tick(stamp);
+    ASSERT_EQ(result.accepted_updates, 1U);
+    ASSERT_EQ(result.updates.size(), 1U);
+    const auto& update = result.updates[0].update;
+    const double ratio = update.measurement_covariance(0, 0) /
+                         update.gate_measurement_covariance(0, 0);
+    EXPECT_NEAR(ratio, share * (share + 1), 1e-10);
+    EXPECT_EQ(result.physical_usage[0].accepted_shares, static_cast<uint32_t>(share));
+    EXPECT_NEAR(result.physical_usage[0].nominal_precision_used,
+                static_cast<double>(share) / (share + 1), 1e-10);
+    EXPECT_TRUE(result.posterior.P.allFinite());
+  }
+  candidate.invalidateLidar();
+  EXPECT_FALSE(candidate.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+}
+
+TEST(PeriodicCandidate, WheelIdentitySurvivesCacheLossAndSourceRecovery)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = start + 1;
+  wheel.valid = true;
+  wheel.speed_m_s = 1.;
+  ASSERT_TRUE(candidate.cacheWheel(wheel));
+  advance(candidate, start + 10000000);
+  ASSERT_EQ(candidate.tick(start + 10000000).accepted_updates, 1U);
+  candidate.invalidateWheel();
+  EXPECT_FALSE(candidate.cacheWheel(wheel));
+  wheel.stamp_ns = start + 10000001;
+  wheel.valid = false;
+  EXPECT_FALSE(candidate.cacheWheel(wheel));
+  wheel.valid = true;
+  EXPECT_FALSE(candidate.cacheWheel(wheel));
+  wheel.stamp_ns = start + 20000001;
+  EXPECT_TRUE(candidate.cacheWheel(wheel));
+  advance(candidate, start + 20000000);
+  EXPECT_EQ(candidate.tick(start + 20000000).accepted_updates, 0U);
+  advance(candidate, start + 30000000);
+  EXPECT_EQ(candidate.tick(start + 30000000).accepted_updates, 1U);
+}
+
+TEST(PeriodicCandidate, RejectedPhysicalPoseIsNotRetriedOnLaterTicks)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 4.5; // passes 5 m physical gate, fails raw NIS
+  const std::array<double, 6> variance{0.25, 0.25, 0.25, 0.001, 0.001, 0.001};
+  ASSERT_TRUE(candidate.cacheLidar(lidar, variance));
+  advance(candidate, start + 10000000);
+  const auto first = candidate.tick(start + 10000000);
+  ASSERT_EQ(first.updates.size(), 1U);
+  EXPECT_FALSE(first.updates[0].update.accepted);
+  EXPECT_EQ(first.updates[0].update.reason, "NIS_GATE");
+  EXPECT_EQ(first.physical_usage[0].accepted_shares, 0U);
+  advance(candidate, start + 20000000);
+  const auto second = candidate.tick(start + 20000000);
+  EXPECT_TRUE(second.updates.empty());
+  EXPECT_FALSE(candidate.cacheLidar(lidar, variance));
 }

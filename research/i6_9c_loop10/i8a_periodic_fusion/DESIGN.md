@@ -163,3 +163,88 @@ Later validation must check state/P/NIS/gate effects,
 multiple interleaved observations, source failure/recovery, rollback, the
 sequential versus stacked update difference, and replay cost. Source audit
 must pass before running those tests or real data.
+
+## I8-A2 physical identity, gate R, and test entry
+
+The physical identity is `(epoch, channel, original Header)`, with distinct
+Kistler x and y channels. Each channel keeps its high-water Header and accepted
+share count outside the optional cache. Invalidation or timeout clears only
+the cached payload; the high-water mark remains, so a delayed duplicate cannot
+start a fresh information budget. Only `reset()` begins a new epoch. A newer
+invalid sample consumes its channel Header and clears that channel. Wheel
+selection removes cached Kistler x while preserving y; the first selected vx
+source wins an equal-Header tie. The caller remains responsible for production
+source selection and sensor health before passing a candidate input.
+`TickResult::physical_usage` exposes each channel's Header, accepted-share
+count, and accumulated nominal precision fraction for audit; this accounting
+is retained across cache eviction within the epoch.
+In the controlled mode, a physical or statistical rejection clears that
+cached channel so the same bad match cannot pass only after later compensation;
+the FAR-reference repeat mode retains its original comparison behavior.
+
+`Config::reuse_mode` selects LiDAR behavior and
+`Config::velocity_reuse_mode` independently selects Kistler/Wheel behavior.
+Both use the existing SingleUse, FarReferenceRepeated, or BoundedInformation
+policies. Default velocity is SingleUse, matching the original EKF's distinct
+single-step twist path. BoundedInformation share 1 uses `2R`, i.e. half the
+base information and a weaker first correction. With N accepted shares the
+frozen-linear nominal precision is `N/(N+1)` times one base observation;
+five shares reach only `5/6`. This causes correction lag by construction.
+Changing H, SO(3), compensation, and correlated reuse invalidate a general
+precision guarantee and must be measured later.
+
+The candidate's controlled robust path distinguishes `R_gate` from
+`R_update`. After the observation model and optional adaptive diagonal floor,
+`R_gate = age_scale * R_base`, while `R_update = reuse_scale * R_gate` and
+may be inflated further if a surviving residual is clipped. Thus later
+shares do not become easier to accept merely because their update R grew.
+`ReplayResult::update` retains raw and applied innovations, raw and applied
+NIS, `gate_measurement_covariance`, `measurement_covariance`, acceptance and
+reason. A physical gate always precedes statistical/robust handling:
+
+- LiDAR: existing 5 m translation / 5 degree attitude physical gate, then
+  six-dimensional NIS limit 22.457744. Controlled mode checks raw NIS using
+  R_gate before body-direction residual scaling; FarReference retains its
+  clipped-innovation ESKF gate and logs raw NIS separately.
+- Kistler: status, finite variance/data, and existing 5 m/s residual bound;
+  its observation has no NIS limit. Raw-NIS metadata is diagnostic only.
+- Wheel: valid/finite data, near-zero inconsistency and existing longitudinal
+  residual bound; its observation has no NIS limit.
+- GNSS: unchanged original-Header production model, mode/region decision
+  upstream, no periodic virtual reuse.
+
+The offline `i8a2_replay` executable reads the I7-G full causal trace and its
+15D seed, preserves committed event order, and writes A plus periodic single,
+FAR-reference repeated, bounded pose/single velocity, and bounded pose/bounded
+velocity at common 10 ms slots. It uses production G2's fixed LiDAR model R
+because the causal trace stores the matched pose rather than a per-scan
+measurement covariance. F5 remains available in the existing I7-G replay
+entry; analysis must join it by real Header and full base_link reference.
+The offline entry fails visibly on an IMU gap or a frozen virtual-history
+conflict rather than forging a restart. It is a prepared interface, not an
+executed experiment.
+
+Build only (do not run in I8-A2):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source /home/ltc/flyagle/auto-eagle/install/setup.bash
+colcon build --base-paths /home/ltc/flyagle/auto-eagle/src/a2rl_localization/eskf_localizer \
+  --packages-select eskf_localizer --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+```
+
+After independent source audit, the next phase may run:
+
+```bash
+colcon test --packages-select eskf_localizer
+/tmp/i8a2_clean_build/eskf_localizer/i8a2_replay \
+  '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv' \
+  '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv' \
+  /tmp/i8a2_periodic_100hz.csv
+```
+
+Test acceptance must check state/P and update outcomes, then fixed-input A/F5
+and periodic candidates over the same valid windows: full 3D base_link,
+100 Hz slots, position/attitude correction, velocity consistency, jerk,
+response time, physical/raw NIS, R/P, rejection and replay CPU. No result is
+claimed until tests and causal replay actually run.

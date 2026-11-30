@@ -161,6 +161,11 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       o.R(i, i) = std::max(o.R(i, i), variance);
     }
   }
+  if (!(e.gate_covariance_scale > 0.) || !std::isfinite(e.gate_covariance_scale)) {
+    reason = "INVALID_VIRTUAL_GATE_R_SCALE";
+    return true;
+  }
+  const Eigen::MatrixXd gate_R = o.R * e.gate_covariance_scale;
   o.R *= e.covariance_scale;
   const Eigen::VectorXd raw = o.residual;
   double robust_distance = 0.;
@@ -199,12 +204,15 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     Estimate probe = s.estimate;
     LinearizedObservation raw_observation = o;
     raw_observation.residual = raw;
+    raw_observation.R = gate_R;
     auto raw_result = josephUpdate(probe, raw_observation);
     raw_nis = raw_result.nis;
     if (!raw_result.accepted) {
       raw_result.raw_innovation = raw;
       raw_result.raw_nis = raw_nis;
       raw_result.robust_distance = robust_distance;
+      raw_result.gate_measurement_covariance = gate_R;
+      raw_result.measurement_covariance = o.R;
       if (update) *update = raw_result;
       reason = o.source + ":" + raw_result.reason;
       return true;
@@ -213,12 +221,21 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     // physical innovation had been trusted. Inflate R when clipping occurs.
     if (robust_distance > 1.) o.R *= robust_distance * robust_distance;
     o.nis_limit = 0.;  // the original innovation already passed its NIS gate
+  } else if (e.robust_mode == SensorEvent::RobustMode::FarReference) {
+    // Reference-style clipping still uses the existing ESKF update gate, but
+    // retain raw NIS for a direct comparison with the controlled candidate.
+    Estimate probe = s.estimate;
+    LinearizedObservation raw_observation = o;
+    raw_observation.residual = raw;
+    raw_observation.R = gate_R;
+    raw_nis = josephUpdate(probe, raw_observation).nis;
   }
   auto r = josephUpdate(s.estimate, o);
   if (e.robust_mode != SensorEvent::RobustMode::None) {
     r.raw_innovation = raw;
     r.raw_nis = raw_nis;
     r.robust_distance = robust_distance;
+    r.gate_measurement_covariance = gate_R;
   }
   if (update) {
     *update = r;

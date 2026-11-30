@@ -456,3 +456,7 @@ the I8-A1 audit closure table, remaining correlated-observation and delayed
 history risks, and deferred tests. I8-A1 builds the research candidate and
 test target but does not execute tests or validate the algorithm. The default
 production event route and its output topics remain unchanged.
+I8-A2 adds physical-Header watermarks across cache invalidation, independent
+LiDAR/velocity reuse policies, separate gate/update covariance diagnostics,
+and a compiled I7-G causal-data replay entry. Its source audit and run commands
+are in the same design note. No I8-A2 test or replay result is claimed yet.

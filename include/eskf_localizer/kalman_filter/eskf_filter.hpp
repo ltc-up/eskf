@@ -38,6 +38,8 @@ struct UpdateResult
   double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;
+  /// R used for raw physical NIS where candidate gate and update R differ.
+  Eigen::MatrixXd gate_measurement_covariance;
   Eigen::MatrixXd innovation_covariance;
 };
 
