@@ -1,7 +1,7 @@
 # I8-A3 short validation record
 
 Date: 2026-11-30
-Source baseline: `55cf481`
+Source baseline: `55cf481`; final code commit: `35b7f50`
 Build: ROS 2 Jazzy, Release, isolated external checkout
 
 ## Tests
