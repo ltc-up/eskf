@@ -99,6 +99,18 @@ covariance, filtered/extrapolated 100 Hz Twist, and gap-to-zero behavior are
 comparison semantics, not ESKF observations. See
 `test/loop44_velocity_audit.md` for loop44's EAV25 raw-wheel and historical
 standardized-Twist interfaces; the current EAV26 raw-wheel contract is separate.
+The corrected I7-G study ran a normally initialized A-mode Loop10 ESKF/NDT
+closure continuously from bag offset 0 through 1160 s. It recorded 23,032
+accepted NDT updates and one existing NIS-gated update while remaining in
+TRACKING except for a brief Bosch/VectorNav handoff. Fixed-input F2/F3/F5
+shadow replay reproduced A's 542,364 causal events exactly and showed a modest
+lateral-step reduction (F5 P95: 3.50 mm vs A 3.88 mm at 100 Hz). The old
+920 s cold-seek slice is superseded and not used for candidate judgment. The
+legacy Converter filter reduced Kistler step P95 but differs from raw inputs
+by about 0.5 m/s P95; temporal correlation and covariance still prevent direct
+use as repeated independent ESKF observations. See
+`research/i6_9c_loop10/i7g/I7G_REAL_DATA_RESULTS.md` for the archive path,
+full metrics, validity limits, and reproduction instructions.
 
 ## Outputs and controls
 

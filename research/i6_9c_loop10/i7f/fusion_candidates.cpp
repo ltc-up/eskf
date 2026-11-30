@@ -355,15 +355,35 @@ bool ReplayCandidate::release(uint64_t id)
 
 bool ReplayCandidate::pruneBefore(int64_t t)
 {
-  int i = indexOf(t);
-  if (i <= 0) return false;
+  // `t` is a time cutoff, not necessarily an existing IMU/event tick. Prune
+  // to the latest committed tick at or before it so arbitrary Header times do
+  // not accidentally disable bounded-history cleanup for the whole run.
+  const auto upper = std::upper_bound(
+      ticks_.begin(), ticks_.end(), t,
+      [](int64_t stamp, const Tick& tick) { return stamp < tick.stamp_ns; });
+  const auto count = static_cast<size_t>(upper - ticks_.begin());
+  const int i = count == 0 ? -1 : static_cast<int>(count - 1);
+  if (i <= 0 || static_cast<size_t>(i + 1) >= ticks_.size()) return false;
+  const int64_t checkpoint_ns = ticks_[static_cast<size_t>(i)].stamp_ns;
   for (const auto& [id, f] : factors_) {
     (void)id;
-    if (f.released < f.shares && f.header_ns <= t) return false;
+    if (f.released < f.shares && f.header_ns <= checkpoint_ns) return false;
   }
   base_ = history_[i];
-  ticks_.erase(ticks_.begin(), ticks_.begin() + i);
-  history_.erase(history_.begin(), history_.begin() + i);
+  base_imu_ = heldAt(static_cast<size_t>(i));
+  ticks_.erase(ticks_.begin(), ticks_.begin() + i + 1);
+  history_.erase(history_.begin(), history_.begin() + i + 1);
+  // The checkpoint now contains every released factor at or before t. Keep
+  // only factors that can still be replayed; otherwise each subsequent suffix
+  // rebuild scans the entire run's completed-factor map.
+  for (auto it = factors_.begin(); it != factors_.end();) {
+    if (it->second.header_ns <= checkpoint_ns &&
+        it->second.released >= it->second.shares) {
+      it = factors_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   return true;
 }
 
