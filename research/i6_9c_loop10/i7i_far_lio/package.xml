@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>i7i_far_lio_replay</name><version>0.0.1</version>
+  <description>Isolated fixed-observation FAR-LIO comparison</description>
+  <maintainer email="ltc@example.com">ltc</maintainer><license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>tam_state_estimation</depend><depend>tum_helpers_cpp</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

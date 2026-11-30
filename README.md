@@ -433,3 +433,14 @@ then run the activation script to bootstrap NDT and establish tracking. For a st
 run `global_init` again, verify its fresh result, then call `/relocalize` with
 that result and `stationary_confirmed: true`. The old transient-local pose is
 not accepted as a new relocation.
+
+### I7-I isolated FAR-LIO comparison
+
+The research-only [I7-I adapter](research/i6_9c_loop10/i7i_far_lio/README.md)
+links the pinned original FAR-LIO 3D Kinematic StateEstimation library and
+provides a bounded offline replay, common-frame analysis, and an isolated
+Observer posterior-velocity contract test. It does not alter production
+fusion or output routing. Its existing exploratory comparison lacks raw
+independent sensor channels and independent localization truth; see the
+[report](research/i6_9c_loop10/i7i_far_lio/REPORT.md) before interpreting the
+smoothness numbers.
