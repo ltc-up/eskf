@@ -259,3 +259,48 @@ TEST(PeriodicCandidate, NewerWheelCannotBeReplacedByDelayedKistlerVx)
   ASSERT_EQ(tick.accepted_updates, 1U);
   EXPECT_GT(tick.posterior.x.v.x(), 0.);
 }
+
+TEST(PeriodicCandidate, TurningCompensationAtNonzeroLeverPreservesNominalMotion)
+{
+  constexpr int64_t start = 1000000000;
+  const Eigen::Vector3d lever(1.465, 0.172, 0.0403);
+  PeriodicFusionCandidate::Config config;
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::SingleUse;
+  config.robust_mode = SensorEvent::RobustMode::None;
+  auto baseline = makeCandidate(start, config, lever);
+  auto candidate = makeCandidate(start, config, lever);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base = -lever;
+  ASSERT_TRUE(candidate.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+  advance(baseline, start + 10000000);
+  advance(candidate, start + 10000000);
+  const auto reference = baseline.tick(start + 10000000);
+  const auto compensated = candidate.tick(start + 10000000);
+  ASSERT_TRUE(reference.advanced);
+  ASSERT_EQ(compensated.accepted_updates, 1U);
+  EXPECT_LT((compensated.posterior.x.p - reference.posterior.x.p).norm(), 1e-7);
+  EXPECT_LT((compensated.posterior.x.R - reference.posterior.x.R).norm(), 1e-7);
+  EXPECT_LT(compensated.posterior.P(0, 0), reference.posterior.P(0, 0));
+}
+
+TEST(PeriodicCandidate, CurrentNdtVarianceChangesCurrentTickCovariance)
+{
+  constexpr int64_t start = 1000000000;
+  PeriodicFusionCandidate::Config config;
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::SingleUse;
+  config.robust_mode = SensorEvent::RobustMode::None;
+  auto low_r = makeCandidate(start, config);
+  auto high_r = makeCandidate(start, config);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 0.5;
+  ASSERT_TRUE(low_r.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+  ASSERT_TRUE(high_r.cacheLidar(lidar, {4., 4., 4., 0.01, 0.01, 0.01}));
+  advance(low_r, start + 10000000);
+  advance(high_r, start + 10000000);
+  ASSERT_EQ(low_r.tick(start + 10000000).accepted_updates, 1U);
+  ASSERT_EQ(high_r.tick(start + 10000000).accepted_updates, 1U);
+  EXPECT_LT(low_r.current().P(0, 0), high_r.current().P(0, 0));
+  EXPECT_GT(low_r.current().x.p.x(), high_r.current().x.p.x());
+}

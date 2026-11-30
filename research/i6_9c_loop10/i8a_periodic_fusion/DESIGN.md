@@ -157,8 +157,9 @@ nonlinear replay invalidate a general proof. The reference repeat mode is
 intentionally retained as a potentially overconfident control. No production
 node links this candidate.
 
-New test cases are written and compiled but **not run**. Later validation
-must check state/P/NIS/gate effects, turn and nonzero-lever compensation,
+New test cases are written and compiled but **not run**. They include turn
+compensation with a nonzero lever and a current-tick NDT variance contrast.
+Later validation must check state/P/NIS/gate effects,
 multiple interleaved observations, source failure/recovery, rollback, the
 sequential versus stacked update difference, and replay cost. Source audit
 must pass before running those tests or real data.
