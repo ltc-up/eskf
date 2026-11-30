@@ -362,7 +362,7 @@ TEST(PeriodicCandidate, RawNisUsesPhysicalGateRNotRepeatedUpdateR)
   EXPECT_NEAR(b.updates[0].update.raw_nis, r.updates[0].update.raw_nis, 1e-10);
   EXPECT_GT(b.updates[0].update.measurement_covariance(0, 0),
             b.updates[0].update.gate_measurement_covariance(0, 0));
-  EXPECT_NEAR(r.updates[0].update.measurement_covariance(0, 0),
+  EXPECT_NEAR(b.updates[0].update.gate_measurement_covariance(0, 0),
               r.updates[0].update.gate_measurement_covariance(0, 0), 1e-10);
   EXPECT_GT(b.posterior.P(0, 0), r.posterior.P(0, 0));
 }
@@ -427,20 +427,27 @@ TEST(PeriodicCandidate, BoundedSharesKeepPhysicalInformationBudget)
   PeriodicFusionCandidate::Config config;
   config.robust_mode = SensorEvent::RobustMode::RawGateConservative;
   auto candidate = makeCandidate(start, config);
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::FarReferenceRepeated;
+  auto reference = makeCandidate(start, config);
   LidarPoseMeasurement lidar;
   lidar.stamp_ns = start + 1;
   lidar.p_base.x() = 0.2;
   ASSERT_TRUE(candidate.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
+  ASSERT_TRUE(reference.cacheLidar(lidar, {0.25, 0.25, 0.25, 0.001, 0.001, 0.001}));
   for (int share = 1; share <= 3; ++share) {
     const int64_t stamp = start + share * 10000000LL;
     advance(candidate, stamp);
+    advance(reference, stamp);
     const auto result = candidate.tick(stamp);
+    const auto repeated = reference.tick(stamp);
     ASSERT_EQ(result.accepted_updates, 1U);
+    ASSERT_EQ(repeated.accepted_updates, 1U);
     ASSERT_EQ(result.updates.size(), 1U);
     const auto& update = result.updates[0].update;
     const double ratio = update.measurement_covariance(0, 0) /
-                         update.gate_measurement_covariance(0, 0);
+                         repeated.updates[0].update.measurement_covariance(0, 0);
     EXPECT_NEAR(ratio, share * (share + 1), 1e-10);
+    EXPECT_NEAR(update.gate_measurement_covariance(0, 0), 0.25, 1e-10);
     EXPECT_EQ(result.physical_usage[0].accepted_shares, static_cast<uint32_t>(share));
     EXPECT_NEAR(result.physical_usage[0].nominal_precision_used,
                 static_cast<double>(share) / (share + 1), 1e-10);

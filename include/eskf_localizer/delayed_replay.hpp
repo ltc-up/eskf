@@ -40,6 +40,8 @@ struct SensorEvent
   double gate_covariance_scale = 1.0;
   /// Optional measured diagonal, before age scaling; empty keeps model R.
   std::vector<double> covariance_diagonal;
+  /// Candidate physical-input variance for raw gate, before adaptive/age/reuse R.
+  std::vector<double> gate_covariance_diagonal;
   /// FAR uses these values as a residual-space covariance diagonal, not metre bounds.
   std::vector<double> robust_bound_diagonal;
   RobustMode robust_mode = RobustMode::None;

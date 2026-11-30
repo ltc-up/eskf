@@ -194,10 +194,12 @@ Changing H, SO(3), compensation, and correlated reuse invalidate a general
 precision guarantee and must be measured later.
 
 The candidate's controlled robust path distinguishes `R_gate` from
-`R_update`. After the observation model and optional adaptive diagonal floor,
-`R_gate = age_scale * R_base`, while `R_update = reuse_scale * R_gate` and
-may be inflated further if a surviving residual is clipped. Thus later
-shares do not become easier to accept merely because their update R grew.
+`R_update`. `R_gate = max(R_model, R_physical)` in the observation's axes,
+without adaptive, age, or reuse inflation. For LiDAR,
+`R_update = age_scale * reuse_scale * max(R_model, R_adaptive)` and may be
+inflated further if a surviving residual is clipped. Velocity retains model
+R and its selected reuse factor. Thus a late or repeated match does not
+become easier to accept merely because its update R grew.
 `ReplayResult::update` retains raw and applied innovations, raw and applied
 NIS, `gate_measurement_covariance`, `measurement_covariance`, acceptance and
 reason. A physical gate always precedes statistical/robust handling:

@@ -147,6 +147,24 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     reason = "INVALID_VIRTUAL_R_SCALE";
     return true;
   }
+  Eigen::MatrixXd gate_R;
+  if (e.robust_mode != SensorEvent::RobustMode::None) {
+    gate_R = o.R;
+    if (!e.gate_covariance_diagonal.empty()) {
+      if (e.gate_covariance_diagonal.size() != static_cast<size_t>(o.residual.size())) {
+        reason = "INVALID_GATE_R_DIMENSION";
+        return true;
+      }
+      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
+        const double variance = e.gate_covariance_diagonal[static_cast<size_t>(i)];
+        if (!(variance > 0.) || !std::isfinite(variance)) {
+          reason = "INVALID_GATE_R";
+          return true;
+        }
+        gate_R(i, i) = std::max(gate_R(i, i), variance);
+      }
+    }
+  }
   if (!e.covariance_diagonal.empty()) {
     if (e.covariance_diagonal.size() != static_cast<size_t>(o.residual.size())) {
       reason = "INVALID_VIRTUAL_R_DIMENSION";
@@ -161,13 +179,12 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       o.R(i, i) = std::max(o.R(i, i), variance);
     }
   }
-  Eigen::MatrixXd gate_R;
   if (e.robust_mode != SensorEvent::RobustMode::None) {
     if (!(e.gate_covariance_scale > 0.) || !std::isfinite(e.gate_covariance_scale)) {
       reason = "INVALID_VIRTUAL_GATE_R_SCALE";
       return true;
     }
-    gate_R = o.R * e.gate_covariance_scale;
+    gate_R *= e.gate_covariance_scale;
   }
   o.R *= e.covariance_scale;
   Eigen::VectorXd raw;

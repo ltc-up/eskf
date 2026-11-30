@@ -218,7 +218,7 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
           static_cast<double>(item.identity->accepted_uses + 2)
         : 1.0;
     event.covariance_scale = age_scale * reuse_scale;
-    event.gate_covariance_scale = age_scale;
+    event.gate_covariance_scale = 1.0;
     event.robust_mode = config_.robust_mode;
     const ReplayResult update = replay_.ingest(event);
     result.updates.push_back(update);
@@ -253,6 +253,7 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
     for (size_t i = 0; i < 6; ++i)
       adaptive_pose_variance_[i] = std::max(adaptive_pose_variance_[i], lidar_->variance[i]);
     event.covariance_diagonal.assign(adaptive_pose_variance_.begin(), adaptive_pose_variance_.end());
+    event.gate_covariance_diagonal.assign(lidar_->variance.begin(), lidar_->variance.end());
     event.robust_bound_diagonal.assign(config_.lidar_robust_diagonal.begin(),
                                        config_.lidar_robust_diagonal.end());
     pending.push_back({std::move(event), &lidar_identity_, config_.reuse_mode});
