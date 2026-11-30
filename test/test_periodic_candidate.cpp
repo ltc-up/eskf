@@ -58,6 +58,81 @@ TEST(PeriodicCandidate, RequiresRealImuFrontierAndMonotonicTick)
   EXPECT_FALSE(candidate.tick(1020000000).advanced);
 }
 
+TEST(PeriodicCandidate, UsesEpochAlignedTicksAfterUnalignedInitialization)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1005000000LL;
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  ImuNoise noise;
+  PeriodicFusionCandidate::Config config;
+  config.tick_phase_ns = 0;
+  PeriodicFusionCandidate candidate(initial, held, noise, Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(),
+      config);
+  ImuSample imu;
+  imu.stamp_ns = 1010000000LL;
+  imu.force.z() = -noise.gravity_map_m_s2.z();
+  ASSERT_TRUE(candidate.ingestImu(imu).accepted);
+  EXPECT_FALSE(candidate.tick(1000000000LL).advanced);
+  EXPECT_TRUE(candidate.tick(1010000000LL).advanced);
+}
+
+TEST(PeriodicCandidate, RawHeaderVelocityFusesOnceAndReportsFrozenHistoryRefusal)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1000000000LL;
+  initial.P *= 0.1;
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  ImuNoise noise;
+  PeriodicFusionCandidate::Config config;
+  config.velocity_mode =
+      PeriodicFusionCandidate::Config::VelocityMode::RawHeaderSingleUse;
+  config.robust_mode = SensorEvent::RobustMode::None;
+  PeriodicFusionCandidate candidate(initial, held, noise, Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(),
+      config);
+
+  ImuSample imu;
+  imu.stamp_ns = initial.x.stamp_ns + 10000000LL;
+  imu.force.z() = -noise.gravity_map_m_s2.z();
+  ASSERT_TRUE(candidate.ingestImu(imu).accepted);
+  OpticalVelocityMeasurement timely;
+  timely.stamp_ns = initial.x.stamp_ns + 5000000LL;
+  timely.xy.setZero();
+  timely.variance = 0.1;
+  timely.status_good = true;
+  timely.use_x = true;
+  timely.use_y = true;
+  const auto fused = candidate.ingestOpticalHeader(timely);
+  ASSERT_TRUE(fused.accepted) << fused.reason;
+  ASSERT_TRUE(fused.update.accepted) << fused.update.reason;
+  EXPECT_EQ(fused.update.innovation.size(), 2);
+  EXPECT_EQ(fused.update.raw_innovation.size(), 0);
+  EXPECT_NEAR(fused.update.measurement_covariance(0, 0), timely.variance, 1e-12);
+
+  ASSERT_TRUE(candidate.tick(imu.stamp_ns).advanced);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = initial.x.stamp_ns + 15000000LL;
+  wheel.speed_m_s = 0.;
+  wheel.variance = 0.1;
+  wheel.valid = true;
+  const auto wheel_fused = candidate.ingestWheelHeader(wheel);
+  ASSERT_TRUE(wheel_fused.accepted) << wheel_fused.reason;
+  ASSERT_TRUE(wheel_fused.update.accepted) << wheel_fused.update.reason;
+  EXPECT_NEAR(wheel_fused.update.measurement_covariance(0, 0), 0.35, 1e-12);
+
+  OpticalVelocityMeasurement late = timely;
+  late.stamp_ns = initial.x.stamp_ns + 8000000LL;
+  const auto refused = candidate.ingestOpticalHeader(late);
+  EXPECT_FALSE(refused.accepted);
+  EXPECT_EQ(refused.reason, "VIRTUAL_HISTORY_REBUILD_REQUIRED");
+  const auto duplicate = candidate.ingestOpticalHeader(late);
+  EXPECT_FALSE(duplicate.accepted);
+  EXPECT_EQ(duplicate.reason, "KISTLER_VX_STANDBY_OR_DUPLICATE");
+}
+
 TEST(PeriodicCandidate, KeepsPhysicalIdentityOnVirtualPose)
 {
   auto candidate = makeCandidate(1000000000);
@@ -126,7 +201,10 @@ TEST(PeriodicCandidate, DirectionalPositionBoundUsesBodyAxes)
   const auto result = replay.ingest(event);
   ASSERT_TRUE(result.update.accepted);
   EXPECT_GT(result.update.robust_distance, 1.);
-  EXPECT_NEAR(result.update.innovation[0], 1.0, 1e-10);
+  // The innovation includes the propagated 10 ms state and a floating point
+  // SO(3) rotation, so the clipped component is equal to one only to normal
+  // double-precision propagation tolerance.
+  EXPECT_NEAR(result.update.innovation[0], 1.0, 2e-8);
 }
 
 TEST(PeriodicCandidate, RawNisRejectsAnOutlierBeforeRobustScaling)

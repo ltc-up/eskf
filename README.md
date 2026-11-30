@@ -457,6 +457,12 @@ history risks, and deferred tests. I8-A1 builds the research candidate and
 test target but does not execute tests or validate the algorithm. The default
 production event route and its output topics remain unchanged.
 I8-A2 adds physical-Header watermarks across cache invalidation, independent
-LiDAR/velocity reuse policies, separate gate/update covariance diagnostics,
-and a compiled I7-G causal-data replay entry. Its source audit and run commands
-are in the same design note. No I8-A2 test or replay result is claimed yet.
+LiDAR/velocity reuse policies, and separate gate/update covariance diagnostics.
+I8-A3 runs Core, Adapter, and Periodic Release tests and adds a bounded offline
+replay entry with A, F5, single-use, FAR-reference, bounded-information, and
+bounded-information plus raw-Header high-rate velocity modes. Replay writes
+full 15D states and 15x15 covariances, event/update diagnostics, reuse counts,
+reject reasons, and timing to three CSV files. Its maximum window is 120 s;
+this is still fixed-input replay, not closed-loop NDT validation. See the
+[design note](research/i6_9c_loop10/i8a_periodic_fusion/DESIGN.md) and
+[I8-A3 run record](research/i6_9c_loop10/i8a_periodic_fusion/I8A3_RESULTS.md).

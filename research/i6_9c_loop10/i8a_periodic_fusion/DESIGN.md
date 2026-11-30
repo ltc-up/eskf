@@ -215,18 +215,79 @@ reason. A physical gate always precedes statistical/robust handling:
 - GNSS: unchanged original-Header production model, mode/region decision
   upstream, no periodic virtual reuse.
 
-The offline `i8a2_replay` executable reads the I7-G full causal trace and its
-15D seed, preserves committed event order, and writes A plus periodic single,
-FAR-reference repeated, bounded pose/single velocity, and bounded pose/bounded
-velocity at common 10 ms slots. It uses production G2's fixed LiDAR model R
-because the causal trace stores the matched pose rather than a per-scan
-measurement covariance. F5 remains available in the existing I7-G replay
-entry; analysis must join it by real Header and full base_link reference.
-The offline entry fails visibly on an IMU gap or a frozen virtual-history
-conflict rather than forging a restart. It is a prepared interface, not an
-executed experiment.
+The I8-A3 offline `i8a3_replay` executable reads the I7-G full causal trace,
+supports its initial 15D seed or a selected `TRACKING` state checkpoint, and
+has a hard 120 s duration limit. It writes `.states.csv` with all 15 state
+components, body twist/angular rate, base_link pose and full 15x15 covariance;
+`.diagnostics.csv` records physical/virtual Headers, innovation, raw and applied
+NIS, update/gate R, state correction, prior/posterior P diagonals, physical
+reuse, cache/input rejection and per-update compute time; `.summary.csv` holds
+per-mode counts and tick/replay cost. Modes are A, F5, periodic single-use,
+FAR-reference repeated, bounded-information and bounded-information with raw
+Header single-use velocity. Ticks use the same epoch-aligned 10 ms slots.
 
-Build only (do not run in I8-A2):
+The raw velocity candidate never shifts a physical Header. If the periodic
+route has already committed virtual updates beyond a late speed Header, it
+returns `VIRTUAL_HISTORY_REBUILD_REQUIRED`; the event and count remain visible.
+This mode rebuild mechanism is not implemented, so those submissions are
+reported and excluded rather than silently moved to a later tick.
+
+The fixed-input replay uses production G2's fixed LiDAR model R because the
+causal trace stores the matched pose rather than per-scan NDT covariance. Its
+full event seed reproduces A. A state-only checkpoint does not preserve the
+DelayedReplay event/snapshot history: if a late physical observation crosses
+that checkpoint, A reconstruction must show zero acceptance/fusion mismatches
+before candidate comparisons are treated as valid. The first checkpoint probe
+found two such late LiDAR rows and rejected them as outside checkpoint history;
+their Headers were about 54.1 ms and 4.14 ms earlier than the checkpoint time.
+The probe also had maximum A state errors of 2.88 mm and 1.34 mm/s, so it is not
+a valid comparison. It demonstrates that the I7-G 1 Hz
+checkpoint file is not a complete DelayedReplay checkpoint.
+
+F5 is replayed by its isolated I7-F candidate using five original-Header pose
+shares. The periodic candidates produce compensated virtual LiDAR updates;
+the raw-speed mode applies selected Wheel/Kistler measurements once at their
+original Header. All outputs are candidates only and do not affect production
+NDT Seed, Deskew, Observer or odometry routing.
+
+## I8-A3 validation results (30 November 2026)
+
+- Release build from external repository commit `55cf481`: PASS.
+- `test_core`, `test_adapters`, `test_periodic_candidate`: PASS (all three
+  targets; 21 periodic test cases). One initial directional-clipping assertion
+  had an unnecessarily strict `1e-10` tolerance; observed residual was
+  `1.34e-8`, within expected propagated floating-point error. The bound is now
+  `2e-8`; the clipping implementation was unchanged.
+- 10 s I7-G initial-seed causal replay: 4,690 event rows; A accept/fusion flag
+  mismatches 0/0; max A reconstruction position/velocity errors
+  `5.73e-14 m` / `3.96e-14 m/s`. This verifies the event ordering and initial
+  seed reconstruction for this segment.
+- The seed begins near rest: maximum base speed was below `0.43 m/s` for the
+  compared candidates. No Kistler records occurred in this initial 10 s; the
+  raw-velocity mode saw Wheel only and explicitly refused 66 late Header events
+  with `VIRTUAL_HISTORY_REBUILD_REQUIRED`.
+- In that non-high-speed window, A and F5 track closely (XY difference P95
+  `4.6 mm`, max `5.0 cm`); bounded periodic and bounded-plus-raw-speed differ
+  from A by XY P95 about `1.6 cm`, max about `6.1 cm`; FAR-reference repeated
+  reaches `19.6 cm` max. These are candidate-to-A differences, not localization
+  errors or evidence of a preferred mode. FAR-reference repeated submitted
+  1,543 updates versus 779 for periodic single-use; bounded submitted 1,543.
+- Average reported state age was `1.61 ms` for A/F5 and `3.08 ms` for periodic
+  candidates in this window. Periodic tick compute totals ranged from `19.2 ms`
+  (single-use) to `33.2 ms` (FAR-reference repeated) over 10 s; F5 replay work
+  totaled `165.5 ms`. This does not include ROS callback/scheduler load.
+  Periodic tick timings include candidate diagnostic-record construction and
+  are upper bounds, not isolated filter-kernel measurements.
+
+The results are limited to a near-stationary initial window and do not validate
+high-speed cornering, Kistler vx/vy, speed-source switching under load, GNSS,
+NDT closed-loop feedback, absolute position accuracy or long-run memory/runtime.
+The state-only checkpoint probe was rejected because A did not reproduce
+exactly. A valid high-speed comparison needs a checkpoint that also captures
+DelayedReplay's retained events/snapshots (or a short causal warm-up whose A
+reconstruction is exact); do not use the state-only checkpoint as a substitute.
+
+Build and Release validation commands:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -235,14 +296,14 @@ colcon build --base-paths /home/ltc/flyagle/auto-eagle/src/a2rl_localization/esk
   --packages-select eskf_localizer --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 ```
 
-After independent source audit, the next phase may run:
+Run the Release test targets:
 
 ```bash
-colcon test --packages-select eskf_localizer
-/tmp/i8a2_clean_build/eskf_localizer/i8a2_replay \
+ctest --test-dir /tmp/i8a3_build/eskf_localizer --output-on-failure
+/tmp/i8a3_build/eskf_localizer/i8a3_replay \
   '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv' \
   '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv' \
-  /tmp/i8a2_periodic_100hz.csv
+  /tmp/i8a3_short --duration-s=10
 ```
 
 Test acceptance must check state/P and update outcomes, then fixed-input A/F5

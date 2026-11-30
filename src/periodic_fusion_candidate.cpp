@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -24,14 +25,20 @@ PeriodicFusionCandidate::PeriodicFusionCandidate(
       replay_(initial, held, noise, imu_in_base, gnss_in_imu, optical_in_imu, R_imu_optical),
       imu_in_base_(imu_in_base), optical_model_(optical_in_imu, R_imu_optical),
       wheel_model_(imu_in_base), last_tick_ns_(initial.x.stamp_ns),
+      next_tick_ns_(initial.x.stamp_ns + config.period_ns),
       last_accepted_imu_ns_(held.stamp_ns)
 {
   if (config_.period_ns <= 0 || config_.lidar_timeout_ns <= 0 ||
       config_.velocity_timeout_ns <= 0 || config_.imu_fresh_ns <= 0 ||
+      config_.tick_phase_ns < 0 || config_.tick_phase_ns >= config_.period_ns ||
       config_.age_covariance_gain_per_s < 0 ||
       !std::isfinite(config_.age_covariance_gain_per_s)) {
     throw std::invalid_argument("invalid periodic candidate configuration");
   }
+  const int64_t period_index =
+      (initial.x.stamp_ns - config_.tick_phase_ns) / config_.period_ns;
+  next_tick_ns_ = period_index * config_.period_ns + config_.tick_phase_ns;
+  if (next_tick_ns_ <= initial.x.stamp_ns) next_tick_ns_ += config_.period_ns;
   // FAR-LIO's delay-compensation FIFO spans one second. A slightly longer
   // replay horizon retains the original Header for the candidate's SE(3) delta.
   replay_.setHorizon(config_.lidar_timeout_ns + 2 * config_.period_ns);
@@ -61,6 +68,100 @@ ReplayResult PeriodicFusionCandidate::ingestGnss(const GnssMeasurement& measurem
   event.id = nextId();
   event.data = measurement;
   return replay_.ingest(event);
+}
+
+ReplayResult PeriodicFusionCandidate::ingestOpticalHeader(
+    const OpticalVelocityMeasurement& velocity)
+{
+  if (config_.velocity_mode != Config::VelocityMode::RawHeaderSingleUse)
+    return {false, "RAW_HEADER_VELOCITY_MODE_DISABLED", 0, {}};
+
+  if (!optical_model_.valid(velocity) || (!velocity.use_x && !velocity.use_y)) {
+    if (velocity.use_x && velocity.stamp_ns > optical_x_identity_.last_header_ns)
+      optical_x_identity_ = {velocity.stamp_ns, 0, 0.};
+    if (velocity.use_y && velocity.stamp_ns > optical_y_identity_.last_header_ns)
+      optical_y_identity_ = {velocity.stamp_ns, 0, 0.};
+    return {false, "KISTLER_INVALID", 0, {}};
+  }
+
+  OpticalVelocityMeasurement selected = velocity;
+  selected.use_x = velocity.use_x &&
+      velocity.stamp_ns > optical_x_identity_.last_header_ns &&
+      (velocity.stamp_ns > selected_vx_stamp_ns_ ||
+       (velocity.stamp_ns == selected_vx_stamp_ns_ &&
+        selected_vx_source_ != VxSource::Wheel));
+  selected.use_y = velocity.use_y &&
+      velocity.stamp_ns > optical_y_identity_.last_header_ns;
+  if (!selected.use_x && !selected.use_y)
+    return {false, "KISTLER_VX_STANDBY_OR_DUPLICATE", 0, {}};
+
+  // Consume the physical identity before attempting replay. A late refusal
+  // must remain visible and must not be retried as a fresh measurement.
+  if (selected.use_x) {
+    optical_x_identity_ = {velocity.stamp_ns, 0, 0.};
+    selected_vx_stamp_ns_ = velocity.stamp_ns;
+    selected_vx_source_ = VxSource::Optical;
+    wheel_.reset();
+  }
+  if (selected.use_y) optical_y_identity_ = {velocity.stamp_ns, 0, 0.};
+  if (velocity.stamp_ns <= last_tick_ns_)
+    return {false, "VIRTUAL_HISTORY_REBUILD_REQUIRED", 0, {}};
+
+  SensorEvent event;
+  event.stamp_ns = velocity.stamp_ns;
+  event.id = nextId();
+  event.data = selected;
+  // Preserve the original Header velocity model, physical residual bound and
+  // model R. Virtual-observation residual scaling applies only at periodic ticks.
+  ReplayResult result = replay_.ingest(event);
+  if (result.accepted && result.update.accepted) {
+    if (selected.use_x) {
+      ++optical_x_identity_.accepted_uses;
+      optical_x_identity_.nominal_precision_used += 1.0;
+    }
+    if (selected.use_y) {
+      ++optical_y_identity_.accepted_uses;
+      optical_y_identity_.nominal_precision_used += 1.0;
+    }
+  }
+  return result;
+}
+
+ReplayResult PeriodicFusionCandidate::ingestWheelHeader(
+    const WheelVelocityMeasurement& velocity)
+{
+  if (config_.velocity_mode != Config::VelocityMode::RawHeaderSingleUse)
+    return {false, "RAW_HEADER_VELOCITY_MODE_DISABLED", 0, {}};
+  if (velocity.stamp_ns <= wheel_identity_.last_header_ns)
+    return {false, "WHEEL_DUPLICATE_OR_OLD_HEADER", 0, {}};
+  if (!velocity.valid || !std::isfinite(velocity.speed_m_s) ||
+      !std::isfinite(velocity.variance) || velocity.variance < 0.) {
+    wheel_.reset();
+    wheel_identity_ = {velocity.stamp_ns, 0, 0.};
+    return {false, "WHEEL_INVALID", 0, {}};
+  }
+  if (velocity.stamp_ns < selected_vx_stamp_ns_ ||
+      (velocity.stamp_ns == selected_vx_stamp_ns_ &&
+       selected_vx_source_ == VxSource::Optical))
+    return {false, "WHEEL_VX_STANDBY", 0, {}};
+
+  wheel_identity_ = {velocity.stamp_ns, 0, 0.};
+  selected_vx_stamp_ns_ = velocity.stamp_ns;
+  selected_vx_source_ = VxSource::Wheel;
+  optical_x_.reset();
+  if (velocity.stamp_ns <= last_tick_ns_)
+    return {false, "VIRTUAL_HISTORY_REBUILD_REQUIRED", 0, {}};
+
+  SensorEvent event;
+  event.stamp_ns = velocity.stamp_ns;
+  event.id = nextId();
+  event.data = velocity;
+  ReplayResult result = replay_.ingest(event);
+  if (result.accepted && result.update.accepted) {
+    ++wheel_identity_.accepted_uses;
+    wheel_identity_.nominal_precision_used += 1.0;
+  }
+  return result;
 }
 
 bool PeriodicFusionCandidate::cacheLidar(const LidarPoseMeasurement& pose,
@@ -157,6 +258,10 @@ void PeriodicFusionCandidate::reset(const Estimate& initial, const ImuSample& he
   wheel_.reset();
   last_tick_ns_ = initial.x.stamp_ns;
   last_accepted_imu_ns_ = held.stamp_ns;
+  const int64_t period_index = (initial.x.stamp_ns - config_.tick_phase_ns) /
+                               config_.period_ns;
+  next_tick_ns_ = period_index * config_.period_ns + config_.tick_phase_ns;
+  if (next_tick_ns_ <= initial.x.stamp_ns) next_tick_ns_ += config_.period_ns;
   selected_vx_stamp_ns_ = 0;
   lidar_identity_ = {};
   optical_x_identity_ = {};
@@ -183,7 +288,7 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
 {
   TickResult result;
   result.real_imu_frontier_ns = last_accepted_imu_ns_;
-  if (stamp_ns != last_tick_ns_ + config_.period_ns ||
+  if (stamp_ns != next_tick_ns_ ||
       stamp_ns > last_accepted_imu_ns_) return result;
   Estimate x_origin, x_tick;
   ImuSample imu_origin, imu_tick;
@@ -191,10 +296,26 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
       stamp_ns - imu_tick.stamp_ns > config_.imu_fresh_ns) return result;
   // Old cached observations must not silently become valid again when a
   // source recovers. An explicit new physical sample is required.
-  if (lidar_ && stamp_ns - lidar_->pose.stamp_ns > config_.lidar_timeout_ns) lidar_.reset();
-  if (optical_x_ && stamp_ns - optical_x_->stamp_ns > config_.velocity_timeout_ns) optical_x_.reset();
-  if (optical_y_ && stamp_ns - optical_y_->stamp_ns > config_.velocity_timeout_ns) optical_y_.reset();
-  if (wheel_ && stamp_ns - wheel_->stamp_ns > config_.velocity_timeout_ns) wheel_.reset();
+  if (lidar_ && stamp_ns - lidar_->pose.stamp_ns > config_.lidar_timeout_ns) {
+    result.cache_drops.push_back({"LIDAR", lidar_->pose.stamp_ns, "CACHE_EXPIRED_TIMEOUT"});
+    lidar_.reset();
+    ++result.expired_lidar;
+  }
+  if (optical_x_ && stamp_ns - optical_x_->stamp_ns > config_.velocity_timeout_ns) {
+    result.cache_drops.push_back({"KISTLER_VX", optical_x_->stamp_ns, "CACHE_EXPIRED_TIMEOUT"});
+    optical_x_.reset();
+    ++result.expired_velocity;
+  }
+  if (optical_y_ && stamp_ns - optical_y_->stamp_ns > config_.velocity_timeout_ns) {
+    result.cache_drops.push_back({"KISTLER_VY", optical_y_->stamp_ns, "CACHE_EXPIRED_TIMEOUT"});
+    optical_y_.reset();
+    ++result.expired_velocity;
+  }
+  if (wheel_ && stamp_ns - wheel_->stamp_ns > config_.velocity_timeout_ns) {
+    result.cache_drops.push_back({"WHEEL_VX", wheel_->stamp_ns, "CACHE_EXPIRED_TIMEOUT"});
+    wheel_.reset();
+    ++result.expired_velocity;
+  }
   // FAR's callback buffers all measurements before its predict/update. Form
   // every compensated value from the same pre-update replay history, then
   // submit the staged events. This avoids order-dependent compensation.
@@ -220,8 +341,33 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
     event.covariance_scale = age_scale * reuse_scale;
     event.gate_covariance_scale = 1.0;
     event.robust_mode = config_.robust_mode;
+    const Estimate before = replay_.current();
+    const auto begin = std::chrono::steady_clock::now();
     const ReplayResult update = replay_.ingest(event);
+    const auto end = std::chrono::steady_clock::now();
     result.updates.push_back(update);
+    TickResult::UpdateDiagnostic diagnostic;
+    diagnostic.virtual_header_ns = event.stamp_ns;
+    diagnostic.physical_header_ns = event.physical_origin_stamp_ns;
+    diagnostic.replay = update;
+    diagnostic.compute_ns = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
+    const Estimate after = replay_.current();
+    diagnostic.correction.segment<3>(0) = after.x.p - before.x.p;
+    diagnostic.correction.segment<3>(3) = after.x.v - before.x.v;
+    diagnostic.correction.segment<3>(6) = so3Log(before.x.R.transpose() * after.x.R);
+    diagnostic.correction.segment<3>(9) = after.x.bg - before.x.bg;
+    diagnostic.correction.segment<3>(12) = after.x.ba - before.x.ba;
+    diagnostic.P_diagonal_before = before.P.diagonal();
+    diagnostic.P_diagonal_after = after.P.diagonal();
+    if (std::holds_alternative<LidarPoseMeasurement>(event.data))
+      diagnostic.channel = "LIDAR";
+    else if (const auto* optical = std::get_if<OpticalVelocityMeasurement>(&event.data))
+      diagnostic.channel = optical->use_x && optical->use_y ? "KISTLER_XY" :
+                           (optical->use_x ? "KISTLER_VX" : "KISTLER_VY");
+    else if (std::holds_alternative<WheelVelocityMeasurement>(event.data))
+      diagnostic.channel = "WHEEL_VX";
+    result.update_diagnostics.push_back(std::move(diagnostic));
     if (update.accepted) {
       ++result.virtual_submissions;
       if (update.update.accepted) {
@@ -239,8 +385,8 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
       }
     }
   };
-  if (lidar_ && eligible(lidar_identity_, config_.reuse_mode) && statesFor(lidar_->pose.stamp_ns, stamp_ns,
-                           x_origin, x_tick, imu_origin, imu_tick)) {
+  if (lidar_ && eligible(lidar_identity_, config_.reuse_mode) &&
+      statesFor(lidar_->pose.stamp_ns, stamp_ns, x_origin, x_tick, imu_origin, imu_tick)) {
     const Eigen::Vector3d base_origin = x_origin.x.p - x_origin.x.R * imu_in_base_;
     const Eigen::Vector3d base_tick = x_tick.x.p - x_tick.x.R * imu_in_base_;
     auto virtual_pose = lidar_->pose;
@@ -262,12 +408,24 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
       const double decay = i < 3 ? 0.0015 : 0.0003;
       adaptive_pose_variance_[i] = std::max(lidar_->variance[i], adaptive_pose_variance_[i] - decay);
     }
+  } else if (lidar_ && lidar_->pose.stamp_ns <= stamp_ns &&
+             eligible(lidar_identity_, config_.reuse_mode)) {
+    result.cache_drops.push_back({"LIDAR", lidar_->pose.stamp_ns,
+                                  "REPLAY_HISTORY_UNAVAILABLE"});
+    lidar_.reset();
   }
   auto stage_optical = [&](const std::optional<OpticalVelocityMeasurement>& cached,
                            PhysicalChannel& identity) {
-    if (!cached || !eligible(identity, config_.velocity_reuse_mode) ||
-        stamp_ns - cached->stamp_ns > config_.velocity_timeout_ns ||
-        !statesFor(cached->stamp_ns, stamp_ns, x_origin, x_tick, imu_origin, imu_tick)) return;
+    if (config_.velocity_mode == Config::VelocityMode::RawHeaderSingleUse) return;
+    if (!cached || !eligible(identity, config_.velocity_reuse_mode)) return;
+    if (cached->stamp_ns > stamp_ns) return;
+    if (!statesFor(cached->stamp_ns, stamp_ns, x_origin, x_tick, imu_origin, imu_tick)) {
+      const bool is_x = &identity == &optical_x_identity_;
+      result.cache_drops.push_back({is_x ? "KISTLER_VX" : "KISTLER_VY",
+          cached->stamp_ns, "REPLAY_HISTORY_UNAVAILABLE"});
+      if (is_x) optical_x_.reset(); else optical_y_.reset();
+      return;
+    }
     auto virtual_speed = *cached;
     const auto before = optical_model_.linearize(x_origin.x, imu_origin.omega, virtual_speed);
     const auto after = optical_model_.linearize(x_tick.x, imu_tick.omega, virtual_speed);
@@ -281,24 +439,30 @@ PeriodicFusionCandidate::TickResult PeriodicFusionCandidate::tick(int64_t stamp_
   };
   stage_optical(optical_x_, optical_x_identity_);
   stage_optical(optical_y_, optical_y_identity_);
-  if (wheel_ && eligible(wheel_identity_, config_.velocity_reuse_mode) &&
-      stamp_ns - wheel_->stamp_ns <= config_.velocity_timeout_ns &&
-      statesFor(wheel_->stamp_ns, stamp_ns,
-                           x_origin, x_tick, imu_origin, imu_tick)) {
-    auto virtual_speed = *wheel_;
-    const auto before = wheel_model_.linearize(x_origin.x, imu_origin.omega, virtual_speed);
-    const auto after = wheel_model_.linearize(x_tick.x, imu_tick.omega, virtual_speed);
-    virtual_speed.speed_m_s += before.residual[0] - after.residual[0];
-    virtual_speed.stamp_ns = stamp_ns;
-    SensorEvent event;
-    event.data = virtual_speed;
-    event.physical_origin_stamp_ns = wheel_->stamp_ns;
-    event.robust_bound_diagonal.assign(config_.wheel_robust_diagonal.begin(),
-                                       config_.wheel_robust_diagonal.end());
-    pending.push_back({std::move(event), &wheel_identity_, config_.velocity_reuse_mode});
+  if (config_.velocity_mode != Config::VelocityMode::RawHeaderSingleUse &&
+      wheel_ && wheel_->stamp_ns <= stamp_ns &&
+      eligible(wheel_identity_, config_.velocity_reuse_mode)) {
+    if (!statesFor(wheel_->stamp_ns, stamp_ns, x_origin, x_tick, imu_origin, imu_tick)) {
+      result.cache_drops.push_back({"WHEEL_VX", wheel_->stamp_ns,
+                                    "REPLAY_HISTORY_UNAVAILABLE"});
+      wheel_.reset();
+    } else {
+      auto virtual_speed = *wheel_;
+      const auto before = wheel_model_.linearize(x_origin.x, imu_origin.omega, virtual_speed);
+      const auto after = wheel_model_.linearize(x_tick.x, imu_tick.omega, virtual_speed);
+      virtual_speed.speed_m_s += before.residual[0] - after.residual[0];
+      virtual_speed.stamp_ns = stamp_ns;
+      SensorEvent event;
+      event.data = virtual_speed;
+      event.physical_origin_stamp_ns = wheel_->stamp_ns;
+      event.robust_bound_diagonal.assign(config_.wheel_robust_diagonal.begin(),
+                                         config_.wheel_robust_diagonal.end());
+      pending.push_back({std::move(event), &wheel_identity_, config_.velocity_reuse_mode});
+    }
   }
   for (auto& item : pending) commit(item);
   last_tick_ns_ = stamp_ns;
+  next_tick_ns_ += config_.period_ns;
   result.advanced = true;
   result.output_stamp_ns = stamp_ns;
   result.epoch = epoch_;

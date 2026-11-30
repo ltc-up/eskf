@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <string>
 #include <optional>
 #include <vector>
 
@@ -15,7 +16,10 @@ public:
   struct Config
   {
     enum class ReuseMode { FarReferenceRepeated, SingleUse, BoundedInformation };
+    enum class VelocityMode { PeriodicCache, RawHeaderSingleUse };
     int64_t period_ns = 10000000;
+    /// Grid phase in [0, period); zero is the global epoch-aligned 100 Hz grid.
+    int64_t tick_phase_ns = 0;
     int64_t lidar_timeout_ns = 1000000000;
     int64_t velocity_timeout_ns = 100000000;
     int64_t imu_fresh_ns = 25000000;
@@ -24,6 +28,10 @@ public:
     ReuseMode reuse_mode = ReuseMode::BoundedInformation;
     /// Production EKF uses pose smoothing but single-use velocity updates.
     ReuseMode velocity_reuse_mode = ReuseMode::SingleUse;
+    /// Keep velocity observations at their physical Header rather than moving
+    /// them to the periodic tick. A late sample is reported as a failed
+    /// submission when frozen virtual history would need rebuilding.
+    VelocityMode velocity_mode = VelocityMode::PeriodicCache;
     SensorEvent::RobustMode robust_mode = SensorEvent::RobustMode::RawGateConservative;
     std::array<double, 6> lidar_robust_diagonal{5.0, 1.0, 4.0, 0.3, 0.3, 0.3};
     std::array<double, 2> optical_robust_diagonal{2.0, 1.0};
@@ -31,11 +39,28 @@ public:
   };
   struct TickResult
   {
+    struct CacheDrop
+    {
+      std::string channel;
+      int64_t physical_header_ns = 0;
+      std::string reason;
+    };
     struct PhysicalUsage
     {
       int64_t last_header_ns = 0;
       uint32_t accepted_shares = 0;
       double nominal_precision_used = 0.;
+    };
+    struct UpdateDiagnostic
+    {
+      std::string channel;
+      int64_t physical_header_ns = 0;
+      int64_t virtual_header_ns = 0;
+      ReplayResult replay;
+      uint64_t compute_ns = 0;
+      Eigen::Matrix<double, 15, 1> correction = Eigen::Matrix<double, 15, 1>::Zero();
+      Eigen::Matrix<double, 15, 1> P_diagonal_before = Eigen::Matrix<double, 15, 1>::Zero();
+      Eigen::Matrix<double, 15, 1> P_diagonal_after = Eigen::Matrix<double, 15, 1>::Zero();
     };
     bool advanced = false;
     Estimate posterior;
@@ -51,10 +76,14 @@ public:
     int64_t newest_lidar_origin_ns = 0;
     size_t virtual_submissions = 0;
     size_t accepted_updates = 0;
+    size_t expired_lidar = 0;
+    size_t expired_velocity = 0;
+    std::vector<CacheDrop> cache_drops;
     uint64_t epoch = 0;
     /// LiDAR, Kistler x, Kistler y, Wheel in that order; survives cache eviction.
     std::array<PhysicalUsage, 4> physical_usage{};
     std::vector<ReplayResult> updates;
+    std::vector<UpdateDiagnostic> update_diagnostics;
   };
 
   PeriodicFusionCandidate(const Estimate& initial, const ImuSample& held,
@@ -73,6 +102,11 @@ public:
   ReplayResult ingestImu(const ImuSample& sample);
   /// GNSS retains original Header and existing mode/region decision upstream.
   ReplayResult ingestGnss(const GnssMeasurement& measurement);
+  /// Fuse the selected raw Kistler axes at their original Header. Source
+  /// arbitration and physical identity are applied before DelayedReplay.
+  ReplayResult ingestOpticalHeader(const OpticalVelocityMeasurement& velocity);
+  /// Fuse selected raw Wheel vx at its original Header.
+  ReplayResult ingestWheelHeader(const WheelVelocityMeasurement& velocity);
   /// Cache a physical matched pose; its Header remains available in each virtual update.
   bool cacheLidar(const LidarPoseMeasurement& pose,
                   const std::array<double, 6>& variance);
@@ -123,6 +157,7 @@ private:
   uint64_t epoch_ = 1;
   uint64_t next_id_ = 1;
   int64_t last_tick_ns_ = 0;
+  int64_t next_tick_ns_ = 0;
   int64_t last_accepted_imu_ns_ = 0;
   int64_t selected_vx_stamp_ns_ = 0;
   int64_t last_physical_lidar_ns_ = 0;
