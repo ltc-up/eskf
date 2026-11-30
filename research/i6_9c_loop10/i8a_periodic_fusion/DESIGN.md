@@ -254,7 +254,9 @@ NDT Seed, Deskew, Observer or odometry routing.
 
 - Release build from the `55cf481` base plus I8-A3 changes: PASS. A clean
   `git archive` of commit `35b7f50` also built and passed all three test
-  targets; its 10 s replay reproduced the same A event/state errors.
+  targets; its 10 s replay reproduced the same A event/state errors. The
+  synchronized formal-workspace package also completed a fresh Release build
+  and all three test targets passed.
 - `test_core`, `test_adapters`, `test_periodic_candidate`: PASS (all three
   targets; 21 periodic test cases). One initial directional-clipping assertion
   had an unnecessarily strict `1e-10` tolerance; observed residual was

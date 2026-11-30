@@ -6,7 +6,9 @@ Build: ROS 2 Jazzy, Release, isolated external checkout
 
 ## Tests
 
-`test_core`, `test_adapters`, and `test_periodic_candidate` all pass. The
+`test_core`, `test_adapters`, and `test_periodic_candidate` pass from both the
+clean external-repository archive and the synchronized formal-workspace
+package. The
 Periodic suite has 21 cases, including raw Header Kistler/Wheel single-use,
 late-history refusal and duplicate protection, epoch-aligned 100 Hz tick phase,
 lever-arm turning compensation, NDT variance timing, physical identity and
