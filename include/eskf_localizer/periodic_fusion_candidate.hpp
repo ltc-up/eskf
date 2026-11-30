@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 
 #include "eskf_localizer/delayed_replay.hpp"
 
@@ -13,25 +14,35 @@ class PeriodicFusionCandidate
 public:
   struct Config
   {
+    enum class ReuseMode { FarReferenceRepeated, SingleUse, BoundedInformation };
     int64_t period_ns = 10000000;
-    int64_t maximum_observation_age_ns = 1000000000;
+    int64_t lidar_timeout_ns = 1000000000;
+    int64_t velocity_timeout_ns = 100000000;
+    int64_t imu_fresh_ns = 25000000;
     double age_covariance_gain_per_s = 10.0;
+    ReuseMode reuse_mode = ReuseMode::BoundedInformation;
+    SensorEvent::RobustMode robust_mode = SensorEvent::RobustMode::RawGateConservative;
+    std::array<double, 6> lidar_robust_diagonal{5.0, 1.0, 4.0, 0.3, 0.3, 0.3};
+    std::array<double, 2> optical_robust_diagonal{2.0, 1.0};
+    std::array<double, 1> wheel_robust_diagonal{2.0};
   };
   struct TickResult
   {
     bool advanced = false;
     Estimate posterior;
     int64_t output_stamp_ns = 0;
+    int64_t real_imu_frontier_ns = 0;
     Eigen::Vector3d p_base_map = Eigen::Vector3d::Zero();
     Eigen::Matrix3d R_base_map = Eigen::Matrix3d::Identity();
-    Eigen::Vector3d v_base_map = Eigen::Vector3d::Zero();
+    Eigen::Vector3d v_base_body = Eigen::Vector3d::Zero();
     Eigen::Vector3d omega_body = Eigen::Vector3d::Zero();
     /// Jacobian-projected 15D state uncertainty; excludes IMU sample noise.
     Eigen::Matrix<double, 6, 6> pose_covariance_base = Eigen::Matrix<double, 6, 6>::Zero();
-    Eigen::Matrix3d velocity_covariance_base_map = Eigen::Matrix3d::Zero();
+    Eigen::Matrix<double, 6, 6> twist_covariance_base = Eigen::Matrix<double, 6, 6>::Zero();
     int64_t newest_lidar_origin_ns = 0;
     size_t virtual_submissions = 0;
     size_t accepted_updates = 0;
+    std::vector<ReplayResult> updates;
   };
 
   PeriodicFusionCandidate(const Estimate& initial, const ImuSample& held,
@@ -55,6 +66,9 @@ public:
                   const std::array<double, 6>& variance);
   bool cacheOptical(const OpticalVelocityMeasurement& velocity);
   bool cacheWheel(const WheelVelocityMeasurement& velocity);
+  void invalidateLidar();
+  void invalidateOptical();
+  void invalidateWheel();
   /// Caller supplies a newly validated epoch after relocation or a real IMU gap.
   void reset(const Estimate& initial, const ImuSample& held);
   /// Tick only when the real IMU frontier already covers this instant.
@@ -67,6 +81,7 @@ private:
   {
     LidarPoseMeasurement pose;
     std::array<double, 6> variance{};
+    uint32_t uses = 0;
   };
   bool statesFor(int64_t origin_ns, int64_t tick_ns,
                  Estimate& origin, Estimate& tick,
@@ -81,8 +96,12 @@ private:
   std::optional<OpticalVelocityMeasurement> optical_;
   std::optional<WheelVelocityMeasurement> wheel_;
   std::array<double, 6> adaptive_pose_variance_{};
+  uint32_t optical_uses_ = 0;
+  uint32_t wheel_uses_ = 0;
   uint64_t next_id_ = 1;
   int64_t last_tick_ns_ = 0;
+  int64_t last_accepted_imu_ns_ = 0;
+  int64_t selected_vx_stamp_ns_ = 0;
   int64_t last_physical_lidar_ns_ = 0;
 };
 

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 
 #include "eskf_localizer/periodic_fusion_candidate.hpp"
 
@@ -16,6 +17,30 @@ PeriodicFusionCandidate makeCandidate(int64_t start)
   return PeriodicFusionCandidate(initial, held, noise,
                                  Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
                                  Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+}
+
+PeriodicFusionCandidate makeCandidate(int64_t start,
+    PeriodicFusionCandidate::Config config, const Eigen::Vector3d& lever = Eigen::Vector3d::Zero())
+{
+  Estimate initial;
+  initial.x.stamp_ns = start;
+  initial.P *= 0.1;
+  ImuSample held;
+  held.stamp_ns = start;
+  held.omega.z() = 0.5;
+  ImuNoise noise;
+  return PeriodicFusionCandidate(initial, held, noise, lever,
+                                 Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                                 Eigen::Matrix3d::Identity(), config);
+}
+
+void advance(PeriodicFusionCandidate& candidate, int64_t stamp_ns)
+{
+  ImuSample imu;
+  imu.stamp_ns = stamp_ns;
+  imu.omega.z() = 0.5;
+  imu.force.z() = 9.80665;
+  ASSERT_TRUE(candidate.ingestImu(imu).accepted);
 }
 } // namespace
 
@@ -49,4 +74,187 @@ TEST(PeriodicCandidate, KeepsPhysicalIdentityOnVirtualPose)
   EXPECT_EQ(result.newest_lidar_origin_ns, lidar.stamp_ns);
   EXPECT_LE(result.accepted_updates, result.virtual_submissions);
   EXPECT_EQ(result.output_stamp_ns, imu.stamp_ns);
+}
+
+TEST(PeriodicCandidate, BoundedRepeatedInformationContractsLessThanReferenceRepeat)
+{
+  constexpr int64_t start = 1000000000;
+  PeriodicFusionCandidate::Config reference_config;
+  reference_config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::FarReferenceRepeated;
+  reference_config.robust_mode = SensorEvent::RobustMode::None;
+  auto reference = makeCandidate(start, reference_config);
+  auto bounded_config = reference_config;
+  bounded_config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::BoundedInformation;
+  auto bounded = makeCandidate(start, bounded_config);
+  LidarPoseMeasurement lidar;
+  lidar.stamp_ns = start + 1;
+  lidar.p_base.x() = 1.0;
+  const std::array<double, 6> variance{0.25, 0.25, 0.25, 0.001, 0.001, 0.001};
+  ASSERT_TRUE(reference.cacheLidar(lidar, variance));
+  ASSERT_TRUE(bounded.cacheLidar(lidar, variance));
+  for (int n = 1; n <= 2; ++n) {
+    const int64_t stamp = start + n * 10000000LL;
+    advance(reference, stamp);
+    advance(bounded, stamp);
+    ASSERT_EQ(reference.tick(stamp).accepted_updates, 1U);
+    ASSERT_EQ(bounded.tick(stamp).accepted_updates, 1U);
+  }
+  EXPECT_LT(reference.current().P(0, 0), bounded.current().P(0, 0));
+  EXPECT_GT(reference.current().x.p.x(), bounded.current().x.p.x());
+}
+
+TEST(PeriodicCandidate, DirectionalPositionBoundUsesBodyAxes)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1000000000;
+  initial.x.R = so3Exp(Eigen::Vector3d(0., 0., M_PI / 2.));
+  initial.P *= 0.1;
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  ImuNoise noise;
+  DelayedReplay replay(initial, held, noise, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  LidarPoseMeasurement pose;
+  pose.stamp_ns = initial.x.stamp_ns + 10000000;
+  pose.R_base = initial.x.R;
+  pose.p_base.y() = 1.5;
+  SensorEvent event{pose.stamp_ns, 1, pose};
+  event.robust_mode = SensorEvent::RobustMode::FarReference;
+  event.robust_bound_diagonal = {5., 1., 4., 0.3, 0.3, 0.3};
+  const auto result = replay.ingest(event);
+  ASSERT_TRUE(result.update.accepted);
+  EXPECT_LT(result.update.robust_distance, 1.);
+  EXPECT_NEAR(result.update.innovation[1], 1.5, 1e-10);
+}
+
+TEST(PeriodicCandidate, RawNisRejectsAnOutlierBeforeRobustScaling)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1000000000;
+  initial.P *= 0.01;
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  ImuNoise noise;
+  DelayedReplay replay(initial, held, noise, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  LidarPoseMeasurement pose;
+  pose.stamp_ns = initial.x.stamp_ns + 10000000;
+  pose.p_base.x() = 4.0; // passes the existing 5 m physical gate
+  SensorEvent event{pose.stamp_ns, 1, pose};
+  event.robust_mode = SensorEvent::RobustMode::RawGateConservative;
+  event.robust_bound_diagonal = {5., 1., 4., 0.3, 0.3, 0.3};
+  const auto result = replay.ingest(event);
+  ASSERT_TRUE(result.accepted); // the event advances time, but no update
+  EXPECT_EQ(result.update.reason, "NIS_GATE");
+  EXPECT_FALSE(result.update.accepted);
+  EXPECT_GT(result.update.raw_nis, result.update.nis_limit);
+  EXPECT_NEAR(replay.current().x.p.x(), 0., 1e-6);
+}
+
+TEST(PeriodicCandidate, NonzeroLeverUsesOutputAdapterReferenceAndBodyTwist)
+{
+  constexpr int64_t start = 1000000000;
+  const Eigen::Vector3d lever(1.465, 0.172, 0.0403);
+  auto candidate = makeCandidate(start, PeriodicFusionCandidate::Config{}, lever);
+  advance(candidate, start + 10000000);
+  const auto result = candidate.tick(start + 10000000);
+  ASSERT_TRUE(result.advanced);
+  const auto& x = result.posterior.x;
+  EXPECT_LT((result.p_base_map - (x.p - x.R * lever)).norm(), 1e-12);
+  EXPECT_LT((result.v_base_body -
+      (x.R.transpose() * x.v - result.omega_body.cross(lever))).norm(), 1e-12);
+  EXPECT_TRUE(result.pose_covariance_base.allFinite());
+  EXPECT_TRUE(result.twist_covariance_base.allFinite());
+}
+
+TEST(PeriodicCandidate, LateInputCannotReplayFrozenVirtualObservation)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  advance(candidate, start + 10000000);
+  ASSERT_TRUE(candidate.tick(start + 10000000).advanced);
+  ImuSample late;
+  late.stamp_ns = start + 5000000;
+  const auto result = candidate.ingestImu(late);
+  EXPECT_FALSE(result.accepted);
+  EXPECT_EQ(result.reason, "VIRTUAL_HISTORY_REBUILD_REQUIRED");
+}
+
+TEST(PeriodicCandidate, DefaultEventStillMatchesDirectProductionUpdate)
+{
+  Estimate initial;
+  initial.x.stamp_ns = 1000000000;
+  initial.P *= 0.1;
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  held.force.z() = 9.80665;
+  ImuNoise noise;
+  DelayedReplay replay(initial, held, noise, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  LidarPoseMeasurement pose;
+  pose.stamp_ns = initial.x.stamp_ns + 10000000;
+  pose.p_base.x() = 0.5;
+  const auto replay_result = replay.ingest({pose.stamp_ns, 1, pose});
+  ASSERT_TRUE(replay_result.update.accepted);
+  Estimate direct = initial;
+  ASSERT_TRUE(propagate(direct, held, 0.01, noise));
+  direct.x.stamp_ns = pose.stamp_ns;
+  LidarPoseObservation model(Eigen::Vector3d::Zero());
+  ASSERT_TRUE(model.physicalGate(direct.x, pose));
+  ASSERT_TRUE(josephUpdate(direct, model.linearize(direct.x, pose)).accepted);
+  EXPECT_LT((replay.current().x.p - direct.x.p).norm(), 1e-12);
+  EXPECT_LT((replay.current().P - direct.P).norm(), 1e-12);
+}
+
+TEST(PeriodicCandidate, InvalidPoseClearsCacheAndRecoveryUsesFreshPhysicalPose)
+{
+  constexpr int64_t start = 1000000000;
+  PeriodicFusionCandidate::Config config;
+  config.reuse_mode = PeriodicFusionCandidate::Config::ReuseMode::SingleUse;
+  config.robust_mode = SensorEvent::RobustMode::None;
+  auto candidate = makeCandidate(start, config);
+  LidarPoseMeasurement pose;
+  pose.stamp_ns = start + 1;
+  pose.p_base.x() = 0.5;
+  const std::array<double, 6> variance{0.25, 0.25, 0.25, 0.001, 0.001, 0.001};
+  ASSERT_TRUE(candidate.cacheLidar(pose, variance));
+  advance(candidate, start + 10000000);
+  ASSERT_EQ(candidate.tick(start + 10000000).accepted_updates, 1U);
+  const double p_first = candidate.current().x.p.x();
+  advance(candidate, start + 20000000);
+  EXPECT_EQ(candidate.tick(start + 20000000).accepted_updates, 0U);
+  pose.stamp_ns = start + 20000001;
+  EXPECT_FALSE(candidate.cacheLidar(pose, {0., 0.25, 0.25, 0.001, 0.001, 0.001}));
+  advance(candidate, start + 30000000);
+  EXPECT_EQ(candidate.tick(start + 30000000).accepted_updates, 0U);
+  pose.p_base.x() = 0.8;
+  ASSERT_TRUE(candidate.cacheLidar(pose, variance));
+  advance(candidate, start + 40000000);
+  EXPECT_EQ(candidate.tick(start + 40000000).accepted_updates, 1U);
+  EXPECT_GT(candidate.current().x.p.x(), p_first);
+}
+
+TEST(PeriodicCandidate, NewerWheelCannotBeReplacedByDelayedKistlerVx)
+{
+  constexpr int64_t start = 1000000000;
+  auto candidate = makeCandidate(start);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = start + 1000000;
+  wheel.valid = true;
+  wheel.speed_m_s = 1.;
+  ASSERT_TRUE(candidate.cacheWheel(wheel));
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = start + 500000;
+  optical.status_good = true;
+  optical.xy.x() = 1.;
+  optical.use_y = false;
+  EXPECT_FALSE(candidate.cacheOptical(optical));
+  advance(candidate, start + 10000000);
+  const auto tick = candidate.tick(start + 10000000);
+  ASSERT_TRUE(tick.advanced);
+  ASSERT_EQ(tick.accepted_updates, 1U);
+  EXPECT_GT(tick.posterior.x.v.x(), 0.);
 }

@@ -32,6 +32,10 @@ struct UpdateResult
   double nis = 0.;
   double nis_limit = 0.;
   Eigen::VectorXd innovation;
+  /// Unmodified innovation when a candidate robust update changes it.
+  Eigen::VectorXd raw_innovation;
+  double raw_nis = 0.;
+  double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;
   Eigen::MatrixXd innovation_covariance;

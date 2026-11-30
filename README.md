@@ -452,5 +452,7 @@ propagation, sensor observation models and DelayedReplay for an isolated 100 Hz
 cached-observation route. The production node does not link it. See the
 [design and audit notes](research/i6_9c_loop10/i8a_periodic_fusion/DESIGN.md)
 for its time and covariance semantics, reference implementation differences,
-known correlated-observation risk and deferred tests. I8-A is a source and
-Release-build checkpoint, not algorithm validation.
+the I8-A1 audit closure table, remaining correlated-observation and delayed
+history risks, and deferred tests. I8-A1 builds the research candidate and
+test target but does not execute tests or validate the algorithm. The default
+production event route and its output topics remain unchanged.

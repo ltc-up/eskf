@@ -9,6 +9,17 @@ namespace {
 constexpr size_t kMaxBufferedEvents = 10000;
 constexpr double kMaxKistlerResidualMps = 5.0;
 
+double directionalDistance(const Eigen::VectorXd& residual,
+                           const std::vector<double>& bound_diagonal)
+{
+  double squared = 0.;
+  for (Eigen::Index i = 0; i < residual.size(); ++i) {
+    squared += residual[i] * residual[i] /
+               bound_diagonal[static_cast<size_t>(i)];
+  }
+  return std::sqrt(squared);
+}
+
 bool advanceWithHeld(Estimate& estimate,
                      const ImuSample& held,
                      int64_t target_ns,
@@ -151,21 +162,64 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     }
   }
   o.R *= e.covariance_scale;
-  if (e.clip_residual) {
-    // FAR-LIO-style box residual clipping is opt-in. The original physical
-    // validity checks above still precede this statistical update.
+  const Eigen::VectorXd raw = o.residual;
+  double robust_distance = 0.;
+  double raw_nis = 0.;
+  if (e.robust_mode != SensorEvent::RobustMode::None) {
+    if (e.robust_bound_diagonal.size() != static_cast<size_t>(o.residual.size()) ||
+        !std::all_of(e.robust_bound_diagonal.begin(), e.robust_bound_diagonal.end(),
+                     [](double x) { return std::isfinite(x) && x > 0.; })) {
+      reason = "INVALID_ROBUST_BOUNDS";
+      return true;
+    }
+    // FAR's 3D specialization rotates *position* innovation into the vehicle
+    // frame before computing the directional Mahalanobis distance. Its SO(3)
+    // orientation residual already lives in a body tangent; Kistler velocity
+    // lives in sensor axes and Wheel is longitudinal scalar.
     if (o.source == "LIDAR") {
-      const double bounds[6] = {5.0, 1.0, 4.0, 0.3, 0.3, 0.3};
-      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
-        o.residual[i] = std::clamp(o.residual[i], -bounds[i], bounds[i]);
-      }
+      Eigen::Vector3d body_position = s.estimate.x.R.transpose() * o.residual.head<3>();
+      std::vector<double> pos_bounds(e.robust_bound_diagonal.begin(),
+                                     e.robust_bound_diagonal.begin() + 3);
+      const double d_pos = directionalDistance(body_position, pos_bounds);
+      const double d_rot = directionalDistance(
+          o.residual.tail<3>(), std::vector<double>(e.robust_bound_diagonal.begin() + 3,
+                                                    e.robust_bound_diagonal.end()));
+      robust_distance = std::max(d_pos, d_rot);
+      if (d_pos > 1.) o.residual.head<3>() = s.estimate.x.R * (body_position / d_pos);
+      if (d_rot > 1.) o.residual.tail<3>() /= d_rot;
     } else {
-      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
-        o.residual[i] = std::clamp(o.residual[i], -2.0, 2.0);
-      }
+      robust_distance = directionalDistance(o.residual, e.robust_bound_diagonal);
+      if (robust_distance > 1.) o.residual /= robust_distance;
     }
   }
+  if (e.robust_mode == SensorEvent::RobustMode::RawGateConservative) {
+    // Gate with the unmodified innovation before robustification so an outlier
+    // cannot become apparently valid by clipping. A copied estimate is used
+    // only for this candidate path and cannot mutate the committed state.
+    Estimate probe = s.estimate;
+    LinearizedObservation raw_observation = o;
+    raw_observation.residual = raw;
+    auto raw_result = josephUpdate(probe, raw_observation);
+    raw_nis = raw_result.nis;
+    if (!raw_result.accepted) {
+      raw_result.raw_innovation = raw;
+      raw_result.raw_nis = raw_nis;
+      raw_result.robust_distance = robust_distance;
+      if (update) *update = raw_result;
+      reason = o.source + ":" + raw_result.reason;
+      return true;
+    }
+    // Reduced residual with unchanged R would contract P as if the full
+    // physical innovation had been trusted. Inflate R when clipping occurs.
+    if (robust_distance > 1.) o.R *= robust_distance * robust_distance;
+    o.nis_limit = 0.;  // the original innovation already passed its NIS gate
+  }
   auto r = josephUpdate(s.estimate, o);
+  if (e.robust_mode != SensorEvent::RobustMode::None) {
+    r.raw_innovation = raw;
+    r.raw_nis = raw_nis;
+    r.robust_distance = robust_distance;
+  }
   if (update) {
     *update = r;
   }

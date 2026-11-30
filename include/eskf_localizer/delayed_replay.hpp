@@ -23,6 +23,7 @@ using EventData = std::variant<ImuSample,
 
 struct SensorEvent
 {
+  enum class RobustMode { None, FarReference, RawGateConservative };
   SensorEvent() = default;
   SensorEvent(int64_t stamp, uint64_t event_id, EventData payload)
       : stamp_ns(stamp), id(event_id), data(std::move(payload)) {}
@@ -37,7 +38,9 @@ struct SensorEvent
   double covariance_scale = 1.0;
   /// Optional measured diagonal, before age scaling; empty keeps model R.
   std::vector<double> covariance_diagonal;
-  bool clip_residual = false;
+  /// FAR uses these values as a residual-space covariance diagonal, not metre bounds.
+  std::vector<double> robust_bound_diagonal;
+  RobustMode robust_mode = RobustMode::None;
 };
 
 struct ReplayResult
