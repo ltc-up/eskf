@@ -161,16 +161,20 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       o.R(i, i) = std::max(o.R(i, i), variance);
     }
   }
-  if (!(e.gate_covariance_scale > 0.) || !std::isfinite(e.gate_covariance_scale)) {
-    reason = "INVALID_VIRTUAL_GATE_R_SCALE";
-    return true;
+  Eigen::MatrixXd gate_R;
+  if (e.robust_mode != SensorEvent::RobustMode::None) {
+    if (!(e.gate_covariance_scale > 0.) || !std::isfinite(e.gate_covariance_scale)) {
+      reason = "INVALID_VIRTUAL_GATE_R_SCALE";
+      return true;
+    }
+    gate_R = o.R * e.gate_covariance_scale;
   }
-  const Eigen::MatrixXd gate_R = o.R * e.gate_covariance_scale;
   o.R *= e.covariance_scale;
-  const Eigen::VectorXd raw = o.residual;
+  Eigen::VectorXd raw;
   double robust_distance = 0.;
   double raw_nis = 0.;
   if (e.robust_mode != SensorEvent::RobustMode::None) {
+    raw = o.residual;
     if (e.robust_bound_diagonal.size() != static_cast<size_t>(o.residual.size()) ||
         !std::all_of(e.robust_bound_diagonal.begin(), e.robust_bound_diagonal.end(),
                      [](double x) { return std::isfinite(x) && x > 0.; })) {
