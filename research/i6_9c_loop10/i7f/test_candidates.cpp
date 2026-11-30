@@ -110,6 +110,81 @@ double maxStateDifference(const Estimate& a, const Estimate& b)
                    (a.x.ba - b.x.ba).norm()});
 }
 
+void checkSubtickReplay()
+{
+  ImuNoise noise;
+  const int64_t t0 = 1000000000LL;
+  Estimate initial;
+  initial.x.stamp_ns = t0;
+  initial.x.p = {-10., 20., 0.2};
+  initial.x.v = {12., 0.4, 0.};
+  initial.x.R = so3Exp(Eigen::Vector3d(0.01, -0.02, 0.2));
+  initial.P = initialCovariance();
+  ImuSample held = sample(0);
+  held.stamp_ns = t0;
+  held.force = {0.1, -0.05, 9.80665};
+  const Eigen::Vector3d lever(1., 0.15, 0.05);
+  ReplayCandidate F(initial, noise, lever, Eigen::Vector3d::Zero(),
+                   Eigen::Matrix3d::Identity(), held);
+  DelayedReplay A(initial, held, noise, lever, Eigen::Vector3d::Zero(),
+                  Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  A.setHorizon(500000000);
+  uint64_t id = 1;
+  for (int tick = 1; tick <= 4; ++tick) {
+    ImuSample current_imu = sample(tick);
+    current_imu.stamp_ns = t0 + tick * kStepNs;
+    current_imu.force = {0.1, -0.05, 9.80665};
+    require(A.ingest({current_imu.stamp_ns, id++, current_imu}).accepted,
+            "subtick A IMU");
+    require(F.advance(held, current_imu), "subtick F IMU");
+    held = current_imu;
+  }
+
+  const int64_t optical_stamp = t0 + 25000000LL;
+  Estimate at_optical;
+  require(A.at(optical_stamp, at_optical), "subtick A optical Header query");
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = optical_stamp;
+  optical.status_good = true;
+  optical.xy = (at_optical.x.R.transpose() * at_optical.x.v).head<2>() +
+      Eigen::Vector2d(0.08, -0.03);
+  optical.variance = 0.26;
+  require(A.ingest({optical_stamp, id++, optical}).accepted, "subtick A delayed Kistler");
+  require(F.updateOptical(optical), "subtick F delayed Kistler");
+
+  const int64_t lidar_stamp = t0 + 35000000LL;
+  Estimate at_lidar;
+  require(A.at(lidar_stamp, at_lidar), "subtick A LiDAR Header query");
+  PoseFactor factor;
+  factor.id = id++;
+  factor.header_ns = lidar_stamp;
+  factor.shares = 1;
+  factor.z.stamp_ns = lidar_stamp;
+  factor.z.p_base = at_lidar.x.p - at_lidar.x.R * lever + Eigen::Vector3d(0.01, -0.004, 0.002);
+  factor.z.R_base = at_lidar.x.R * so3Exp(Eigen::Vector3d(0.0002, -0.0001, 0.0003));
+  require(F.schedule(factor), "subtick F LiDAR schedule");
+  require(A.ingest({lidar_stamp, factor.id, factor.z}).accepted, "subtick A delayed LiDAR");
+  require(F.release(factor.id), "subtick F LiDAR release");
+  require(maxStateDifference(A.current(), F.current()) < 2e-7 &&
+          (A.current().P - F.current().P).cwiseAbs().maxCoeff() < 2e-7,
+          "subtick delayed velocity/LiDAR must match single-update replay");
+
+  const int64_t wheel_stamp = t0 + 15000000LL;
+  Estimate at_wheel;
+  require(A.at(wheel_stamp, at_wheel), "subtick A Wheel Header query");
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = wheel_stamp;
+  wheel.speed_m_s = (at_wheel.x.R.transpose() * at_wheel.x.v -
+      (held.omega - at_wheel.x.bg).cross(lever)).x() + 0.02;
+  wheel.variance = 0.01;
+  wheel.valid = true;
+  require(A.ingest({wheel_stamp, id++, wheel}).accepted, "subtick A delayed Wheel");
+  require(F.updateWheel(wheel), "subtick F delayed Wheel");
+  require(maxStateDifference(A.current(), F.current()) < 2e-7 &&
+          (A.current().P - F.current().P).cwiseAbs().maxCoeff() < 2e-7,
+          "late Wheel must repropagate at its original Header");
+}
+
 double percentile(std::vector<double> x, double fraction)
 {
   std::sort(x.begin(), x.end());
@@ -139,6 +214,7 @@ struct Metrics {
 
 int run(const std::string& prefix, bool wrong_match)
 {
+  checkSubtickReplay();
   ImuNoise noise;
   Estimate truth;
   truth.x.v = {14.5, 0.5, 0.0};

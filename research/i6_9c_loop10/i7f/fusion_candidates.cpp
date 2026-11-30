@@ -22,9 +22,11 @@ bool correctionValid(const Vector15& d)
 }
 } // namespace
 
-CloneCandidate::CloneCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d lever)
+CloneCandidate::CloneCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d lever,
+                               Eigen::Vector3d optical_in_imu,
+                               Eigen::Matrix3d R_imu_optical)
     : states_{initial.x}, P_(initial.P), noise_(noise), lidar_(lever),
-      wheel_(lever), optical_(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity())
+      wheel_(lever), optical_(optical_in_imu, R_imu_optical)
 {
   cost_.peak_covariance_bytes = sizeof(double) * 15 * 15;
 }
@@ -206,39 +208,102 @@ bool CloneCandidate::malformedShareRejectedForTest(uint64_t id)
          (current().x.p - before.x.p).norm() == 0.;
 }
 
-ReplayCandidate::ReplayCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d lever)
-    : base_(initial), history_{initial}, noise_(noise), lidar_(lever),
-      wheel_(lever), optical_(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity())
+ReplayCandidate::ReplayCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d lever,
+                                 Eigen::Vector3d optical_in_imu,
+                                 Eigen::Matrix3d R_imu_optical, ImuSample held)
+    : base_(initial), base_imu_(held), noise_(noise), lidar_(lever),
+      wheel_(lever), optical_(optical_in_imu, R_imu_optical)
 {
   cost_.peak_covariance_bytes = sizeof(Matrix15);
 }
 
 int ReplayCandidate::indexOf(int64_t t) const
 {
-  for (size_t i = 0; i < history_.size(); ++i) {
-    if (history_[i].x.stamp_ns == t) return static_cast<int>(i);
+  const auto it = std::lower_bound(ticks_.begin(), ticks_.end(), t,
+      [](const Tick& tick, int64_t stamp) { return tick.stamp_ns < stamp; });
+  return it != ticks_.end() && it->stamp_ns == t ? static_cast<int>(it - ticks_.begin()) : -1;
+}
+
+ImuSample ReplayCandidate::heldAt(size_t index) const
+{
+  ImuSample held = base_imu_;
+  for (size_t i = 0; i <= index && i < ticks_.size(); ++i)
+    if (ticks_[i].imu_update) held = ticks_[i].current;
+  return held;
+}
+
+void ReplayCandidate::removeTick(size_t index)
+{
+  if (index >= ticks_.size()) return;
+  ticks_.erase(ticks_.begin() + index);
+  history_.erase(history_.begin() + index);
+}
+
+bool ReplayCandidate::ensureTick(int64_t stamp_ns, size_t& index, bool& inserted)
+{
+  inserted = false;
+  if (stamp_ns <= base_.x.stamp_ns) return false;
+  auto it = std::lower_bound(ticks_.begin(), ticks_.end(), stamp_ns,
+      [](const Tick& tick, int64_t stamp) { return tick.stamp_ns < stamp; });
+  index = static_cast<size_t>(it - ticks_.begin());
+  if (it != ticks_.end() && it->stamp_ns == stamp_ns) return true;
+  Tick tick;
+  tick.stamp_ns = stamp_ns;
+  tick.current = index == 0 ? base_imu_ : heldAt(index - 1);
+  ticks_.insert(it, std::move(tick));
+  history_.insert(history_.begin() + index, Estimate{});
+  inserted = true;
+  if (!rebuildFrom(index)) {
+    removeTick(index);
+    return false;
   }
-  return -1;
+  return true;
 }
 
 bool ReplayCandidate::at(int64_t t, Estimate& out) const
 {
   int i = indexOf(t);
-  if (i < 0) return false;
-  out = history_[i];
+  if (i >= 0) {
+    out = history_[i];
+    return true;
+  }
+  if (t < base_.x.stamp_ns) return false;
+  const auto it = std::lower_bound(ticks_.begin(), ticks_.end(), t,
+      [](const Tick& tick, int64_t stamp) { return tick.stamp_ns < stamp; });
+  const size_t before = static_cast<size_t>(it - ticks_.begin());
+  out = before == 0 ? base_ : history_[before - 1];
+  const ImuSample held = before == 0 ? base_imu_ : heldAt(before - 1);
+  const double dt = (t - out.x.stamp_ns) * 1e-9;
+  if (dt < 0. || (held.stamp_ns > 0 && t - held.stamp_ns >
+      static_cast<int64_t>(2e9 * noise_.max_interval_s)) || !propagate(out, held, dt, noise_))
+    return false;
   return true;
 }
 
 bool ReplayCandidate::advance(const ImuSample& held, const ImuSample& current_imu)
 {
   const auto start = Clock::now();
-  const double dt = (current_imu.stamp_ns - history_.back().x.stamp_ns) * 1e-9;
-  if (current_imu.stamp_ns <= history_.back().x.stamp_ns ||
-      current_imu.stamp_ns - held.stamp_ns > static_cast<int64_t>(2e9 * noise_.max_interval_s)) return false;
-  Estimate e = current();
-  if (!propagate(e, held, dt, noise_) || e.x.stamp_ns != current_imu.stamp_ns) return false;
-  ticks_.push_back({current_imu.stamp_ns, held, current_imu, {}, {}});
-  history_.push_back(e);
+  if (base_imu_.stamp_ns == 0) base_imu_ = held;
+  if (current_imu.stamp_ns <= base_.x.stamp_ns) return false;
+  auto it = std::lower_bound(ticks_.begin(), ticks_.end(), current_imu.stamp_ns,
+      [](const Tick& tick, int64_t stamp) { return tick.stamp_ns < stamp; });
+  const size_t index = static_cast<size_t>(it - ticks_.begin());
+  const bool inserted = it == ticks_.end() || it->stamp_ns != current_imu.stamp_ns;
+  if (inserted) {
+    Tick tick;
+    tick.stamp_ns = current_imu.stamp_ns;
+    tick.imu_update = true;
+    tick.current = current_imu;
+    ticks_.insert(it, std::move(tick));
+    history_.insert(history_.begin() + index, Estimate{});
+  } else {
+    ticks_[index].imu_update = true;
+    ticks_[index].current = current_imu;
+  }
+  if (!rebuildFrom(index)) {
+    if (inserted) removeTick(index);
+    return false;
+  }
   cost_.peak_snapshot_bytes = std::max(cost_.peak_snapshot_bytes,
                                         history_.size() * sizeof(Estimate));
   const auto duration = elapsed(start);
@@ -250,23 +315,49 @@ bool ReplayCandidate::advance(const ImuSample& held, const ImuSample& current_im
 
 bool ReplayCandidate::updateWheel(const WheelVelocityMeasurement& z)
 {
-  Estimate e = current();
-  if (!wheel_.valid(e.x, ticks_.back().current.omega, z)) return false;
-  if (!josephUpdate(e, wheel_.linearize(e.x, ticks_.back().current.omega, z)).accepted) return false;
-  ticks_.back().wheel.push_back(z);
-  history_.back() = e;
+  size_t index = 0;
+  bool inserted = false;
+  if (!ensureTick(z.stamp_ns, index, inserted)) return false;
+  const ImuSample held = heldAt(index);
+  Estimate probe = history_[index];
+  if (!wheel_.valid(probe.x, held.omega, z) ||
+      !josephUpdate(probe, wheel_.linearize(probe.x, held.omega, z)).accepted) {
+    if (inserted) removeTick(index);
+    return false;
+  }
+  ticks_[index].wheel.push_back(z);
+  if (!rebuildFrom(index)) {
+    ticks_[index].wheel.pop_back();
+    if (inserted) removeTick(index);
+    return false;
+  }
   ++cost_.operations;
   return true;
 }
 
 bool ReplayCandidate::updateOptical(const OpticalVelocityMeasurement& z)
 {
-  Estimate e = current();
-  if (!optical_.valid(z)) return false;
-  auto o = optical_.linearize(e.x, ticks_.back().current.omega, z);
-  if (o.residual.cwiseAbs().maxCoeff() > 5. || !josephUpdate(e, o).accepted) return false;
-  ticks_.back().optical.push_back(z);
-  history_.back() = e;
+  size_t index = 0;
+  bool inserted = false;
+  if (!ensureTick(z.stamp_ns, index, inserted)) return false;
+  const ImuSample held = heldAt(index);
+  Estimate probe = history_[index];
+  if (!optical_.valid(z)) {
+    if (inserted) removeTick(index);
+    return false;
+  }
+  auto observation = optical_.linearize(probe.x, held.omega, z);
+  if (observation.residual.cwiseAbs().maxCoeff() > 5. ||
+      !josephUpdate(probe, observation).accepted) {
+    if (inserted) removeTick(index);
+    return false;
+  }
+  ticks_[index].optical.push_back(z);
+  if (!rebuildFrom(index)) {
+    ticks_[index].optical.pop_back();
+    if (inserted) removeTick(index);
+    return false;
+  }
   ++cost_.operations;
   return true;
 }
@@ -278,10 +369,19 @@ bool ReplayCandidate::schedule(const PoseFactor& f)
     (void)id;
     if (prior.header_ns == f.header_ns) return false;
   }
-  Estimate probe;
-  if (!at(f.header_ns, probe) || !lidar_.physicalGate(probe.x, f.z)) return false;
+  size_t index = 0;
+  bool inserted = false;
+  if (!ensureTick(f.header_ns, index, inserted)) return false;
+  Estimate probe = history_[index];
+  if (!lidar_.physicalGate(probe.x, f.z)) {
+    if (inserted) removeTick(index);
+    return false;
+  }
   auto gate = josephUpdate(probe, lidar_.linearize(probe.x, f.z));
-  if (!gate.accepted) return false;
+  if (!gate.accepted) {
+    if (inserted) removeTick(index);
+    return false;
+  }
   auto accepted = f;
   accepted.accepted = true;
   accepted.gate_nis = gate.nis;
@@ -289,16 +389,80 @@ bool ReplayCandidate::schedule(const PoseFactor& f)
   return true;
 }
 
+bool ReplayCandidate::rebuildFrom(size_t index, uint64_t* events)
+{
+  if (index >= ticks_.size() || history_.size() != ticks_.size()) return false;
+  std::vector<Estimate> backup(history_.begin() + index, history_.end());
+  Estimate estimate = index == 0 ? base_ : history_[index - 1];
+  ImuSample held = base_imu_;
+  for (size_t i = 0; i < index; ++i)
+    if (ticks_[i].imu_update) held = ticks_[i].current;
+  uint64_t count = 0;
+  for (size_t i = index; i < ticks_.size(); ++i) {
+    const auto& tick = ticks_[i];
+    const double dt = (tick.stamp_ns - estimate.x.stamp_ns) * 1e-9;
+    if (dt < 0. || (held.stamp_ns > 0 && tick.stamp_ns - held.stamp_ns >
+        static_cast<int64_t>(2e9 * noise_.max_interval_s)) ||
+        !propagate(estimate, held, dt, noise_)) {
+      std::copy(backup.begin(), backup.end(), history_.begin() + index);
+      return false;
+    }
+    if (tick.imu_update) held = tick.current;
+    ++count;
+    for (const auto& [id, factor] : factors_) {
+      (void)id;
+      if (factor.header_ns != tick.stamp_ns) continue;
+      for (int share = 0; share < factor.released; ++share) {
+        auto observation = lidar_.linearize(estimate.x, factor.z);
+        observation.R *= factor.shares;
+        observation.nis_limit = 0.;
+        if (!josephUpdate(estimate, observation).accepted) {
+          std::copy(backup.begin(), backup.end(), history_.begin() + index);
+          return false;
+        }
+        ++count;
+      }
+    }
+    for (const auto& z : tick.wheel) {
+      if (!wheel_.valid(estimate.x, held.omega, z) ||
+          !josephUpdate(estimate, wheel_.linearize(estimate.x, held.omega, z)).accepted) {
+        std::copy(backup.begin(), backup.end(), history_.begin() + index);
+        return false;
+      }
+      ++count;
+    }
+    for (const auto& z : tick.optical) {
+      if (!optical_.valid(z)) {
+        std::copy(backup.begin(), backup.end(), history_.begin() + index);
+        return false;
+      }
+      auto observation = optical_.linearize(estimate.x, held.omega, z);
+      if (observation.residual.cwiseAbs().maxCoeff() > 5. ||
+          !josephUpdate(estimate, observation).accepted) {
+        std::copy(backup.begin(), backup.end(), history_.begin() + index);
+        return false;
+      }
+      ++count;
+    }
+    history_[i] = estimate;
+  }
+  if (events) *events = count;
+  return true;
+}
+
 bool ReplayCandidate::rebuild(std::vector<Estimate>& output, uint64_t* events) const
 {
   output.clear();
   output.push_back(base_);
+  ImuSample held = base_imu_;
   uint64_t count = 0;
   for (const auto& tick : ticks_) {
     Estimate e = output.back();
     const double dt = (tick.stamp_ns - e.x.stamp_ns) * 1e-9;
-    if (tick.stamp_ns - tick.held.stamp_ns > static_cast<int64_t>(2e9 * noise_.max_interval_s) ||
-        !propagate(e, tick.held, dt, noise_)) return false;
+    if (dt < 0. || (held.stamp_ns > 0 && tick.stamp_ns - held.stamp_ns >
+        static_cast<int64_t>(2e9 * noise_.max_interval_s)) ||
+        !propagate(e, held, dt, noise_)) return false;
+    if (tick.imu_update) held = tick.current;
     ++count;
     // All released shares refer to the unchanged physical Header; none is
     // rewritten as a measurement of the later current state.
@@ -314,13 +478,13 @@ bool ReplayCandidate::rebuild(std::vector<Estimate>& output, uint64_t* events) c
       }
     }
     for (const auto& z : tick.wheel) {
-      if (!wheel_.valid(e.x, tick.current.omega, z) ||
-          !josephUpdate(e, wheel_.linearize(e.x, tick.current.omega, z)).accepted) return false;
+      if (!wheel_.valid(e.x, held.omega, z) ||
+          !josephUpdate(e, wheel_.linearize(e.x, held.omega, z)).accepted) return false;
       ++count;
     }
     for (const auto& z : tick.optical) {
       if (!optical_.valid(z)) return false;
-      auto o = optical_.linearize(e.x, tick.current.omega, z);
+      auto o = optical_.linearize(e.x, held.omega, z);
       if (o.residual.cwiseAbs().maxCoeff() > 5. || !josephUpdate(e, o).accepted) return false;
       ++count;
     }
@@ -334,17 +498,17 @@ bool ReplayCandidate::release(uint64_t id)
 {
   auto it = factors_.find(id);
   if (it == factors_.end() || it->second.released >= it->second.shares) return false;
+  const int index = indexOf(it->second.header_ns);
+  if (index < 0) return false;
   ++it->second.released;
   const auto start = Clock::now();
-  std::vector<Estimate> rebuilt;
   uint64_t events = 0;
-  if (!rebuild(rebuilt, &events)) {
+  if (!rebuildFrom(static_cast<size_t>(index), &events)) {
     --it->second.released; // no checkpoint, progress or history was committed
     return false;
   }
   cost_.peak_snapshot_bytes = std::max(cost_.peak_snapshot_bytes,
-                                        (history_.size() + rebuilt.size()) * sizeof(Estimate));
-  history_.swap(rebuilt);
+                                        history_.size() * sizeof(Estimate));
   const auto duration = elapsed(start);
   cost_.replay_ns += duration;
   cost_.replay_samples_ns.push_back(duration);

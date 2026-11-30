@@ -40,7 +40,9 @@ struct Cost {
 // E: one full 15D clone for every retained Header, with all cross blocks.
 class CloneCandidate {
 public:
-  CloneCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d imu_in_base);
+  CloneCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d imu_in_base,
+      Eigen::Vector3d optical_in_imu = Eigen::Vector3d::Zero(),
+      Eigen::Matrix3d R_imu_optical = Eigen::Matrix3d::Identity());
   bool advance(const ImuSample& held, int64_t next_ns);
   bool updateWheel(const ImuSample& current_imu, const WheelVelocityMeasurement& z);
   bool updateOptical(const ImuSample& current_imu, const OpticalVelocityMeasurement& z);
@@ -71,7 +73,10 @@ private:
 // replays the suffix from a committed checkpoint. A physical ID is gated once.
 class ReplayCandidate {
 public:
-  ReplayCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d imu_in_base);
+  ReplayCandidate(Estimate initial, ImuNoise noise, Eigen::Vector3d imu_in_base,
+      Eigen::Vector3d optical_in_imu = Eigen::Vector3d::Zero(),
+      Eigen::Matrix3d R_imu_optical = Eigen::Matrix3d::Identity(),
+      ImuSample held = ImuSample{});
   bool advance(const ImuSample& held, const ImuSample& current);
   bool updateWheel(const WheelVelocityMeasurement& z);
   bool updateOptical(const OpticalVelocityMeasurement& z);
@@ -80,23 +85,28 @@ public:
   bool pruneBefore(int64_t stamp_ns);
   bool malformedShareRejectedForTest(uint64_t id);
   bool at(int64_t stamp_ns, Estimate& out) const;
-  Estimate current() const { return history_.back(); }
+  Estimate current() const { return history_.empty() ? base_ : history_.back(); }
   const Cost& cost() const { return cost_; }
   const std::map<uint64_t, PoseFactor>& factors() const { return factors_; }
-  size_t snapshots() const { return history_.size(); }
+  size_t snapshots() const { return history_.size() + 1; }
 private:
   struct Tick {
     int64_t stamp_ns = 0;
-    ImuSample held;
+    bool imu_update = false;
     ImuSample current;
     std::vector<WheelVelocityMeasurement> wheel;
     std::vector<OpticalVelocityMeasurement> optical;
   };
   bool rebuild(std::vector<Estimate>& output, uint64_t* events) const;
+  bool rebuildFrom(size_t index, uint64_t* events = nullptr);
+  bool ensureTick(int64_t stamp_ns, size_t& index, bool& inserted);
+  void removeTick(size_t index);
+  ImuSample heldAt(size_t index) const;
   int indexOf(int64_t stamp_ns) const;
   Estimate base_;
   std::vector<Tick> ticks_;
   std::vector<Estimate> history_;
+  ImuSample base_imu_;
   ImuNoise noise_;
   LidarPoseObservation lidar_;
   WheelVelocityObservation wheel_;

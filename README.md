@@ -111,6 +111,15 @@ by about 0.5 m/s P95; temporal correlation and covariance still prevent direct
 use as repeated independent ESKF observations. See
 `research/i6_9c_loop10/i7g/I7G_REAL_DATA_RESULTS.md` for the archive path,
 full metrics, validity limits, and reproduction instructions.
+I7-H fixes the incomplete `bfe4023` candidate source set and the A/F trajectory
+selection bug, then reevaluates continuity at a common `base_link` reference.
+The corrected A lateral-step P95 is 3.286 mm versus 0.533 mm for the separate
+original-EKF reference window; position/velocity residual and same-Header NDT
+corrections show that real `vy` and reference-point mismatch do not explain the
+remaining gap. The velocity-chain audit also records that the compatibility
+Twist republishes selected raw speed while formal Odometry contains posterior
+15D velocity, and Observer currently mixes Odometry `vx` with compatibility
+`vy`. See `research/i6_9c_loop10/i7h/I7H_METRICS_AND_VELOCITY_AUDIT.md`.
 
 ## Outputs and controls
 

@@ -1,5 +1,14 @@
 # I7-G real-data validation (2026-11-30)
 
+> **I7-H correction:** the original trajectory analyzer selected the `F_*`
+> columns even for the row labelled A, evaluated IMU-origin positions, and read
+> the replay CSV after default six-digit formatting. Repository commit
+> `bfe4023` also omitted required `ReplayCandidate` declarations and
+> implementations. The causal capture remains valid, but the continuity values
+> in this historical report are superseded by
+> `../i7h/I7H_METRICS_AND_VELOCITY_AUDIT.md`. Corrected A `base_link` lateral
+> step P95 is 3.286 mm; F2/F3/F5 are 3.079/3.022/2.979 mm.
+
 ## Corrected experiment and verdict
 
 The earlier 25 s cold-start slice at bag offset 920 s is superseded. It did not establish a valid initialized 15D tracking state and its all-gated LiDAR result is not used to judge F2/F3/F5.
