@@ -18,6 +18,11 @@ add_library(eskf_core
   src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp src/output_predictor.cpp)
 target_include_directories(eskf_core PUBLIC include)
 target_link_libraries(eskf_core Eigen3::Eigen)
+# I8-A research candidate links the production math/replay library, but the
+# production node never links or instantiates this optional fusion route.
+add_library(eskf_periodic_candidate src/periodic_fusion_candidate.cpp)
+target_include_directories(eskf_periodic_candidate PUBLIC include)
+target_link_libraries(eskf_periodic_candidate PUBLIC eskf_core Eigen3::Eigen)
 add_library(eskf_ros
   src/adapters/sensor_adapter.cpp src/adapters/imu_adapter.cpp src/adapters/gnss_adapter.cpp
   src/adapters/lidar_pose_adapter.cpp src/adapters/velocity_adapter.cpp src/adapters/extrinsics_manager.cpp
@@ -31,6 +36,7 @@ add_executable(eskf_node src/main.cpp)
 target_link_libraries(eskf_node eskf_ros)
 ament_target_dependencies(eskf_node rclcpp)
 install(TARGETS eskf_core eskf_ros DESTINATION lib)
+install(TARGETS eskf_periodic_candidate DESTINATION lib)
 install(TARGETS eskf_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
@@ -41,5 +47,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_adapters test/test_adapters.cpp)
   target_link_libraries(test_adapters eskf_ros Eigen3::Eigen)
   ament_target_dependencies(test_adapters sensor_msgs geometry_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs)
+  ament_add_gtest(test_periodic_candidate test/test_periodic_candidate.cpp)
+  target_link_libraries(test_periodic_candidate eskf_periodic_candidate Eigen3::Eigen)
 endif()
 ament_package()

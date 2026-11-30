@@ -2,7 +2,9 @@
 
 #include <deque>
 #include <unordered_set>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
@@ -21,11 +23,21 @@ using EventData = std::variant<ImuSample,
 
 struct SensorEvent
 {
+  SensorEvent() = default;
+  SensorEvent(int64_t stamp, uint64_t event_id, EventData payload)
+      : stamp_ns(stamp), id(event_id), data(std::move(payload)) {}
   /// Sensor Header time (nanoseconds) used for sorting; never callback arrival time.
   int64_t stamp_ns = 0;
   /// Producer-local event identity; a header/source pair also guards duplicates.
   uint64_t id = 0;
   EventData data;
+  /// Candidate-only virtual update metadata. Defaults preserve event-mode A.
+  /// A virtual event is stamped at its update tick; this retains the source Header.
+  int64_t physical_origin_stamp_ns = 0;
+  double covariance_scale = 1.0;
+  /// Optional measured diagonal, before age scaling; empty keeps model R.
+  std::vector<double> covariance_diagonal;
+  bool clip_residual = false;
 };
 
 struct ReplayResult

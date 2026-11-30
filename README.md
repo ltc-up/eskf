@@ -444,3 +444,13 @@ fusion or output routing. Its existing exploratory comparison lacks raw
 independent sensor channels and independent localization truth; see the
 [report](research/i6_9c_loop10/i7i_far_lio/REPORT.md) before interpreting the
 smoothness numbers.
+
+### I8-A periodic fusion candidate
+
+The optional `eskf_periodic_candidate` library reuses the existing 15D ESKF
+propagation, sensor observation models and DelayedReplay for an isolated 100 Hz
+cached-observation route. The production node does not link it. See the
+[design and audit notes](research/i6_9c_loop10/i8a_periodic_fusion/DESIGN.md)
+for its time and covariance semantics, reference implementation differences,
+known correlated-observation risk and deferred tests. I8-A is a source and
+Release-build checkpoint, not algorithm validation.

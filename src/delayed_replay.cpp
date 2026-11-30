@@ -132,6 +132,39 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     }
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
   }
+  if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
+    reason = "INVALID_VIRTUAL_R_SCALE";
+    return true;
+  }
+  if (!e.covariance_diagonal.empty()) {
+    if (e.covariance_diagonal.size() != static_cast<size_t>(o.residual.size())) {
+      reason = "INVALID_VIRTUAL_R_DIMENSION";
+      return true;
+    }
+    for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
+      const double variance = e.covariance_diagonal[static_cast<size_t>(i)];
+      if (!(variance > 0.0) || !std::isfinite(variance)) {
+        reason = "INVALID_VIRTUAL_R";
+        return true;
+      }
+      o.R(i, i) = std::max(o.R(i, i), variance);
+    }
+  }
+  o.R *= e.covariance_scale;
+  if (e.clip_residual) {
+    // FAR-LIO-style box residual clipping is opt-in. The original physical
+    // validity checks above still precede this statistical update.
+    if (o.source == "LIDAR") {
+      const double bounds[6] = {5.0, 1.0, 4.0, 0.3, 0.3, 0.3};
+      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
+        o.residual[i] = std::clamp(o.residual[i], -bounds[i], bounds[i]);
+      }
+    } else {
+      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
+        o.residual[i] = std::clamp(o.residual[i], -2.0, 2.0);
+      }
+    }
+  }
   auto r = josephUpdate(s.estimate, o);
   if (update) {
     *update = r;

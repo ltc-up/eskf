@@ -1,0 +1,89 @@
+#pragma once
+
+#include <array>
+#include <optional>
+
+#include "eskf_localizer/delayed_replay.hpp"
+
+namespace eskf_localizer {
+
+/** Research-only 100 Hz fusion route. Never connected to production publishers. */
+class PeriodicFusionCandidate
+{
+public:
+  struct Config
+  {
+    int64_t period_ns = 10000000;
+    int64_t maximum_observation_age_ns = 1000000000;
+    double age_covariance_gain_per_s = 10.0;
+  };
+  struct TickResult
+  {
+    bool advanced = false;
+    Estimate posterior;
+    int64_t output_stamp_ns = 0;
+    Eigen::Vector3d p_base_map = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d R_base_map = Eigen::Matrix3d::Identity();
+    Eigen::Vector3d v_base_map = Eigen::Vector3d::Zero();
+    Eigen::Vector3d omega_body = Eigen::Vector3d::Zero();
+    /// Jacobian-projected 15D state uncertainty; excludes IMU sample noise.
+    Eigen::Matrix<double, 6, 6> pose_covariance_base = Eigen::Matrix<double, 6, 6>::Zero();
+    Eigen::Matrix3d velocity_covariance_base_map = Eigen::Matrix3d::Zero();
+    int64_t newest_lidar_origin_ns = 0;
+    size_t virtual_submissions = 0;
+    size_t accepted_updates = 0;
+  };
+
+  PeriodicFusionCandidate(const Estimate& initial, const ImuSample& held,
+                          const ImuNoise& noise, const Eigen::Vector3d& imu_in_base,
+                          const Eigen::Vector3d& gnss_in_imu,
+                          const Eigen::Vector3d& optical_in_imu,
+                          const Eigen::Matrix3d& R_imu_optical,
+                          Config config);
+  PeriodicFusionCandidate(const Estimate& initial, const ImuSample& held,
+                          const ImuNoise& noise, const Eigen::Vector3d& imu_in_base,
+                          const Eigen::Vector3d& gnss_in_imu,
+                          const Eigen::Vector3d& optical_in_imu,
+                          const Eigen::Matrix3d& R_imu_optical);
+
+  /// Original IMU Header and sample are always ingested; no periodic fake IMU.
+  ReplayResult ingestImu(const ImuSample& sample);
+  /// GNSS retains original Header and existing mode/region decision upstream.
+  ReplayResult ingestGnss(const GnssMeasurement& measurement);
+  /// Cache a physical matched pose; its Header remains available in each virtual update.
+  bool cacheLidar(const LidarPoseMeasurement& pose,
+                  const std::array<double, 6>& variance);
+  bool cacheOptical(const OpticalVelocityMeasurement& velocity);
+  bool cacheWheel(const WheelVelocityMeasurement& velocity);
+  /// Caller supplies a newly validated epoch after relocation or a real IMU gap.
+  void reset(const Estimate& initial, const ImuSample& held);
+  /// Tick only when the real IMU frontier already covers this instant.
+  TickResult tick(int64_t stamp_ns);
+  Estimate current() const { return replay_.current(); }
+  bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }
+
+private:
+  struct LidarCache
+  {
+    LidarPoseMeasurement pose;
+    std::array<double, 6> variance{};
+  };
+  bool statesFor(int64_t origin_ns, int64_t tick_ns,
+                 Estimate& origin, Estimate& tick,
+                 ImuSample& origin_imu, ImuSample& tick_imu) const;
+  uint64_t nextId() { return next_id_++; }
+  Config config_;
+  DelayedReplay replay_;
+  Eigen::Vector3d imu_in_base_;
+  OpticalVelocityObservation optical_model_;
+  WheelVelocityObservation wheel_model_;
+  std::optional<LidarCache> lidar_;
+  std::optional<OpticalVelocityMeasurement> optical_;
+  std::optional<WheelVelocityMeasurement> wheel_;
+  std::array<double, 6> adaptive_pose_variance_{};
+  uint64_t next_id_ = 1;
+  int64_t last_tick_ns_ = 0;
+  int64_t last_physical_lidar_ns_ = 0;
+};
+
+} // namespace eskf_localizer
