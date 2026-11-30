@@ -33,6 +33,46 @@ struct CsvRow
   int64_t i(const std::string& key) const { return std::stoll(fields.at(index.at(key))); }
   std::string s(const std::string& key) const { return fields.at(index.at(key)); }
 };
+struct TimeWindow
+{
+  int64_t begin_ns = 0;
+  int64_t end_ns = 0;
+  double begin_s = 0.;
+  double end_s = 0.;
+};
+std::vector<TimeWindow> parseWindows(const std::string& value, int64_t origin_ns)
+{
+  std::vector<TimeWindow> result;
+  for (const auto& token : split(value)) {
+    const auto colon = token.find(':');
+    if (colon == std::string::npos) throw std::runtime_error("window requires START:END");
+    const double begin = std::stod(token.substr(0, colon));
+    const double end = std::stod(token.substr(colon + 1));
+    if (!(begin >= 0.) || !(end > begin)) throw std::runtime_error("invalid evaluation window");
+    result.push_back({origin_ns + static_cast<int64_t>(begin * 1e9),
+                      origin_ns + static_cast<int64_t>(end * 1e9), begin, end});
+  }
+  std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+    return a.begin_ns < b.begin_ns;
+  });
+  for (size_t i = 1; i < result.size(); ++i)
+    if (result[i].begin_ns < result[i - 1].end_ns)
+      throw std::runtime_error("evaluation windows must not overlap");
+  return result;
+}
+bool inWindows(int64_t stamp_ns, const std::vector<TimeWindow>& windows)
+{
+  if (windows.empty()) return true;
+  return std::any_of(windows.begin(), windows.end(), [stamp_ns](const auto& w) {
+    return stamp_ns >= w.begin_ns && stamp_ns < w.end_ns;
+  });
+}
+bool inDiagnosticWindows(int64_t physical_ns, int64_t virtual_ns,
+                         const std::vector<TimeWindow>& windows)
+{
+  return windows.empty() || inWindows(physical_ns, windows) ||
+         inWindows(virtual_ns, windows);
+}
 std::map<std::string, size_t> columns(const std::string& header)
 {
   std::map<std::string, size_t> result;
@@ -177,10 +217,12 @@ struct F5
   std::map<uint64_t, int64_t> pending;
   size_t released = 0, rejected = 0;
   size_t imu_refusals = 0;
+  size_t speed_refusals = 0;
   explicit F5(const Estimate& seed, const ImuSample& imu, const ImuNoise& noise,
               const Eigen::Vector3d& lever, const Eigen::Vector3d& optical)
       : filter(seed, noise, lever, optical, Eigen::Matrix3d::Identity(), imu), held(imu) {}
-  void release(int64_t frontier, std::ostream& diag)
+  void release(int64_t frontier, std::ostream& diag,
+               const std::vector<TimeWindow>& windows)
   {
     for (auto it = pending.begin(); it != pending.end();) {
       if (frontier < it->second) { ++it; continue; }
@@ -213,7 +255,9 @@ struct F5
             result.update.measurement_covariance(n, n) = base_r * factor->second.shares;
           }
         }
-        writeDiag(diag, "F5", "share", id, "LIDAR",
+        if (inDiagnosticWindows(factor == filter.factors().end() ? 0 : factor->second.header_ns,
+                                before.x.stamp_ns, windows))
+          writeDiag(diag, "F5", "share", id, "LIDAR",
                   factor == filter.factors().end() ? 0 : factor->second.header_ns,
                   before.x.stamp_ns, result,
                   filter.cost().replay_samples_ns.empty() ? 0 :
@@ -234,29 +278,43 @@ struct F5
 
 int main(int argc, char** argv) try
 {
-  if (argc < 4 || argc > 6) {
+  if (argc < 4) {
     std::cerr << "usage: i8a3_replay TRACE_CSV SEED_OR_CHECKPOINTS_CSV OUT_PREFIX "
-                 "[--duration-s=10] [--modes=A,F5,periodic_single,periodic_far_reference,"
-                 "periodic_bounded,periodic_bounded_raw_hf_speed] [--checkpoint-ns=HEADER_NS]\n";
+                 "[--duration-s=10] [--wall-timeout-s=3600] [--windows=START:END,...] "
+                 "[--modes=A,F5,periodic_single,periodic_far_reference,"
+                 "periodic_bounded,periodic_bounded_raw_hf_speed] [--checkpoint-ns=HEADER_NS]\n"
+                 "window times are seconds after the selected seed Header; omitted means all output\n";
     return 2;
   }
   double duration_s = 10.;
+  double wall_timeout_s = 3600.;
+  std::string window_arg;
   int64_t checkpoint_ns = 0;
   std::set<std::string> modes{"A", "F5", "periodic_single", "periodic_far_reference",
       "periodic_bounded", "periodic_bounded_raw_hf_speed"};
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg.rfind("--duration-s=", 0) == 0) duration_s = std::stod(arg.substr(13));
+    else if (arg.rfind("--wall-timeout-s=", 0) == 0)
+      wall_timeout_s = std::stod(arg.substr(17));
+    else if (arg.rfind("--windows=", 0) == 0) window_arg = arg.substr(10);
     else if (arg.rfind("--modes=", 0) == 0) modes = parseModes(arg.substr(8));
     else if (arg.rfind("--checkpoint-ns=", 0) == 0)
       checkpoint_ns = std::stoll(arg.substr(16));
     else throw std::runtime_error("unknown option " + arg);
   }
-  if (!(duration_s > 0.) || duration_s > 120.)
-    throw std::runtime_error("duration must be in (0,120] seconds");
+  if (!(duration_s > 0.) || duration_s > 1200.)
+    throw std::runtime_error("duration must be in (0,1200] seconds");
+  if (!(wall_timeout_s > 0.) || wall_timeout_s > 7200.)
+    throw std::runtime_error("wall timeout must be in (0,7200] seconds");
 
   ImuSample held;
   const Estimate seed = loadSeed(argv[2], held, checkpoint_ns);
+  const auto windows = window_arg.empty() ? std::vector<TimeWindow>{} :
+      parseWindows(window_arg, seed.x.stamp_ns);
+  for (const auto& window : windows)
+    if (window.end_s > duration_s)
+      throw std::runtime_error("evaluation window extends beyond --duration-s");
   if (checkpoint_ns > 0)
     std::cerr << "selected TRACKING checkpoint ns=" << seed.x.stamp_ns << '\n';
   const Eigen::Vector3d imu_in_base(1.465, 0.172, 0.0403);
@@ -297,14 +355,16 @@ int main(int argc, char** argv) try
   const std::string prefix = argv[3];
   std::ofstream states(prefix + ".states.csv"), diagnostics(prefix + ".diagnostics.csv"),
                 summary(prefix + ".summary.csv");
-  if (!trace || !states || !diagnostics || !summary)
+  std::ofstream reconstruction(prefix + ".reconstruction.csv");
+  if (!trace || !states || !diagnostics || !summary || !reconstruction)
     throw std::runtime_error("cannot open trace or output files");
   std::string header, line;
   if (!std::getline(trace, header)) throw std::runtime_error("missing trace header");
   const auto index = columns(header);
   states << std::setprecision(17); diagnostics << std::setprecision(17);
-  summary << std::setprecision(17);
+  summary << std::setprecision(17); reconstruction << std::setprecision(17);
   writeStateHeader(states); writeDiagHeader(diagnostics);
+  reconstruction << "metric,value\n";
   summary << "mode,rows,accepted_mismatch,fused_mismatch,max_state_position_error_m,"
         "max_state_velocity_error_mps,imu_refusals,raw_velocity_refusals,"
         "cache_drops,updates_attempted,"
@@ -313,6 +373,9 @@ int main(int argc, char** argv) try
   uint64_t rows = 0, accepted_mismatch = 0, fused_mismatch = 0;
   uint64_t a_updates = 0, a_accepted_updates = 0;
   double max_position_error = 0., max_velocity_error = 0.;
+  double max_attitude_error = 0., max_gyro_bias_error = 0., max_accel_bias_error = 0.;
+  double max_covariance_abs_error = 0.;
+  uint64_t covariance_rows_compared = 0;
   int64_t end_ns = seed.x.stamp_ns + static_cast<int64_t>(duration_s * 1e9);
   int64_t next_a_tick = ((seed.x.stamp_ns / 10000000LL) + 1) * 10000000LL;
   int64_t next_f_tick = next_a_tick;
@@ -326,7 +389,32 @@ int main(int argc, char** argv) try
     return correction;
   };
 
+  std::ifstream covariance(std::string(argv[1]) + ".covariance.csv");
+  std::string covariance_header, covariance_line;
+  std::map<std::string, size_t> covariance_index;
+  bool have_covariance = static_cast<bool>(covariance) &&
+                         static_cast<bool>(std::getline(covariance, covariance_header));
+  if (have_covariance) covariance_index = columns(covariance_header);
+  std::unique_ptr<CsvRow> covariance_row;
+  auto advanceCovariance = [&]() {
+    covariance_row.reset();
+    while (std::getline(covariance, covariance_line)) {
+      if (covariance_line.empty()) continue;
+      covariance_row = std::make_unique<CsvRow>(CsvRow{covariance_index,
+                                                        split(covariance_line)});
+      return;
+    }
+  };
+  if (have_covariance) advanceCovariance();
+  const auto wall_start = Clock::now();
+  uint64_t next_progress = 50000;
+  bool timed_out = false;
+
   while (std::getline(trace, line)) {
+    if (std::chrono::duration<double>(Clock::now() - wall_start).count() >= wall_timeout_s) {
+      timed_out = true;
+      break;
+    }
     if (line.empty()) continue;
     CsvRow row{index, split(line)};
     const int64_t stamp = row.i("event_stamp_ns");
@@ -373,6 +461,26 @@ int main(int argc, char** argv) try
         (after_a.x.p - Eigen::Vector3d(row.d("px"), row.d("py"), row.d("pz"))).norm());
     max_velocity_error = std::max(max_velocity_error,
         (after_a.x.v - Eigen::Vector3d(row.d("vx"), row.d("vy"), row.d("vz"))).norm());
+    const Eigen::Quaterniond trace_q(row.d("qw"), row.d("qx"), row.d("qy"), row.d("qz"));
+    max_attitude_error = std::max(max_attitude_error,
+        so3Log(trace_q.normalized().toRotationMatrix().transpose() * after_a.x.R).norm());
+    max_gyro_bias_error = std::max(max_gyro_bias_error,
+        (after_a.x.bg - Eigen::Vector3d(row.d("bgx"), row.d("bgy"), row.d("bgz"))).norm());
+    max_accel_bias_error = std::max(max_accel_bias_error,
+        (after_a.x.ba - Eigen::Vector3d(row.d("bax"), row.d("bay"), row.d("baz"))).norm());
+    if (have_covariance) {
+      const int64_t event_row = row.i("row");
+      while (covariance_row && covariance_row->i("event_row") < event_row) advanceCovariance();
+      if (covariance_row && covariance_row->i("event_row") == event_row) {
+        double error = 0.;
+        for (int n = 0; n < 225; ++n)
+          error = std::max(error, std::abs(after_a.P(n / 15, n % 15) -
+                                           covariance_row->d("P" + std::to_string(n))));
+        max_covariance_abs_error = std::max(max_covariance_abs_error, error);
+        ++covariance_rows_compared;
+        advanceCovariance();
+      }
+    }
     Eigen::Matrix<double, 15, 1> a_correction = Eigen::Matrix<double, 15, 1>::Zero();
     a_correction.segment<3>(0) = after_a.x.p - before_a.x.p;
     a_correction.segment<3>(3) = after_a.x.v - before_a.x.v;
@@ -381,7 +489,7 @@ int main(int argc, char** argv) try
     a_correction.segment<3>(12) = after_a.x.ba - before_a.x.ba;
     const Eigen::Matrix<double, 15, 1> a_p_before = before_a.P.diagonal();
     const Eigen::Matrix<double, 15, 1> a_p_after = after_a.P.diagonal();
-    if (modes.count("A"))
+    if (modes.count("A") && inDiagnosticWindows(stamp, reported_frontier, windows))
       writeDiag(diagnostics, "A", "physical", id, row.s("source"), stamp, stamp,
           a_result, a_ns, &a_correction, &a_p_before, &a_p_after,
           a_result.update.accepted ? 1U : 0U,
@@ -396,8 +504,12 @@ int main(int argc, char** argv) try
       }
       for (auto& candidate : candidates) {
         const ReplayResult result = candidate.filter->ingestImu(z);
-        if (!result.accepted) { ++candidate.imu_refusals; writeDiag(diagnostics, candidate.name, "input", id,
-              "IMU", stamp, stamp, result, 0); }
+        if (!result.accepted) {
+          ++candidate.imu_refusals;
+          if (inDiagnosticWindows(stamp, reported_frontier, windows))
+            writeDiag(diagnostics, candidate.name, "input", id,
+                      "IMU", stamp, stamp, result, 0);
+        }
       }
     } else if (type == 1) {
       const auto& z = std::get<LidarPoseMeasurement>(payload);
@@ -411,13 +523,30 @@ int main(int argc, char** argv) try
           0.00030461741978670857, 0.00030461741978670857, 0.00030461741978670857};
       for (auto& candidate : candidates) {
         const bool cached = candidate.filter->cacheLidar(z, variance);
-        if (!cached) { ++candidate.cache_drops; writeDiag(diagnostics,
-            candidate.name, "cache", id, "LIDAR", stamp, stamp,
-            {false, "INVALID_OR_DUPLICATE_PHYSICAL_HEADER", 0, {}}, 0); }
+        if (!cached) {
+          ++candidate.cache_drops;
+          if (inDiagnosticWindows(stamp, reported_frontier, windows))
+            writeDiag(diagnostics, candidate.name, "cache", id, "LIDAR", stamp, stamp,
+                {false, "INVALID_OR_DUPLICATE_PHYSICAL_HEADER", 0, {}}, 0);
+        }
       }
     } else if (type == 3) {
       const auto& z = std::get<OpticalVelocityMeasurement>(payload);
-      if (modes.count("F5")) (void)f5.filter.updateOptical(z);
+      if (modes.count("F5")) {
+        const Estimate before = f5.filter.current();
+        const bool accepted = f5.filter.updateOptical(z);
+        const Estimate after = f5.filter.current();
+        if (!accepted) ++f5.speed_refusals;
+        ReplayResult result; result.accepted = accepted; result.update.accepted = accepted;
+        result.reason = accepted ? "F5_RAW_HEADER_SPEED_ACCEPTED" :
+            "F5_RAW_HEADER_SPEED_REFUSED";
+        const auto correction = stateCorrection(before, after);
+        const Eigen::Matrix<double, 15, 1> pb = before.P.diagonal(), pa = after.P.diagonal();
+        if (inDiagnosticWindows(stamp, reported_frontier, windows))
+          writeDiag(diagnostics, "F5", "input", id, "KISTLER", stamp, stamp,
+                    result, 0, &correction, &pb, &pa, accepted ? 1U : 0U,
+                    accepted ? 1.0 : 0.0);
+      }
       for (auto& candidate : candidates) {
         const Estimate before = candidate.filter->current();
         const auto start = Clock::now();
@@ -440,14 +569,29 @@ int main(int argc, char** argv) try
             std::chrono::nanoseconds>(Clock::now() - start).count());
         const auto correction = stateCorrection(before, after);
         const Eigen::Matrix<double, 15, 1> pb = before.P.diagonal(), pa = after.P.diagonal();
-        writeDiag(diagnostics, candidate.name, "input", id, "KISTLER", stamp,
-                  stamp, result, elapsed_ns, &correction, &pb, &pa,
-                  result.update.accepted ? 1U : 0U,
-                  result.update.accepted ? 1.0 : 0.0);
+        if (inDiagnosticWindows(stamp, reported_frontier, windows))
+          writeDiag(diagnostics, candidate.name, "input", id, "KISTLER", stamp,
+                    stamp, result, elapsed_ns, &correction, &pb, &pa,
+                    result.update.accepted ? 1U : 0U,
+                    result.update.accepted ? 1.0 : 0.0);
       }
     } else if (type == 4) {
       const auto& z = std::get<WheelVelocityMeasurement>(payload);
-      if (modes.count("F5")) (void)f5.filter.updateWheel(z);
+      if (modes.count("F5")) {
+        const Estimate before = f5.filter.current();
+        const bool accepted = f5.filter.updateWheel(z);
+        const Estimate after = f5.filter.current();
+        if (!accepted) ++f5.speed_refusals;
+        ReplayResult result; result.accepted = accepted; result.update.accepted = accepted;
+        result.reason = accepted ? "F5_RAW_HEADER_SPEED_ACCEPTED" :
+            "F5_RAW_HEADER_SPEED_REFUSED";
+        const auto correction = stateCorrection(before, after);
+        const Eigen::Matrix<double, 15, 1> pb = before.P.diagonal(), pa = after.P.diagonal();
+        if (inDiagnosticWindows(stamp, reported_frontier, windows))
+          writeDiag(diagnostics, "F5", "input", id, "WHEEL", stamp, stamp,
+                    result, 0, &correction, &pb, &pa, accepted ? 1U : 0U,
+                    accepted ? 1.0 : 0.0);
+      }
       for (auto& candidate : candidates) {
         const Estimate before = candidate.filter->current();
         const auto start = Clock::now();
@@ -470,30 +614,35 @@ int main(int argc, char** argv) try
             std::chrono::nanoseconds>(Clock::now() - start).count());
         const auto correction = stateCorrection(before, after);
         const Eigen::Matrix<double, 15, 1> pb = before.P.diagonal(), pa = after.P.diagonal();
-        writeDiag(diagnostics, candidate.name, "input", id, "WHEEL", stamp,
-                  stamp, result, elapsed_ns, &correction, &pb, &pa,
-                  result.update.accepted ? 1U : 0U,
-                  result.update.accepted ? 1.0 : 0.0);
+        if (inDiagnosticWindows(stamp, reported_frontier, windows))
+          writeDiag(diagnostics, candidate.name, "input", id, "WHEEL", stamp,
+                    stamp, result, elapsed_ns, &correction, &pb, &pa,
+                    result.update.accepted ? 1U : 0U,
+                    result.update.accepted ? 1.0 : 0.0);
       }
     }
 
     if (modes.count("F5")) {
-      f5.release(reported_frontier, diagnostics);
+      f5.release(reported_frontier, diagnostics, windows);
       while (next_f_tick <= reported_frontier) {
         Estimate sample;
         if (!f5.filter.at(next_f_tick, sample)) break;
         ImuSample sample_imu;
         Estimate a_sample;
-        if (baseline.atAfterEvents(next_f_tick, a_sample, &sample_imu))
+        if (inWindows(next_f_tick, windows) &&
+            baseline.atAfterEvents(next_f_tick, a_sample, &sample_imu))
           writeState(states, "F5", next_f_tick, reported_frontier, sample,
                      sample_imu, imu_in_base, 0, 0);
         next_f_tick += 10000000LL;
       }
+      if (reported_frontier - seed.x.stamp_ns > 500000000LL)
+        (void)f5.filter.pruneBefore(reported_frontier - 500000000LL);
     }
     if (a_result.accepted) {
       while (next_a_tick <= reported_frontier) {
         Estimate a_sample; ImuSample sample_imu;
-        if (baseline.atAfterEvents(next_a_tick, a_sample, &sample_imu))
+        if (inWindows(next_a_tick, windows) &&
+            baseline.atAfterEvents(next_a_tick, a_sample, &sample_imu))
           writeState(states, "A", next_a_tick, reported_frontier, a_sample,
                      sample_imu, imu_in_base, 0, a_ns);
         next_a_tick += 10000000LL;
@@ -515,10 +664,11 @@ int main(int argc, char** argv) try
         candidate.cache_drops += result.cache_drops.size();
         for (const auto& drop : result.cache_drops) {
           ReplayResult dropped{false, drop.reason, 0, {}};
-          writeDiag(diagnostics, candidate.name, "cache_drop", 0,
-                    drop.channel, drop.physical_header_ns, next_tick, dropped, 0);
+          if (inDiagnosticWindows(drop.physical_header_ns, next_tick, windows))
+            writeDiag(diagnostics, candidate.name, "cache_drop", 0,
+                      drop.channel, drop.physical_header_ns, next_tick, dropped, 0);
         }
-        if (modes.count(candidate.name)) {
+        if (modes.count(candidate.name) && inWindows(next_tick, windows)) {
           ImuSample candidate_imu;
           candidate_imu.stamp_ns = next_tick;
           candidate_imu.omega = result.omega_body + result.posterior.x.bg;
@@ -527,7 +677,8 @@ int main(int argc, char** argv) try
               result.accepted_updates, compute_ns);
         }
         for (const auto& d : result.update_diagnostics) {
-          writeDiag(diagnostics, candidate.name, "virtual", 0, d.channel,
+          if (inDiagnosticWindows(d.physical_header_ns, d.virtual_header_ns, windows))
+            writeDiag(diagnostics, candidate.name, "virtual", 0, d.channel,
               d.physical_header_ns, d.virtual_header_ns, d.replay, d.compute_ns,
               &d.correction, &d.P_diagonal_before, &d.P_diagonal_after,
               d.channel == "LIDAR" ? result.physical_usage[0].accepted_shares :
@@ -544,6 +695,15 @@ int main(int argc, char** argv) try
         next_tick += 10000000LL;
       }
     }
+    if (rows >= next_progress) {
+      const double elapsed_s = std::chrono::duration<double>(Clock::now() - wall_start).count();
+      std::cerr << "progress rows=" << rows << " trace_s="
+                << static_cast<double>(stamp - seed.x.stamp_ns) / 1e9
+                << " wall_s=" << elapsed_s << " A_mismatch=" << accepted_mismatch
+                << '/' << fused_mismatch << '\n';
+      states.flush(); diagnostics.flush(); summary.flush();
+      next_progress += 50000;
+    }
   }
   for (const auto& candidate : candidates)
     summary << candidate.name << ',' << rows << ',' << accepted_mismatch << ','
@@ -557,14 +717,32 @@ int main(int argc, char** argv) try
       << ',' << a_accepted_updates << ",0\n";
   if (modes.count("F5")) summary << "F5," << rows << ',' << accepted_mismatch << ','
       << fused_mismatch << ',' << max_position_error << ',' << max_velocity_error
-      << ',' << f5.imu_refusals << ",0," << f5.rejected
+      << ',' << f5.imu_refusals << ',' << f5.speed_refusals << ',' << f5.rejected
       << "," << f5.released << ',' << f5.released
       << ',' << f5.filter.cost().replay_ns << '\n';
+  reconstruction << "rows," << rows << '\n'
+      << "accepted_flag_mismatches," << accepted_mismatch << '\n'
+      << "fused_flag_mismatches," << fused_mismatch << '\n'
+      << "max_position_error_m," << max_position_error << '\n'
+      << "max_velocity_error_mps," << max_velocity_error << '\n'
+      << "max_attitude_error_rad," << max_attitude_error << '\n'
+      << "max_gyro_bias_error_radps," << max_gyro_bias_error << '\n'
+      << "max_accel_bias_error_mps2," << max_accel_bias_error << '\n'
+      << "covariance_rows_compared," << covariance_rows_compared << '\n'
+      << "max_covariance_abs_error," << max_covariance_abs_error << '\n'
+      << "wall_timeout_reached," << (timed_out ? 1 : 0) << '\n';
   std::cerr << "processed rows=" << rows << " duration_s=" << duration_s
             << " A_accept_mismatch=" << accepted_mismatch
             << " A_fused_mismatch=" << fused_mismatch
             << " A_max_p_error=" << max_position_error
-            << " A_max_v_error=" << max_velocity_error << '\n';
+            << " A_max_v_error=" << max_velocity_error
+            << " A_max_R_error=" << max_attitude_error
+            << " A_max_bg_error=" << max_gyro_bias_error
+            << " A_max_ba_error=" << max_accel_bias_error
+            << " A_cov_rows=" << covariance_rows_compared
+            << " A_max_P_error=" << max_covariance_abs_error
+            << " timed_out=" << timed_out << '\n';
+  if (timed_out) return 3;
   return 0;
 } catch (const std::exception& e) {
   std::cerr << "i8a3_replay: " << e.what() << '\n';

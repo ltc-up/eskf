@@ -315,3 +315,23 @@ and periodic candidates over the same valid windows: full 3D base_link,
 100 Hz slots, position/attitude correction, velocity consistency, jerk,
 response time, physical/raw NIS, R/P, rejection and replay CPU. No result is
 claimed until tests and causal replay actually run.
+
+## I8-A4 real-motion comparison (30 November 2026)
+
+The high-speed comparison and its reproducible command, window list, metrics,
+limitations, and conclusion are in `I8A4_RESULTS.md`. The replay runner now
+supports continuous initial-seed propagation up to 1200 seconds, a separately
+bounded wall timeout, window-only state/diagnostic output, A reconstruction
+checks, and F5 raw-Header velocity outcome records. The analyzer aligns each
+candidate to identical 100 Hz slots and calculates full 3D base_link metrics,
+sensor correction coupling, state age, periodic-use delay, and late raw-speed
+refusals. The full trace remains in its existing archive; this repository does
+not include a copy of the bag or map.
+
+The main finding is that periodic LiDAR reuse did not improve continuity
+measures versus A as a group, while F5 showed a modest relative reduction in
+lateral step and position/velocity residual. The experiment has no independent
+quality-screened position truth because continuous GNSS is disabled in the
+source run. No production route or filter default was changed. The raw-Header
+speed periodic mode's `VIRTUAL_HISTORY_REBUILD_REQUIRED` refusals remain an
+explicit blocker for any use that requires all late physical velocity events.
