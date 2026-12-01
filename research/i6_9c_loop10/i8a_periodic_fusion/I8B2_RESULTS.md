@@ -33,6 +33,8 @@ With empirical R, the maximum V1-vs-A position, velocity, attitude and covarianc
 
 The empirical-R V1 accepted all 34,388 Converter-output updates in the six windows. Its update NIS mean averaged `0.157` across windows and median NIS P95 was `0.512`; the same-R control's NIS mean was `0.065` and median P95 `0.204`. Such low NIS is evidence that the derived velocity is strongly correlated with ESKF history and/or the selected R is too large. It is not evidence of a better-calibrated filter. The empirical lateral pure-update P95 was about `0.845 mm`, versus `2.12 mm` for A; this also means less lateral correction, which could trade against recovery from a correct NDT innovation.
 
+The recorded per-event Release replay costs in the six windows were A median/P95 `6.8/106.7 us` and V1 `4.9/75.2 us`. This is offline event-ingest cost on this machine, not a real-time deadline or end-to-end node latency measurement. The complete 1160 s trace replays completed in about 18 s wall time per candidate, without timeout.
+
 The A-prior calibration produced held-out marginal mean NIS `0.105` for vx and `0.028` for vy. The per-window vy effective-R proxy varied roughly `0.025–0.43 (m/s)^2`, demonstrating nonstationarity and invalidating a single formal R interpretation. The R estimates are retained only to make this controlled candidate reproducible.
 
 ## Input dynamics and delay
