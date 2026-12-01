@@ -52,11 +52,15 @@ Periodic NDT update time was roughly 56 ms median and 66 ms P95 after the origin
 
 F5 completed its staged LiDAR correction at about 94–98 ms median and 104–108 ms P95 from the physical Header in most windows. This is gradual correction absorption; it must not be confused with the 61–65 ms LiDAR observation age or replay compute time. Replay total update compute over the complete seed-to-1142 s run was 17.94 s for F5; periodic tick compute totals were 2.87 s single-use, 4.55 s FAR-reference, 4.51 s bounded, and 3.16 s bounded-plus-raw-speed. These figures are accumulated offline CPU time for that replay implementation, not real-time execution latency or a target-hardware benchmark.
 
-The available correction diagnostics show non-zero p/v/R/bg/ba changes from observation updates and covariance contraction. This confirms state coupling exists, but the periodic candidate's synthetic repeated updates cannot be interpreted as independent sensor evidence. Detailed per-window update-level raw/applied innovation, R, NIS, correction vectors and covariance deltas are in `state_coupling.csv` and `periodic_updates.csv`. IMU propagation entries are excluded from sensor-correction interpretation.
+**Correction to the original interpretation (I8-B1 audit):** the A4 `correction_15` values were computed as `current()` immediately before event submission versus `current()` after `DelayedReplay::ingest()`. For delayed observations this is a *frontier-state delta across insertion and suffix replay*, not the measurement-only update at the observation Header. It can include both the historical Joseph update and repropagation of later events. The matching before/after diagonal-P values have the same scope. Thus the table below must not be used to infer pure Kistler/NDT position correction, Kalman-gain coupling, or measurement-only covariance contraction. The reported Kistler position P95 of 61.61 mm and LiDAR position P95 of 11.59 mm are withdrawn as pure observation corrections; their numerical values remain only as legacy frontier-delta summaries until the original trace is reprocessed.
 
-To quantify that coupling, the following are medians of the six windows' per-window P95 correction norms (and median per-update diagonal covariance changes). They describe actual replay update records, not independent observations or accuracy:
+The A4 outputs do not contain the exact pre/post state at each inserted measurement Header. I8-B1 adds an optional audit trace at the Joseph update itself, recording the aligned state, full P, H, innovation, R and S. A new replay is required to regenerate measurement-only distributions. The archived causal event trace and 15D seed were unavailable in the mounted research volume during this audit, so no replacement real-data percentiles are claimed here.
 
-| Mode / update | Δp P95 (m) | Δv P95 (m/s) | Δattitude P95 (rad) | Δbg P95 (rad/s) | Δba P95 (m/s²) | Mean Δdiag P (position / velocity / attitude) |
+The existing periodic `share`/virtual rows remain candidate-level frontier effects and do not supply independent physical-measurement corrections. The periodic candidate's synthetic repeated updates also cannot be interpreted as independent sensor evidence. IMU propagation is excluded from the new exact-time trace, but delayed suffix replay is recorded separately via frontier before/after and replayed-snapshot count.
+
+For historical reference only, the following are medians of the six windows' per-window P95 **frontier-delta** norms (and median per-submit diagonal covariance changes). They do not quantify measurement-only coupling, independent observations, or accuracy:
+
+| Mode / submit (legacy frontier delta, not pure update) | Δp P95 (m) | Δv P95 (m/s) | Δattitude P95 (rad) | Δbg P95 (rad/s) | Δba P95 (m/s²) | Mean Δdiag P (position / velocity / attitude) |
 |---|---:|---:|---:|---:|---:|---|
 | A Kistler | 0.06161 | 0.01168 | 0.000523 | 4.10e-6 | 8.50e-5 | +1.59e-5 / −7.58e-6 / +3.00e-8 |
 | A LiDAR | 0.01159 | 0.00882 | 0.000738 | 1.46e-5 | 8.03e-5 | −5.22e-4 / −2.28e-4 / −1.13e-6 |
@@ -65,7 +69,7 @@ To quantify that coupling, the following are medians of the six windows' per-win
 | bounded repeated LiDAR | 0.00600 | 0.00374 | 0.000253 | 4.91e-6 | 3.21e-5 | −1.71e-4 / −5.49e-5 / −2.32e-7 |
 | bounded + raw speed LiDAR | 0.00460 | 0.00293 | 0.000249 | 4.85e-6 | 2.76e-5 | −1.42e-4 / −4.69e-5 / −2.19e-7 |
 
-The P diagonal columns are the recorded before/after differences for each submitted update; delayed replay can include propagation between those states, so they are not interpreted as pure measurement-information contraction. The correction vectors show that Kistler updates move position, attitude and both bias blocks through covariance coupling; they do not imply Kistler directly observes those states.
+The P diagonal columns and vectors compare the current frontier before and after each submitted event, including delayed suffix replay. They do not establish that a Kistler update itself moves position, attitude, or bias through covariance coupling. That requires the exact-header trace described above.
 
 ### Raw-Header velocity late submissions
 

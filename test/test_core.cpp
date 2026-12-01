@@ -283,6 +283,52 @@ TEST(Replay, DelayedAndDuplicate)
   EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
 }
 
+TEST(Replay, ObservationTraceSeparatesHeaderUpdateFromFrontierReplay)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 1000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  for (int i = 1; i <= 4; ++i) {
+    ImuSample imu = held;
+    imu.stamp_ns = estimate.x.stamp_ns + i * 10000000LL;
+    ASSERT_TRUE(replay.ingest({imu.stamp_ns, static_cast<uint64_t>(i), imu}).accepted);
+  }
+
+  const Estimate frontier_before = replay.current();
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = 1025000000LL;
+  wheel.valid = true;
+  wheel.speed_m_s = 2.0;
+  ObservationUpdateTrace trace;
+  const auto result = replay.ingest({wheel.stamp_ns, 10, wheel}, &trace);
+  ASSERT_TRUE(result.accepted) << result.reason;
+  ASSERT_TRUE(result.update.accepted) << result.update.reason;
+  ASSERT_TRUE(trace.available);
+  EXPECT_EQ(trace.before.x.stamp_ns, wheel.stamp_ns);
+  EXPECT_EQ(trace.after.x.stamp_ns, wheel.stamp_ns);
+  EXPECT_GT((trace.after.x.v - trace.before.x.v).norm(), 1e-6);
+
+  Estimate committed_at_header;
+  ASSERT_TRUE(replay.atAfterEvents(wheel.stamp_ns, committed_at_header));
+  EXPECT_NEAR((committed_at_header.x.p - trace.after.x.p).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((committed_at_header.x.v - trace.after.x.v).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((committed_at_header.P - trace.after.P).norm(), 0.0, 1e-12);
+
+  const Estimate frontier_after = replay.current();
+  EXPECT_EQ(frontier_after.x.stamp_ns, frontier_before.x.stamp_ns);
+  // This is deliberately a different quantity: it includes the repropagated
+  // suffix after the historical observation's exact Header-time update.
+  EXPECT_GT((frontier_after.x.v - frontier_before.x.v).norm(), 1e-6);
+  EXPECT_GT((frontier_after.x.v - frontier_before.x.v -
+             (trace.after.x.v - trace.before.x.v)).norm(), 1e-8);
+}
+
 TEST(Replay, ExactTimestampQueryReturnsFinalSameHeaderPosterior)
 {
   Estimate estimate;

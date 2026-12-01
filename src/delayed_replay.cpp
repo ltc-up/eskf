@@ -98,7 +98,8 @@ int DelayedReplay::priority(const EventData& d) const
  * @return False for a late event or failed propagation; gated observations still advance time.
  */
 bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
-                         UpdateResult* update) const
+                         UpdateResult* update,
+                         ObservationUpdateTrace* update_trace) const
 {
   reason.clear();
   if (e.stamp_ns < s.estimate.x.stamp_ns) {
@@ -251,7 +252,14 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     raw_observation.R = gate_R;
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
+  const Estimate update_before = s.estimate;
   auto r = josephUpdate(s.estimate, o);
+  if (update_trace) {
+    update_trace->available = true;
+    update_trace->before = update_before;
+    update_trace->after = s.estimate;
+    update_trace->observation = o;
+  }
   if (e.robust_mode != SensorEvent::RobustMode::None) {
     r.raw_innovation = raw;
     r.raw_nis = raw_nis;
@@ -270,8 +278,10 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
  * @param e Event stamped by sensor time, never callback arrival time.
  * @return Result code; deferred IMU gaps restore the prior snapshots.
  */
-ReplayResult DelayedReplay::ingest(const SensorEvent& e)
+ReplayResult DelayedReplay::ingest(const SensorEvent& e,
+                                   ObservationUpdateTrace* update_trace)
 {
+  if (update_trace) *update_trace = ObservationUpdateTrace{};
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
     return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
   }
@@ -323,7 +333,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e)
   bool blocked = false;
   for (size_t i = start; i < events_.size(); ++i) {
     UpdateResult step_update;
-    if (!step(s, events_[i], reason, &step_update)) {
+    if (!step(s, events_[i], reason, &step_update,
+              i == index ? update_trace : nullptr)) {
       blocked = true;
       break;
     }
@@ -340,6 +351,9 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e)
       snapshots_.pop_back();
     }
     snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+    // The inserted event did not commit. Do not expose its temporary update as
+    // an observation correction when a later replay step forced transaction rollback.
+    if (update_trace) *update_trace = ObservationUpdateTrace{};
     return {false, reason == "IMU_INTERVAL" ? "DEFERRED_IMU_GAP" : reason, replayed, {}};
   }
   // A successful replay commits the inserted event exactly once, then moves

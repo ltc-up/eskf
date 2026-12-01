@@ -59,6 +59,17 @@ struct ReplayResult
   UpdateResult update;
 };
 
+/** Optional exact-time snapshot around the inserted observation's Joseph update.
+ *  This excludes propagation to the Header and replay of later retained events.
+ */
+struct ObservationUpdateTrace
+{
+  bool available = false;
+  Estimate before;
+  Estimate after;
+  LinearizedObservation observation;
+};
+
 /**
  * @brief Timestamp-ordered event history with bounded rollback and checkpoints.
  *
@@ -91,7 +102,8 @@ public:
                 const Eigen::Vector3d& optical_in_imu,
                 const Eigen::Matrix3d& R_imu_optical);
   /** @brief Insert once, reorder and replay; `reason` explains rejection/defer. */
-  ReplayResult ingest(const SensorEvent& event);
+  ReplayResult ingest(const SensorEvent& event,
+                      ObservationUpdateTrace* update_trace = nullptr);
 
   /** @brief Return the newest state after all committed events. */
   Estimate current() const;
@@ -128,7 +140,8 @@ private:
   };
 
   bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
-            UpdateResult* update = nullptr) const;
+            UpdateResult* update = nullptr,
+            ObservationUpdateTrace* update_trace = nullptr) const;
   int priority(const EventData& data) const;
   /// Checkpoint and sorted event/snapshot arrays share a one-to-one retained suffix.
   Snapshot base_;

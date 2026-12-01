@@ -252,6 +252,8 @@ def main():
     ap.add_argument("--windows", default=("836:870,888:910,921.214946:941.214946,"
                                            "974:1000,1025:1075,1121.214946:1141.214946"))
     ap.add_argument("--original-ekf-csv", type=Path)
+    ap.add_argument("--observation-updates", type=Path,
+                    help="exact pre/post Joseph-update trace from the replay runner")
     ap.add_argument("--bag-start-ns", type=int, default=1792252424310191843)
     args = ap.parse_args()
     windows = [tuple(map(float, x.split(":"))) for x in args.windows.split(",")]
@@ -505,7 +507,173 @@ def main():
             "R_update_diag_mean": float(np.mean(g["rdiag"])) if g["rdiag"] else float("nan"),
             "R_gate_diag_mean": float(np.mean(g["gate_rdiag"])) if g["gate_rdiag"] else float("nan")}
         coupling_rows.append(row)
-    write_csv(args.outdir / "state_coupling.csv", coupling_rows)
+    for row in coupling_rows:
+        for old, new in (("correction_position_norm_p95_m", "frontier_delta_position_norm_p95_m"),
+                         ("correction_velocity_norm_p95_mps", "frontier_delta_velocity_norm_p95_mps"),
+                         ("correction_attitude_norm_p95_rad", "frontier_delta_attitude_norm_p95_rad"),
+                         ("correction_gyro_bias_norm_p95_radps", "frontier_delta_gyro_bias_norm_p95_radps"),
+                         ("correction_accel_bias_norm_p95_mps2", "frontier_delta_accel_bias_norm_p95_mps2")):
+            row[new] = row.pop(old)
+        row["quantity_scope"] = "current_frontier_before_vs_after_submit_includes_delayed_replay"
+    write_csv(args.outdir / "frontier_effects.csv", coupling_rows)
+
+    if args.observation_updates:
+        update_groups = defaultdict(list)
+        with args.observation_updates.open(newline="") as f:
+            for r in csv.DictReader(f):
+                rel = (int(r["header_ns"]) - seed_ns) / 1e9
+                wi = next((i for i, (a, b) in enumerate(windows) if a <= rel < b), None)
+                if wi is not None:
+                    update_groups[(windows[wi][0], windows[wi][1], "A", r["channel"])].append(r)
+
+        def csv_matrix(value, rows, cols):
+            vals = np.fromstring(value or "", sep=";")
+            if vals.size != rows * cols:
+                return None
+            return vals.reshape(rows, cols)
+
+        pure_rows = []
+        for (start, end, mode, channel), records in sorted(update_groups.items()):
+            valid = [r for r in records if r["update_available"] == "1"]
+            accepted = [r for r in valid if r["update_accepted"] == "1"]
+            def vals(rows, field):
+                return np.asarray([float(r[field]) for r in rows], dtype=float)
+            row = {"window_start_s": start, "window_end_s": end, "mode": mode,
+                "channel": channel, "attempted": len(records), "linearized": len(valid),
+                "accepted": len(accepted), "accepted_hz": len(accepted) / (end-start),
+                "frontier_age_p50_ms": pct(vals(records, "frontier_age_ms"), 50),
+                "frontier_age_p95_ms": pct(vals(records, "frontier_age_ms"), 95),
+                "replayed_snapshots_p50": pct(vals(records, "replayed"), 50),
+                "replayed_snapshots_p95": pct(vals(records, "replayed"), 95)}
+            for field in ("dp_base_body_forward", "dp_base_body_lateral"):
+                values = vals(accepted, field) if accepted else np.array([], dtype=float)
+                row[f"{field}_signed_sum_per_s"] = float(np.sum(values)) / (end-start)
+                row[f"{field}_abs_sum_per_s"] = float(np.sum(np.abs(values))) / (end-start)
+            for field in ("dp_base_body_forward", "dp_base_body_lateral", "dp_base_body_z",
+                          "dp_imu_map_x", "dp_imu_map_y", "dp_imu_map_z", "dv_map_x",
+                          "dv_map_y", "dv_map_z", "dtheta_right_x", "dtheta_right_y",
+                          "dtheta_right_z", "dbg_x", "dbg_y", "dbg_z", "dba_x", "dba_y", "dba_z"):
+                data = vals(accepted, field) if accepted else np.array([], dtype=float)
+                if "dp_base_body" in field:
+                    for q in (50, 95, 99, 100):
+                        row[f"{field}_signed_p{q}"] = pct(data, q)
+                        row[f"{field}_abs_p{q}"] = pct(np.abs(data), q)
+                else:
+                    for q in (50, 95, 99, 100):
+                        row[f"{field}_p{q}"] = pct(data, q)
+            for block, sl in (("position", slice(0,3)), ("velocity", slice(3,6)),
+                              ("attitude", slice(6,9)), ("gyro_bias", slice(9,12)),
+                              ("accel_bias", slice(12,15))):
+                norms = []
+                for r in accepted:
+                    if block == "position":
+                        d = [float(r[f"dp_imu_map_{axis}"]) for axis in "xyz"]
+                    elif block == "velocity":
+                        d = [float(r[f"dv_map_{axis}"]) for axis in "xyz"]
+                    elif block == "attitude":
+                        d = [float(r[f"dtheta_right_{axis}"]) for axis in "xyz"]
+                    elif block == "gyro_bias":
+                        d = [float(r[f"dbg_{axis}"]) for axis in "xyz"]
+                    else:
+                        d = [float(r[f"dba_{axis}"]) for axis in "xyz"]
+                    norms.append(np.linalg.norm(d))
+                for q in (50, 95, 99, 100):
+                    row[f"delta_{block}_norm_p{q}"] = pct(norms, q)
+            gains, ppv, ppth, ppbg = [], [], [], []
+            nis = []
+            for r in accepted:
+                p = csv_matrix(r["P_before_225"], 15, 15)
+                n = int(round(math.sqrt(len(np.fromstring(r["R_update"], sep=";")))))
+                h = csv_matrix(r["H"], n, 15) if n else None
+                s = csv_matrix(r["S"], n, n) if n else None
+                if p is not None:
+                    ppv.append(np.linalg.norm(p[0:3, 3:6], ord="fro"))
+                    ppth.append(np.linalg.norm(p[0:3, 6:9], ord="fro"))
+                    ppbg.append(np.linalg.norm(p[0:3, 9:12], ord="fro"))
+                if p is not None and h is not None and s is not None:
+                    gains.append(np.linalg.solve(s, h @ p).T)
+                ni = float(r["nis"])
+                if math.isfinite(ni): nis.append(ni)
+            for name, data in (("Ppv_fro", ppv), ("Pp_theta_fro", ppth), ("Pp_bg_fro", ppbg)):
+                row[name + "_p50"] = pct(data, 50)
+                row[name + "_p95"] = pct(data, 95)
+            for block, sl in (("K_position", slice(0,3)), ("K_velocity", slice(3,6)),
+                              ("K_attitude", slice(6,9)), ("K_gyro_bias", slice(9,12)),
+                              ("K_accel_bias", slice(12,15))):
+                data = [np.linalg.norm(k[sl, :], ord="fro") for k in gains]
+                row[block + "_fro_p50"] = pct(data, 50)
+                row[block + "_fro_p95"] = pct(data, 95)
+            row["NIS_p50"] = pct(nis, 50)
+            row["NIS_p95"] = pct(nis, 95)
+            pure_rows.append(row)
+        write_csv(args.outdir / "state_coupling.csv", pure_rows)
+
+        # The live adapter submits Kistler vx/vy together in these windows.
+        # Attribute each row through the full joint Kalman gain; these are
+        # first-order components of the joint update, not separate nonlinear replays.
+        axis_groups = defaultdict(lambda: defaultdict(list))
+        for (start, end, _, channel), records in update_groups.items():
+            if channel != "KISTLER_VX_VY":
+                continue
+            for axis_index, axis_name in enumerate(("KISTLER_VX", "KISTLER_VY")):
+                for r in records:
+                    if r["update_accepted"] != "1":
+                        continue
+                    p = csv_matrix(r["P_before_225"], 15, 15)
+                    rv = np.fromstring(r["R_update"], sep=";")
+                    n = int(round(math.sqrt(len(rv))))
+                    h = csv_matrix(r["H"], n, 15) if n else None
+                    s = csv_matrix(r["S"], n, n) if n else None
+                    innovation = np.fromstring(r["innovation"], sep=";")
+                    rotation = csv_matrix(r["R_before_9"], 3, 3)
+                    lever = np.fromstring(r["imu_in_base_xyz"], sep=";")
+                    if (n != 2 or p is None or h is None or s is None or
+                            innovation.size != 2 or rotation is None or lever.size != 3):
+                        continue
+                    gain = np.linalg.solve(s, h @ p).T
+                    dx = gain[:, axis_index] * innovation[axis_index]
+                    body_position = rotation.T @ dx[:3] - np.cross(dx[6:9], lever)
+                    body_velocity = rotation.T @ dx[3:6]
+                    actual = np.array([
+                        float(r["dp_imu_map_x"]), float(r["dp_imu_map_y"]),
+                        float(r["dp_imu_map_z"]), float(r["dv_map_x"]),
+                        float(r["dv_map_y"]), float(r["dv_map_z"]),
+                        float(r["dtheta_right_x"]), float(r["dtheta_right_y"]),
+                        float(r["dtheta_right_z"]), float(r["dbg_x"]),
+                        float(r["dbg_y"]), float(r["dbg_z"]), float(r["dba_x"]),
+                        float(r["dba_y"]), float(r["dba_z"])])
+                    total = gain @ innovation
+                    axis_groups[(start, end, axis_name)]["dp_forward"].append(body_position[0])
+                    axis_groups[(start, end, axis_name)]["dp_lateral"].append(body_position[1])
+                    axis_groups[(start, end, axis_name)]["dp_norm"].append(np.linalg.norm(body_position))
+                    axis_groups[(start, end, axis_name)]["dv_forward"].append(body_velocity[0])
+                    axis_groups[(start, end, axis_name)]["dv_lateral"].append(body_velocity[1])
+                    axis_groups[(start, end, axis_name)]["dv_norm"].append(np.linalg.norm(body_velocity))
+                    axis_groups[(start, end, axis_name)]["dtheta_norm"].append(np.linalg.norm(dx[6:9]))
+                    axis_groups[(start, end, axis_name)]["dbg_norm"].append(np.linalg.norm(dx[9:12]))
+                    axis_groups[(start, end, axis_name)]["dba_norm"].append(np.linalg.norm(dx[12:15]))
+                    axis_groups[(start, end, axis_name)]["innovation"].append(innovation[axis_index])
+                    axis_groups[(start, end, axis_name)]["R"].append(rv[axis_index * 3])
+                    axis_groups[(start, end, axis_name)]["joint_sum_error"].append(
+                        np.linalg.norm(total - actual))
+        axis_rows = []
+        for (start, end, axis_name), fields in sorted(axis_groups.items()):
+            row = {"window_start_s": start, "window_end_s": end,
+                   "channel": axis_name, "accepted_hz": len(fields["dp_norm"]) / (end-start),
+                   "accepted": len(fields["dp_norm"])}
+            row["dp_forward_signed_sum_per_s"] = sum(fields["dp_forward"])/(end-start)
+            row["dp_forward_abs_sum_per_s"] = sum(abs(x) for x in fields["dp_forward"])/(end-start)
+            row["dp_lateral_signed_sum_per_s"] = sum(fields["dp_lateral"])/(end-start)
+            row["dp_lateral_abs_sum_per_s"] = sum(abs(x) for x in fields["dp_lateral"])/(end-start)
+            for name, data in fields.items():
+                if name in ("innovation", "R"):
+                    for q in (50, 95, 99, 100):
+                        row[f"{name}_abs_p{q}"] = pct(np.abs(data), q)
+                else:
+                    for q in (50, 95, 99, 100):
+                        row[f"{name}_abs_p{q}"] = pct(np.abs(data), q)
+            axis_rows.append(row)
+        write_csv(args.outdir / "kistler_axis_attribution.csv", axis_rows)
 
     delay_rows = []
     for (start, end, mode, channel), headers in delay_headers.items():
@@ -639,7 +807,7 @@ def main():
         axes[0].set_ylabel("position offset from A (m)")
         axes[1].set_ylabel("state age (ms)")
         axes[2].set_xlabel("seconds after seed Header")
-        axes[2].set_ylabel("accepted NDT |Δp| (m)")
+        axes[2].set_ylabel("accepted NDT frontier delta |Δp| after submit (m)")
         for ax in axes: ax.grid(True, alpha=.25)
         axes[0].legend(fontsize=7, ncol=3)
         fig.tight_layout(); fig.savefig(args.outdir / "candidate_offset_age.png", dpi=170); plt.close(fig)

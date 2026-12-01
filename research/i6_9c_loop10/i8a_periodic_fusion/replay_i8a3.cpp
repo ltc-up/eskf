@@ -174,6 +174,49 @@ void matrixCsv(std::ostream& out, const Eigen::MatrixXd& value)
     for (Eigen::Index c = 0; c < value.cols(); ++c)
       out << ((r || c) ? ";" : "") << value(r, c);
 }
+void writeObservationUpdate(std::ostream& out, const std::string& channel,
+                            uint64_t event_id, int64_t header_ns,
+                            int64_t frontier_before_ns, int64_t frontier_after_ns,
+                            size_t replayed, const ReplayResult& result,
+                            const ObservationUpdateTrace& trace,
+                            const Eigen::Vector3d& imu_in_base)
+{
+  const auto& update = result.update;
+  out << std::setprecision(17) << channel << ',' << event_id << ',' << header_ns << ','
+      << frontier_before_ns << ',' << frontier_after_ns << ','
+      << (frontier_before_ns - header_ns) * 1e-6 << ',' << replayed << ','
+      << result.accepted << ',' << update.accepted << ','
+      << (update.reason.empty() ? result.reason : update.reason) << ','
+      << trace.available << ',' << update.nis << ',' << update.raw_nis << ',';
+  if (!trace.available) {
+    for (int i = 0; i < 18; ++i) out << "nan,";
+    for (int i = 0; i < 9; ++i) out << "nan,";
+    out << "nan\n";
+    return;
+  }
+  const auto& before = trace.before;
+  const auto& after = trace.after;
+  const Eigen::Vector3d dp_imu_map = after.x.p - before.x.p;
+  const Eigen::Vector3d dp_base_map =
+      (after.x.p - after.x.R * imu_in_base) - (before.x.p - before.x.R * imu_in_base);
+  const Eigen::Vector3d dp_base_body = before.x.R.transpose() * dp_base_map;
+  const Eigen::Vector3d dv_map = after.x.v - before.x.v;
+  const Eigen::Vector3d dtheta_right = so3Log(before.x.R.transpose() * after.x.R);
+  const Eigen::Vector3d dbg = after.x.bg - before.x.bg;
+  const Eigen::Vector3d dba = after.x.ba - before.x.ba;
+  for (const auto* v : {&dp_imu_map, &dp_base_body, &dv_map, &dtheta_right, &dbg, &dba})
+    for (int i = 0; i < 3; ++i) out << (*v)[i] << ',';
+  matrixCsv(out, Eigen::MatrixXd(before.P)); out << ',';
+  matrixCsv(out, Eigen::MatrixXd(after.P)); out << ',';
+  matrixCsv(out, trace.observation.H); out << ',';
+  vectorCsv(out, update.innovation); out << ',';
+  vectorCsv(out, update.raw_innovation); out << ',';
+  matrixCsv(out, update.measurement_covariance); out << ',';
+  matrixCsv(out, update.gate_measurement_covariance); out << ',';
+  matrixCsv(out, update.innovation_covariance); out << ',';
+  matrixCsv(out, Eigen::MatrixXd(before.x.R)); out << ',';
+  out << imu_in_base.x() << ';' << imu_in_base.y() << ';' << imu_in_base.z() << '\n';
+}
 void writeDiag(std::ostream& out, const std::string& mode, const std::string& kind,
                uint64_t id, const std::string& channel, int64_t physical_ns,
                int64_t virtual_ns, const ReplayResult& result, uint64_t compute_ns,
@@ -354,9 +397,11 @@ int main(int argc, char** argv) try
   std::ifstream trace(argv[1]);
   const std::string prefix = argv[3];
   std::ofstream states(prefix + ".states.csv"), diagnostics(prefix + ".diagnostics.csv"),
-                summary(prefix + ".summary.csv");
+                summary(prefix + ".summary.csv"),
+                observation_updates(prefix + ".observation_updates.csv");
   std::ofstream reconstruction(prefix + ".reconstruction.csv");
-  if (!trace || !states || !diagnostics || !summary || !reconstruction)
+  if (!trace || !states || !diagnostics || !summary || !reconstruction ||
+      !observation_updates)
     throw std::runtime_error("cannot open trace or output files");
   std::string header, line;
   if (!std::getline(trace, header)) throw std::runtime_error("missing trace header");
@@ -364,6 +409,12 @@ int main(int argc, char** argv) try
   states << std::setprecision(17); diagnostics << std::setprecision(17);
   summary << std::setprecision(17); reconstruction << std::setprecision(17);
   writeStateHeader(states); writeDiagHeader(diagnostics);
+  observation_updates << "channel,event_id,header_ns,frontier_before_ns,frontier_after_ns,"
+      "frontier_age_ms,replayed,committed,update_accepted,reason,update_available,nis,raw_nis,"
+      "dp_imu_map_x,dp_imu_map_y,dp_imu_map_z,dp_base_body_forward,dp_base_body_lateral,"
+      "dp_base_body_z,dv_map_x,dv_map_y,dv_map_z,dtheta_right_x,dtheta_right_y,dtheta_right_z,"
+      "dbg_x,dbg_y,dbg_z,dba_x,dba_y,dba_z,P_before_225,P_after_225,H,innovation,"
+      "raw_innovation,R_update,R_gate,S,R_before_9,imu_in_base_xyz\n";
   reconstruction << "metric,value\n";
   summary << "mode,rows,accepted_mismatch,fused_mismatch,max_state_position_error_m,"
         "max_state_velocity_error_mps,imu_refusals,raw_velocity_refusals,"
@@ -447,7 +498,10 @@ int main(int argc, char** argv) try
 
     const Estimate before_a = baseline.current();
     const auto begin_a = Clock::now();
-    const ReplayResult a_result = baseline.ingest({stamp, id, payload});
+    ObservationUpdateTrace observation_trace;
+    const bool capture_observation = modes.count("A") && type != 0 && inWindows(stamp, windows);
+    const ReplayResult a_result = baseline.ingest({stamp, id, payload},
+        capture_observation ? &observation_trace : nullptr);
     const uint64_t a_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         Clock::now() - begin_a).count());
     if (a_result.accepted != (row.i("accepted") != 0)) ++accepted_mismatch;
@@ -457,6 +511,15 @@ int main(int argc, char** argv) try
       if (a_result.update.accepted) ++a_accepted_updates;
     }
     const Estimate after_a = baseline.current();
+    if (capture_observation)
+      writeObservationUpdate(observation_updates,
+          type == 3 ? (std::get<OpticalVelocityMeasurement>(payload).use_x &&
+                       std::get<OpticalVelocityMeasurement>(payload).use_y ? "KISTLER_VX_VY" :
+                       (std::get<OpticalVelocityMeasurement>(payload).use_x ? "KISTLER_VX" :
+                                                                             "KISTLER_VY"))
+                    : row.s("source"), id, stamp,
+          before_a.x.stamp_ns, after_a.x.stamp_ns, a_result.replayed,
+          a_result, observation_trace, imu_in_base);
     max_position_error = std::max(max_position_error,
         (after_a.x.p - Eigen::Vector3d(row.d("px"), row.d("py"), row.d("pz"))).norm());
     max_velocity_error = std::max(max_velocity_error,
