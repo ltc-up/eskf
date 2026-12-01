@@ -1,0 +1,475 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "converter_speed_filter.hpp"
+#include "eskf_localizer/delayed_replay.hpp"
+
+using namespace eskf_localizer;
+namespace {
+std::vector<std::string> split(const std::string& line)
+{
+  std::vector<std::string> out;
+  std::stringstream stream(line);
+  std::string value;
+  while (std::getline(stream, value, ',')) out.push_back(value);
+  return out;
+}
+std::map<std::string, size_t> makeColumns(const std::string& header)
+{
+  std::map<std::string, size_t> out;
+  const auto names = split(header);
+  for (size_t i = 0; i < names.size(); ++i) out.emplace(names[i], i);
+  return out;
+}
+struct Row
+{
+  const std::map<std::string, size_t>& columns;
+  std::vector<std::string> fields;
+  double d(const std::string& key) const { return std::stod(fields.at(columns.at(key))); }
+  int64_t i(const std::string& key) const { return std::stoll(fields.at(columns.at(key))); }
+};
+struct Window { double begin, end; };
+std::vector<Window> parseWindows(const std::string& value)
+{
+  std::vector<Window> out;
+  std::stringstream stream(value);
+  std::string token;
+  while (std::getline(stream, token, ',')) {
+    const auto colon = token.find(':');
+    if (colon == std::string::npos) throw std::runtime_error("window requires START:END");
+    const Window w{std::stod(token.substr(0, colon)), std::stod(token.substr(colon + 1))};
+    if (!(w.begin >= 0.) || !(w.end > w.begin)) throw std::runtime_error("invalid window");
+    out.push_back(w);
+  }
+  return out;
+}
+bool selected(int64_t stamp, int64_t origin, const std::vector<Window>& windows)
+{
+  if (windows.empty()) return true;
+  const double t = static_cast<double>(stamp - origin) * 1e-9;
+  return std::any_of(windows.begin(), windows.end(), [t](const auto& w) {
+    return t >= w.begin && t < w.end;
+  });
+}
+Estimate loadSeed(const std::string& path, ImuSample& held)
+{
+  std::ifstream in(path);
+  std::string header, line;
+  if (!std::getline(in, header)) throw std::runtime_error("missing seed header");
+  const auto c = makeColumns(header);
+  if (!std::getline(in, line)) throw std::runtime_error("missing seed row");
+  Row r{c, split(line)};
+  Estimate e;
+  e.x.stamp_ns = r.i("stamp_ns");
+  e.x.p = {r.d("px"), r.d("py"), r.d("pz")};
+  e.x.v = {r.d("vx"), r.d("vy"), r.d("vz")};
+  e.x.R = Eigen::Quaterniond(r.d("qw"), r.d("qx"), r.d("qy"), r.d("qz"))
+              .normalized().toRotationMatrix();
+  e.x.bg = {r.d("bgx"), r.d("bgy"), r.d("bgz")};
+  e.x.ba = {r.d("bax"), r.d("bay"), r.d("baz")};
+  for (int n = 0; n < 225; ++n) e.P(n / 15, n % 15) = r.d("P" + std::to_string(n));
+  held.stamp_ns = r.i("held_imu_stamp_ns");
+  held.omega = {r.d("imu_wx"), r.d("imu_wy"), r.d("imu_wz")};
+  held.force = {r.d("imu_fx"), r.d("imu_fy"), r.d("imu_fz")};
+  return e;
+}
+void stateHeader(std::ostream& out)
+{
+  out << "mode,tick_ns,imu_frontier_ns,state_age_ns,base_px,base_py,base_pz,"
+         "base_vx,base_vy,base_vz,omega_x,omega_y,omega_z,px,py,pz,vx,vy,vz,"
+         "qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz,accepted_updates,compute_ns";
+  for (int n = 0; n < 225; ++n) out << ",P" << n;
+  out << '\n';
+}
+void writeState(std::ostream& out, const char* mode, int64_t tick, int64_t frontier,
+                const Estimate& e, const ImuSample& held,
+                const Eigen::Vector3d& imu_in_base)
+{
+  const Eigen::Quaterniond q(e.x.R);
+  const Eigen::Vector3d omega = held.omega - e.x.bg;
+  const Eigen::Vector3d body_v = e.x.R.transpose() * e.x.v -
+      omega.cross(imu_in_base);
+  const Eigen::Vector3d base_p = e.x.p - e.x.R * imu_in_base;
+  out << mode << ',' << tick << ',' << frontier << ',' << frontier - tick << ','
+      << base_p.x() << ',' << base_p.y() << ',' << base_p.z() << ','
+      << body_v.x() << ',' << body_v.y() << ',' << body_v.z() << ','
+      << omega.x() << ',' << omega.y() << ',' << omega.z() << ','
+      << e.x.p.x() << ',' << e.x.p.y() << ',' << e.x.p.z() << ','
+      << e.x.v.x() << ',' << e.x.v.y() << ',' << e.x.v.z() << ','
+      << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w() << ','
+      << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z() << ','
+      << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z() << ",0,0";
+  for (int n = 0; n < 225; ++n) out << ',' << e.P(n / 15, n % 15);
+  out << '\n';
+}
+}
+
+int main(int argc, char** argv) try
+{
+  if (argc < 5) {
+    std::cerr << "usage: i8b2_replay TRACE SEED OUT_PREFIX A|V1 "
+                 "[--duration-s=1145] [--windows=836:870,...] "
+                 "[--v1-rx=VAR] [--v1-ry=VAR] [--wall-timeout-s=3600]\n";
+    return 2;
+  }
+  const std::string mode = argv[4];
+  if (mode != "A" && mode != "V1") throw std::runtime_error("mode must be A or V1");
+  double duration_s = 1145., timeout_s = 3600., r_x = 0.10, r_y = 0.10;
+  std::string window_arg;
+  for (int i = 5; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg.rfind("--duration-s=", 0) == 0) duration_s = std::stod(arg.substr(13));
+    else if (arg.rfind("--windows=", 0) == 0) window_arg = arg.substr(10);
+    else if (arg.rfind("--v1-rx=", 0) == 0) r_x = std::stod(arg.substr(8));
+    else if (arg.rfind("--v1-ry=", 0) == 0) r_y = std::stod(arg.substr(8));
+    else if (arg.rfind("--wall-timeout-s=", 0) == 0) timeout_s = std::stod(arg.substr(17));
+    else throw std::runtime_error("unknown option " + arg);
+  }
+  if (!(duration_s > 0.) || duration_s > 1200. || !(timeout_s > 0.) || timeout_s > 7200. ||
+      !(r_x > 0.) || !(r_y > 0.) || !std::isfinite(r_x) || !std::isfinite(r_y))
+    throw std::runtime_error("duration, timeout, or V1 variance outside valid range");
+
+  ImuSample held;
+  const Estimate seed = loadSeed(argv[2], held);
+  const auto windows = window_arg.empty() ? std::vector<Window>{} : parseWindows(window_arg);
+  const Eigen::Vector3d imu_in_base(1.465, 0.172, 0.0403);
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  const Eigen::Vector3d optical_in_imu(1.601, -0.172, 0.1487);
+  const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
+  ImuNoise noise;
+  DelayedReplay a(seed, held, noise, imu_in_base, zero, optical_in_imu, identity);
+  a.setHorizon(500000000LL);
+  DelayedReplay candidate(seed, held, noise, imu_in_base, zero, optical_in_imu, identity);
+  candidate.setHorizon(500000000LL);
+  i8b2::ConverterSpeedFilter fx, fy;
+  bool kistler_seen = false, kistler_x_selected = false, kistler_y_selected = false;
+  double last_kistler_raw_x = 0.0, last_kistler_raw_y = 0.0;
+
+  std::ifstream trace(argv[1]);
+  const std::string prefix = argv[3];
+  std::ofstream states(prefix + ".states.csv"), calib(prefix + ".converter.csv"),
+      predictions(prefix + ".predictions.csv"), events(prefix + ".events.csv"),
+      updates(prefix + ".updates.csv"),
+      summary(prefix + ".summary.csv");
+  std::string header, line;
+  if (!trace || !states || !calib || !predictions || !events || !updates || !summary || !std::getline(trace, header))
+    throw std::runtime_error("cannot open trace or output");
+  const auto c = makeColumns(header);
+  states << std::setprecision(17); calib << std::setprecision(17);
+  events << std::setprecision(17); summary << std::setprecision(17);
+  stateHeader(states);
+  calib << "stamp_ns,frontier_ns,age_ms,use_x,use_y,raw_x,raw_y,filtered_x,filtered_y,"
+           "forecast_x,forecast_y,Pxx,Pyy,forecast_Pxx,forecast_Pyy,innovation_x,"
+           "innovation_y,HPHT_x,HPHT_y,A_accepted,A_nis\n";
+  predictions << "output_stamp_ns,measurement_stamp_ns,age_ms,use_x,use_y,raw_measurement_x,"
+                 "raw_measurement_y,predicted_x,predicted_y,Pxx,Pyy,innovation_x,innovation_y,"
+                 "HPHT_x,HPHT_y,A_update_available\n";
+  events << "mode,stamp_ns,source,accepted,fused,reason,nis,innovation,raw_innovation,"
+            "R_update,Pdiag_before,Pdiag_after,compute_ns\n";
+  updates << "mode,stamp_ns,accepted,reason,nis,raw_nis,dp_base_body_x,dp_base_body_y,"
+             "dp_base_body_z,dv_map_x,dv_map_y,dv_map_z,dtheta_right_x,dtheta_right_y,"
+             "dtheta_right_z,dbg_x,dbg_y,dbg_z,dba_x,dba_y,dba_z,Pdiag_before,Pdiag_after,"
+             "Ppv_before,Ppv_after,PpTheta_before,PpTheta_after,H,innovation,R,HPHT\n";
+  auto writeEvent = [&](const char* which, int64_t stamp, const std::string& source,
+                        const ReplayResult& r, uint64_t ns,
+                        const Eigen::Matrix<double, 15, 1>* before,
+                        const Eigen::Matrix<double, 15, 1>* after) {
+    events << which << ',' << stamp << ',' << source << ',' << r.accepted << ','
+        << r.update.accepted << ',' << (r.update.reason.empty() ? r.reason : r.update.reason)
+        << ',' << r.update.nis << ',';
+    for (Eigen::Index i = 0; i < r.update.innovation.size(); ++i)
+      events << (i ? ";" : "") << r.update.innovation[i];
+    events << ',';
+    for (Eigen::Index i = 0; i < r.update.raw_innovation.size(); ++i)
+      events << (i ? ";" : "") << r.update.raw_innovation[i];
+    events << ',';
+    for (Eigen::Index i = 0; i < r.update.measurement_covariance.rows(); ++i)
+      events << (i ? ";" : "") << r.update.measurement_covariance(i, i);
+    events << ',';
+    if (before) for (int i = 0; i < 15; ++i) events << (i ? ";" : "") << (*before)[i];
+    events << ',';
+    if (after) for (int i = 0; i < 15; ++i) events << (i ? ";" : "") << (*after)[i];
+    events << ',' << ns << '\n';
+  };
+  auto writeUpdate = [&](const char* which, int64_t stamp, const ReplayResult& result,
+                         const ObservationUpdateTrace& trace_update) {
+    if (!trace_update.available) return;
+    const auto& before = trace_update.before;
+    const auto& after = trace_update.after;
+    const Eigen::Vector3d dp_base_map =
+        (after.x.p - after.x.R * imu_in_base) - (before.x.p - before.x.R * imu_in_base);
+    const Eigen::Vector3d dp_body = before.x.R.transpose() * dp_base_map;
+    const Eigen::Vector3d dv = after.x.v - before.x.v;
+    const Eigen::Vector3d dtheta = so3Log(before.x.R.transpose() * after.x.R);
+    const Eigen::Vector3d dbg = after.x.bg - before.x.bg;
+    const Eigen::Vector3d dba = after.x.ba - before.x.ba;
+    updates << which << ',' << stamp << ',' << result.update.accepted << ','
+        << (result.update.reason.empty() ? result.reason : result.update.reason) << ','
+        << result.update.nis << ',' << result.update.raw_nis << ','
+        << dp_body.x() << ',' << dp_body.y() << ',' << dp_body.z() << ','
+        << dv.x() << ',' << dv.y() << ',' << dv.z() << ','
+        << dtheta.x() << ',' << dtheta.y() << ',' << dtheta.z() << ','
+        << dbg.x() << ',' << dbg.y() << ',' << dbg.z() << ','
+        << dba.x() << ',' << dba.y() << ',' << dba.z() << ',';
+    for (int i = 0; i < 15; ++i) updates << (i ? ";" : "") << before.P(i, i);
+    updates << ',';
+    for (int i = 0; i < 15; ++i) updates << (i ? ";" : "") << after.P(i, i);
+    updates << ',';
+    for (int r = 0; r < 3; ++r) for (int c = 3; c < 6; ++c)
+      updates << ((r || c != 3) ? ";" : "") << before.P(r, c);
+    updates << ',';
+    for (int r = 0; r < 3; ++r) for (int c = 3; c < 6; ++c)
+      updates << ((r || c != 3) ? ";" : "") << after.P(r, c);
+    updates << ',';
+    for (int r = 0; r < 3; ++r) for (int c = 6; c < 9; ++c)
+      updates << ((r || c != 6) ? ";" : "") << before.P(r, c);
+    updates << ',';
+    for (int r = 0; r < 3; ++r) for (int c = 6; c < 9; ++c)
+      updates << ((r || c != 6) ? ";" : "") << after.P(r, c);
+    auto write_matrix = [&](const Eigen::MatrixXd& m) {
+      for (Eigen::Index r = 0; r < m.rows(); ++r)
+        for (Eigen::Index c = 0; c < m.cols(); ++c)
+          updates << ((r || c) ? ";" : "") << m(r, c);
+    };
+    updates << ','; write_matrix(trace_update.observation.H);
+    updates << ',';
+    for (Eigen::Index i = 0; i < result.update.innovation.size(); ++i)
+      updates << (i ? ";" : "") << result.update.innovation[i];
+    updates << ','; write_matrix(result.update.measurement_covariance);
+    updates << ','; write_matrix(result.update.projected_state_covariance);
+    updates << '\n';
+  };
+
+  uint64_t rows = 0, a_accept_mismatch = 0, a_fused_mismatch = 0;
+  uint64_t v1_accept_mismatch = 0, v1_updates = 0, v1_fused = 0;
+  double max_a_dp = 0., max_a_dv = 0., max_a_dR = 0., max_a_dbg = 0., max_a_dba = 0.;
+  double max_dp = 0., max_dv = 0., max_dR = 0., max_dP = 0.;
+  int64_t end_ns = seed.x.stamp_ns + static_cast<int64_t>(duration_s * 1e9);
+  int64_t next_tick = ((seed.x.stamp_ns / 10000000LL) + 1) * 10000000LL;
+  int64_t next_v1_tick = next_tick;
+  const auto wall_start = std::chrono::steady_clock::now();
+  bool timed_out = false;
+  while (std::getline(trace, line)) {
+    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_start).count() > timeout_s) {
+      timed_out = true; break;
+    }
+    if (line.empty()) continue;
+    Row row{c, split(line)};
+    const int64_t stamp = row.i("event_stamp_ns");
+    if (row.i("frontier_before_ns") < seed.x.stamp_ns) continue;
+    if (stamp > end_ns) break;
+    ++rows;
+    const int type = static_cast<int>(row.i("type"));
+    const uint64_t id = static_cast<uint64_t>(row.i("event_id"));
+    const int64_t frontier = row.i("frontier_after_ns");
+    EventData payload;
+    if (type == 0) {
+      ImuSample z; z.stamp_ns = stamp;
+      z.omega = {row.d("payload0"), row.d("payload1"), row.d("payload2")};
+      z.force = {row.d("payload3"), row.d("payload4"), row.d("payload5")}; payload = z;
+    } else if (type == 1) {
+      LidarPoseMeasurement z; z.stamp_ns = stamp;
+      z.p_base = {row.d("payload0"), row.d("payload1"), row.d("payload2")};
+      z.R_base = Eigen::Quaterniond(row.d("payload6"), row.d("payload3"),
+          row.d("payload4"), row.d("payload5")).normalized().toRotationMatrix(); payload = z;
+    } else if (type == 3) {
+      OpticalVelocityMeasurement z; z.stamp_ns = stamp;
+      z.xy = {row.d("payload0"), row.d("payload1")}; z.variance = row.d("payload2");
+      z.status_good = row.d("payload3") > .5; z.use_x = row.d("payload4") > .5;
+      z.use_y = row.d("payload5") > .5; payload = z;
+      if (z.status_good) {
+        fx.push(stamp, z.xy.x()); fy.push(stamp, z.xy.y());
+        kistler_seen = true;
+        kistler_x_selected = z.use_x;
+        kistler_y_selected = z.use_y;
+        last_kistler_raw_x = z.xy.x(); last_kistler_raw_y = z.xy.y();
+      }
+    } else if (type == 4) {
+      WheelVelocityMeasurement z; z.stamp_ns = stamp; z.speed_m_s = row.d("payload0");
+      z.variance = row.d("payload1"); z.valid = row.d("payload2") > .5; payload = z;
+    } else continue;
+
+    ObservationUpdateTrace a_trace;
+    const bool trace_update = type == 3 && selected(stamp, seed.x.stamp_ns, windows);
+    const auto start_a = std::chrono::steady_clock::now();
+    const ReplayResult a_result = a.ingest({stamp, id, payload}, trace_update ? &a_trace : nullptr);
+    const uint64_t a_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start_a).count());
+    const Estimate a_after = a.current();
+    if (type == 4 && a_result.accepted && a_result.update.accepted)
+      kistler_x_selected = false; // accepted Wheel vx is the current arbiter choice
+    if (trace_update) writeUpdate("A", stamp, a_result, a_trace);
+    if (a_result.accepted != (row.i("accepted") != 0)) ++a_accept_mismatch;
+    if (type != 0 && a_result.update.accepted != (row.i("fused") != 0)) ++a_fused_mismatch;
+    max_a_dp = std::max(max_a_dp, (a_after.x.p - Eigen::Vector3d(
+        row.d("px"), row.d("py"), row.d("pz"))).norm());
+    max_a_dv = std::max(max_a_dv, (a_after.x.v - Eigen::Vector3d(
+        row.d("vx"), row.d("vy"), row.d("vz"))).norm());
+    const Eigen::Quaterniond trace_q(row.d("qw"), row.d("qx"), row.d("qy"), row.d("qz"));
+    max_a_dR = std::max(max_a_dR, so3Log(trace_q.normalized().toRotationMatrix().transpose() *
+                                         a_after.x.R).norm());
+    max_a_dbg = std::max(max_a_dbg, (a_after.x.bg - Eigen::Vector3d(
+        row.d("bgx"), row.d("bgy"), row.d("bgz"))).norm());
+    max_a_dba = std::max(max_a_dba, (a_after.x.ba - Eigen::Vector3d(
+        row.d("bax"), row.d("bay"), row.d("baz"))).norm());
+    if (trace_update && a_trace.available) {
+      const auto& raw = std::get<OpticalVelocityMeasurement>(payload);
+      const auto sample_x = fx.atMeasurementTime(), sample_y = fy.atMeasurementTime();
+      const auto forecast_x = fx.predictAt(frontier), forecast_y = fy.predictAt(frontier);
+      const auto& obs = a_trace.observation;
+      const Eigen::Vector2d delta(sample_x.velocity - raw.xy.x(), sample_y.velocity - raw.xy.y());
+      Eigen::VectorXd residual_delta(obs.residual.size());
+      Eigen::Index measurement_row = 0;
+      if (raw.use_x) residual_delta[measurement_row++] = delta.x();
+      if (raw.use_y) residual_delta[measurement_row++] = delta.y();
+      const Eigen::VectorXd residual = obs.residual + residual_delta;
+      const Eigen::MatrixXd hpht = obs.H * a_trace.before.P * obs.H.transpose();
+      const int ix = raw.use_x ? 0 : -1, iy = raw.use_y ? (raw.use_x ? 1 : 0) : -1;
+      calib << stamp << ',' << frontier << ',' << (frontier - stamp) * 1e-6 << ','
+          << raw.use_x << ',' << raw.use_y << ',' << raw.xy.x() << ',' << raw.xy.y() << ','
+          << sample_x.velocity << ',' << sample_y.velocity << ','
+          << forecast_x.velocity << ',' << forecast_y.velocity << ','
+          << sample_x.variance << ',' << sample_y.variance << ','
+          << forecast_x.variance << ',' << forecast_y.variance << ','
+          << (ix >= 0 ? residual[ix] : std::numeric_limits<double>::quiet_NaN()) << ','
+          << (iy >= 0 ? residual[iy] : std::numeric_limits<double>::quiet_NaN()) << ','
+          << (ix >= 0 ? hpht(ix, ix) : std::numeric_limits<double>::quiet_NaN()) << ','
+          << (iy >= 0 ? hpht(iy, iy) : std::numeric_limits<double>::quiet_NaN()) << ','
+          << a_result.update.accepted << ',' << a_result.update.raw_nis << '\n';
+    }
+    if (type != 0 && selected(stamp, seed.x.stamp_ns, windows))
+      writeEvent("A", stamp, row.fields[c.at("source")], a_result, a_ns, nullptr, nullptr);
+
+    if (mode == "V1" && type != 3) {
+      SensorEvent v1_event{stamp, id, payload};
+      const Estimate v1_before = candidate.current();
+      const auto start_v1 = std::chrono::steady_clock::now();
+      ObservationUpdateTrace v1_trace;
+      const bool capture_v1 = type == 3 && selected(stamp, seed.x.stamp_ns, windows);
+      const ReplayResult v1_result = candidate.ingest(v1_event, capture_v1 ? &v1_trace : nullptr);
+      const uint64_t v1_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - start_v1).count());
+      const Estimate v1_after = candidate.current();
+      if (capture_v1) writeUpdate("V1", stamp, v1_result, v1_trace);
+      if (type != 0) {
+        ++v1_updates;
+        if (v1_result.update.accepted) ++v1_fused;
+        if (v1_result.accepted != a_result.accepted) ++v1_accept_mismatch;
+      }
+      Eigen::Matrix<double, 15, 1> pb = v1_before.P.diagonal(), pa = v1_after.P.diagonal();
+      if (type != 0 && selected(stamp, seed.x.stamp_ns, windows))
+        writeEvent("V1", stamp, row.fields[c.at("source")], v1_result, v1_ns, &pb, &pa);
+      max_dp = std::max(max_dp, (v1_after.x.p - a_after.x.p).norm());
+      max_dv = std::max(max_dv, (v1_after.x.v - a_after.x.v).norm());
+      max_dR = std::max(max_dR, so3Log(a_after.x.R.transpose() * v1_after.x.R).norm());
+      max_dP = std::max(max_dP, (v1_after.P - a_after.P).cwiseAbs().maxCoeff());
+    }
+
+    if (type == 0) {
+      // The real Converter publishes its extrapolated velocity at this IMU
+      // Header. This is a query-time estimate, not a Kistler sample retimed.
+      const auto pred_x = fx.query(stamp), pred_y = fy.query(stamp);
+      const bool use_x = kistler_seen && kistler_x_selected && pred_x.initialized;
+      const bool use_y = kistler_seen && kistler_y_selected && pred_y.initialized;
+      if ((use_x || use_y) && selected(stamp, seed.x.stamp_ns, windows)) {
+        Estimate a_at_output; ImuSample held_at_output;
+        if (a.atAfterEvents(stamp, a_at_output, &held_at_output)) {
+          OpticalVelocityMeasurement z;
+          z.stamp_ns = stamp; z.xy = {pred_x.velocity, pred_y.velocity};
+          z.variance = 0.26; z.status_good = true; z.use_x = use_x; z.use_y = use_y;
+          OpticalVelocityObservation observation(optical_in_imu, identity);
+          const auto lin = observation.linearize(a_at_output.x, held_at_output.omega, z);
+          const Eigen::MatrixXd hpht = lin.H * a_at_output.P * lin.H.transpose();
+          predictions << stamp << ',' << fx.measurementStampNs() << ','
+              << (stamp - fx.measurementStampNs()) * 1e-6 << ',' << use_x << ',' << use_y << ','
+              << last_kistler_raw_x << ',' << last_kistler_raw_y << ','
+              << pred_x.velocity << ',' << pred_y.velocity << ','
+              << pred_x.variance << ',' << pred_y.variance << ',';
+          int ix = use_x ? 0 : -1, iy = use_y ? (use_x ? 1 : 0) : -1;
+          predictions << (ix >= 0 ? lin.residual[ix] : std::numeric_limits<double>::quiet_NaN()) << ','
+              << (iy >= 0 ? lin.residual[iy] : std::numeric_limits<double>::quiet_NaN()) << ','
+              << (ix >= 0 ? hpht(ix, ix) : std::numeric_limits<double>::quiet_NaN()) << ','
+              << (iy >= 0 ? hpht(iy, iy) : std::numeric_limits<double>::quiet_NaN()) << ",1\n";
+        }
+      }
+      if (mode == "V1" && (use_x || use_y)) {
+        OpticalVelocityMeasurement z;
+        z.stamp_ns = stamp;
+        z.xy = {pred_x.velocity, pred_y.velocity};
+        z.variance = std::min(r_x, r_y);
+        z.status_good = true; z.use_x = use_x; z.use_y = use_y;
+        SensorEvent v1_event{stamp, id | (uint64_t{1} << 63), z};
+        if (use_x) v1_event.covariance_diagonal.push_back(r_x);
+        if (use_y) v1_event.covariance_diagonal.push_back(r_y);
+        ObservationUpdateTrace v1_trace;
+        const bool capture = selected(stamp, seed.x.stamp_ns, windows);
+        const auto start_v1 = std::chrono::steady_clock::now();
+        const auto v1_result = candidate.ingest(v1_event, capture ? &v1_trace : nullptr);
+        const uint64_t elapsed_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start_v1).count());
+        const Estimate after = candidate.current();
+        ++v1_updates;
+        if (v1_result.update.accepted) ++v1_fused;
+        if (capture) {
+          writeEvent("V1", stamp, "KISTLER_CONVERTER_OUTPUT", v1_result, elapsed_ns,
+                     nullptr, nullptr);
+          writeUpdate("V1", stamp, v1_result, v1_trace);
+        }
+        max_dp = std::max(max_dp, (after.x.p - a.current().x.p).norm());
+        max_dv = std::max(max_dv, (after.x.v - a.current().x.v).norm());
+        max_dR = std::max(max_dR, so3Log(a.current().x.R.transpose() * after.x.R).norm());
+        max_dP = std::max(max_dP, (after.P - a.current().P).cwiseAbs().maxCoeff());
+      }
+    }
+    while (next_tick <= frontier) {
+      Estimate a_sample; ImuSample a_held;
+      if (selected(next_tick, seed.x.stamp_ns, windows) && a.atAfterEvents(next_tick, a_sample, &a_held))
+        writeState(states, mode == "A" ? "A" : "A_REFERENCE", next_tick, frontier,
+                   a_sample, a_held, imu_in_base);
+      next_tick += 10000000LL;
+    }
+    if (mode == "V1") {
+      // The V1 candidate deliberately replaces each raw Kistler event with an
+      // IMU-header-time converter output. Its committed frontier can therefore
+      // lag A's frontier briefly; schedule candidate samples from its own
+      // frontier so missing IMU ticks are not mistaken for missing states.
+      const int64_t v1_frontier = candidate.current().x.stamp_ns;
+      while (next_v1_tick <= v1_frontier) {
+        Estimate v1_sample; ImuSample v1_held;
+        if (selected(next_v1_tick, seed.x.stamp_ns, windows) &&
+            candidate.atAfterEvents(next_v1_tick, v1_sample, &v1_held))
+          writeState(states, "V1", next_v1_tick, v1_frontier, v1_sample, v1_held, imu_in_base);
+        next_v1_tick += 10000000LL;
+      }
+    }
+    if (rows % 50000 == 0) {
+      std::cerr << "rows=" << rows << " t=" << (stamp - seed.x.stamp_ns) * 1e-9 << "s\n";
+      states.flush(); calib.flush(); events.flush();
+    }
+  }
+  summary << "metric,value\nrows," << rows << "\nA_accept_mismatches," << a_accept_mismatch
+      << "\nA_fused_mismatches," << a_fused_mismatch << "\nA_max_position_error_m," << max_a_dp
+      << "\nA_max_velocity_error_mps," << max_a_dv << "\nA_max_attitude_error_rad," << max_a_dR
+      << "\nA_max_gyro_bias_error," << max_a_dbg << "\nA_max_accel_bias_error," << max_a_dba
+      << "\nV1_accept_mismatches," << v1_accept_mismatch
+      << "\nV1_updates," << v1_updates << "\nV1_fused_updates," << v1_fused
+      << "\nmax_position_delta_m," << max_dp << "\nmax_velocity_delta_mps," << max_dv
+      << "\nmax_attitude_delta_rad," << max_dR << "\nmax_covariance_delta," << max_dP
+      << "\nwall_timeout," << timed_out << '\n';
+  if (timed_out) return 3;
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr << "i8b2_replay: " << e.what() << '\n';
+  return 1;
+}
