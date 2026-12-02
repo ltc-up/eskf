@@ -22,6 +22,14 @@ void VelocityAdapter::setStatus(int64_t stamp_ns, int status)
   status_ = status;
 }
 
+bool VelocityAdapter::opticalUsableAt(int64_t stamp_ns) const
+{
+  return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 &&
+      last_valid_optical_stamp_ns_ > 0 &&
+      std::abs(stamp_ns - status_stamp_ns_) <= kKistlerStatusFreshnessNs &&
+      std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= kKistlerStatusFreshnessNs;
+}
+
 /**
  * @brief Validate Kistler status age, unique sample time and production zero-resultant fault.
  * @param msg Raw EAV25 Kistler packet with velocity in m/s.
@@ -52,6 +60,7 @@ VelocityAdapter::checkedOptical(const eav25_bsu_msgs::msg::Kistler& msg, double 
   } else {
     result.reason = "VALID";
     result.measurement.status_good = true;
+    last_valid_optical_stamp_ns_ = z.stamp_ns;
   }
   if (z.stamp_ns > last_optical_stamp_ns_) {
     last_optical_stamp_ns_ = z.stamp_ns;

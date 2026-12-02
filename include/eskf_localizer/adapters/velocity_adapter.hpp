@@ -31,6 +31,7 @@ public:
 
   /** @brief Cache a Kistler `stst` sample and its sensor Header time. */
   void setStatus(int64_t stamp_ns, int status);
+  bool opticalUsableAt(int64_t stamp_ns) const;
 
   /**
    * @brief Check Kistler fields, status freshness, duplicate time and zero-resultant fault.
@@ -61,6 +62,7 @@ private:
   int64_t status_stamp_ns_ = 0;
   /// Latest Kistler data timestamp examined, including invalid packets.
   int64_t last_optical_stamp_ns_ = 0;
+  int64_t last_valid_optical_stamp_ns_ = 0;
   /// Cached raw `stst` from status_stamp_ns_.
   int status_ = -1;
 };

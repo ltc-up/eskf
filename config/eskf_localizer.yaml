@@ -8,6 +8,7 @@
     use_vectornav_fallback: true
     output:
       mode: A
+      formal_100hz: true
     imu:
       bosch_timeout_ms: 50.0
       pair_window_ms: 10.0

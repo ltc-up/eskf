@@ -72,6 +72,31 @@ TEST(Adapters, ImuAndVelocityFrames)
   EXPECT_EQ(direct.stamp_ns, 3000000000LL);
 }
 
+TEST(Adapters, KistlerWheelArbitrationNeedsRecentAcceptedSample)
+{
+  VelocityAdapter adapter;
+  eav25_bsu_msgs::msg::Kistler sample;
+  sample.header.stamp.sec = 2;
+  sample.header.frame_id = "kistler";
+  sample.velocity_raw.x = 8.0;
+  sample.velocity_raw.y = 1.0;
+  sample.resultant_velocity_raw.x = 8.0;
+  adapter.setStatus(2000000000LL, 0);
+  EXPECT_FALSE(adapter.opticalUsableAt(2000000000LL));
+  EXPECT_TRUE(adapter.checkedOptical(sample, 8.0).measurement.status_good);
+  EXPECT_TRUE(adapter.opticalUsableAt(2000000000LL));
+  adapter.setStatus(1990000000LL, 1);  // delayed fault cannot supersede newer status
+  EXPECT_TRUE(adapter.opticalUsableAt(2000000000LL));
+  adapter.setStatus(2100000000LL, 1);
+  EXPECT_FALSE(adapter.opticalUsableAt(2100000000LL));
+  adapter.setStatus(2200000000LL, 0);
+  EXPECT_FALSE(adapter.opticalUsableAt(2200000000LL));
+  sample.header.stamp.nanosec = 200000000;
+  EXPECT_TRUE(adapter.checkedOptical(sample, 8.0).measurement.status_good);
+  EXPECT_TRUE(adapter.opticalUsableAt(2200000000LL));
+  EXPECT_FALSE(adapter.opticalUsableAt(2350000000LL));
+}
+
 TEST(Adapters, LidarRejectedSentinel)
 {
   LidarPoseAdapter adapter;

@@ -75,7 +75,7 @@ requires runtime profiling before data-path optimization.
 | `topics.wheel` | `/vehicle/eav26_bsu/wheels_speed` | `WheelSpeed`, raw left/right angular speed |
 | `topics.steering` | `/vehicle/eav26_bsu/psa_status` | `PsaStatus`, steering angle |
 | `topics.lidar_pose` | `/localization/ndt_pose` | `PoseWithCovarianceStamped`, map/base pose |
-| `topics.initial_pose` | `/initialpose3d` | transient-local map/base initial pose from `global_init` |
+| `topics.initial_pose` | `/initialpose3d` | transient-local map/base initial pose from `global_init` or a verified operator publisher |
 | `topics.gnss` | `/vectornav/raw/gps` | optional continuous 3D GNSS; disabled by default |
 | `topics.planner_s` | `/flyeagle/a2rl/planner/reference_s_distance` | AUTO GNSS road-section input |
 
@@ -171,12 +171,20 @@ velocity and 6×6 covariance include the IMU-to-base lever correction.
 ### I7 output continuity candidates
 
 `output.mode` accepts `A` (default), `B`, `C`, `ABC`, `AB4`, or `ABCD` at startup. A retains the
-production event-by-event posterior Odometry, including its existing
+production posterior filter state, including its existing
 `/localization/eskf/prediction` output. B and C additionally publish a
 comparison Odometry on `topics.output_candidate`; they do not change the
 production Odometry, NDT Seed, Deskew, Observer input, or TF ownership. This
 keeps the feedback loop identical during the continuity comparison.
 Changing B/C into the formal output requires separate closed-loop validation.
+
+`output.formal_100hz=true` (the current production configuration) publishes
+the A posterior at most once per real 10 ms selected-IMU Header slot. It
+suppresses per-observation formal publishes, so no synthetic Header or fixed
+output wait is introduced. Set it to `false` to restore the previous
+event-by-event A publication behavior for a controlled rollback. This
+setting changes only output scheduling; NDT Seed and history queries continue
+to use the raw posterior state.
 
 `ABC` keeps production A on the existing Odometry route and publishes ten
 isolated comparison topics under `/localization/eskf/i7/`: B at 0 ms and 10 ms
@@ -406,6 +414,17 @@ and displays the current `/eskf_state`; it does not test Seed delivery or wait
 for closed-loop tracking. The ESKF node monitors localization health and logs
 state/source transitions. Confirm ongoing NDT feedback and localization in
 Foxglove before relying on the output.
+
+For the isolated Loop10 engineering replay, `research/i8p1/run_loop10_ros.py`
+starts the ESKF stack without `global_init`. At bag offset 350 s it publishes
+the recorded production EKF `map`/`base_link` pose through `ros2 topic pub
+/initialpose3d` with a fresh playback `/clock` Header, then calls
+`/trigger_node`. The archived EKF pose is valid only near that bag offset;
+the script rejects other starts. It records the actual ROS Odometry and NDT
+topics to MCAP, while preserving the original sensor Headers and map. This
+replay convenience does not change the operator initialization procedure on
+the vehicle. The exact message and publication time are saved in
+`manual_initial_pose.log` beside each replay recording.
 Do not run the replaced converter alongside ESKF: it publishes the observer
 Twist/acceleration topics, and `filter_inited` does not suppress those outputs.
 

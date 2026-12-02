@@ -138,7 +138,6 @@ private:
   bool active_ = false;
   std::chrono::steady_clock::time_point active_since_steady_{};
   /// Latest Kistler status (`stst == 0`).
-  bool kistler_good_ = false;
   int64_t active_since_ros_ns_ = 0;
   /// One-second summary counters; callback synchronization uses mutex_.
   std::chrono::steady_clock::time_point last_diagnostics_summary_{};
@@ -167,6 +166,8 @@ private:
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
   char output_mode_ = 'A';
+  bool formal_100hz_ = false;
+  int64_t last_formal_output_ns_ = 0;
   int64_t next_output_ns_ = 0;
   std::array<int64_t, 11> comparison_next_ns_{};
   int64_t last_candidate_imu_ns_ = 0;

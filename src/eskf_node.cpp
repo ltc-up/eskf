@@ -87,6 +87,7 @@ void EskfNode::declareParameters()
   declare_parameter("topics.output_candidate_c200_10", std::string("/localization/eskf/i7/c_tau200_delay_10ms"));
   declare_parameter("topics.output_candidate_d_joint_0", std::string("/localization/eskf/i7/d_joint_tau50_delay_0ms"));
   declare_parameter("output.mode", std::string("A"));
+  declare_parameter("output.formal_100hz", false);
   declare_parameter("research.event_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
   declare_parameter("research.event_trace_end_ns", int64_t{0});
@@ -175,6 +176,7 @@ void EskfNode::configureCore()
       mode != "AB4" && mode != "ABCD")
     throw std::invalid_argument("output.mode must be A, B, C, ABC, AB4, or ABCD");
   output_mode_ = mode == "ABC" ? 'X' : (mode == "AB4" ? 'Y' : (mode == "ABCD" ? 'Z' : mode[0]));
+  formal_100hz_ = get_parameter("output.formal_100hz").as_bool();
   if (output_mode_ == 'C')
     output_predictor_ = std::make_unique<OutputPredictor>(ImuNoise{});
   if (output_mode_ == 'X' || output_mode_ == 'Y' || output_mode_ == 'Z') {
@@ -301,7 +303,6 @@ void EskfNode::createSubscriptions()
       [this](eav25_bsu_msgs::msg::KistlerStatus::SharedPtr x) {
         enqueueInput([this, x] {
           std::lock_guard<std::mutex> l(mutex_);
-          kistler_good_ = x->stst == 0;
           velocity_adapter_.setStatus(stampNs(x->header.stamp), x->stst);
         }, false, "KISTLER_STATUS");
       });
@@ -414,7 +415,8 @@ void EskfNode::createServices()
           res->message = reason.str();
           return;
         }
-        if (!active_) {
+        const bool was_active = active_;
+        if (!was_active) {
           active_since_steady_ = steady_now;
           active_since_ros_ns_ = now_ns;
           const auto activation_state = trackingStateName(state);
@@ -422,7 +424,10 @@ void EskfNode::createServices()
         }
         active_ = true;
         output_->setPublishingEnabled(true);
-        output_->publishEstimate(estimator_->current(), estimator_->currentImu());
+        if (!was_active) {
+          output_->publishEstimate(estimator_->current(), estimator_->currentImu());
+          if (formal_100hz_) last_formal_output_ns_ = estimator_->current().x.stamp_ns;
+        }
         res->success = true;
         res->message = std::string("publication enabled; startup state ") + trackingStateName(state);
       });
@@ -554,12 +559,12 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
     input_epoch_.fetch_add(1, std::memory_order_release);
     imu_queue_.clear();
   }
-  kistler_good_ = false;
   if (active_) {
     active_since_steady_ = request.steady_now;
     active_since_ros_ns_ = request.now_ns;
   }
   output_->publishEstimate(estimator_->current(), estimator_->selectedImu());
+  if (formal_100hz_) last_formal_output_ns_ = estimator_->current().x.stamp_ns;
   RCLCPP_WARN(get_logger(),
       "ESKF_RELOCALIZED pose_header_ns=%ld epoch_imu_ns=%ld pending_cleared=1",
       static_cast<long>(request.pose_stamp_ns),
@@ -709,7 +714,7 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
         static_cast<long>(completed.current.x.stamp_ns),
         (event.stamp_ns - completed.current.x.stamp_ns) * 1e-6);
   }
-  if (completed.publish_estimate) {
+  if (completed.publish_estimate && !formal_100hz_) {
     output_->publishEstimate(completed.current, completed.current_imu);
   }
 }
@@ -837,6 +842,16 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
       output_->publishRawMotion(step.selected, &motion.velocity, motion.variance);
     } else {
       output_->publishRawMotion(step.selected, nullptr, 0.0);
+    }
+    if (formal_100hz_ && estimator_->initialized()) {
+      const auto current = estimator_->current();
+      constexpr int64_t period_ns = 10000000LL;
+      if (current.x.stamp_ns == selected.stamp_ns &&
+          (last_formal_output_ns_ == 0 ||
+           current.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
+        output_->publishEstimate(current, selected);
+        last_formal_output_ns_ = current.x.stamp_ns;
+      }
     }
     publishScheduledCandidate(step.selected, selection.switched);
   }
@@ -1180,7 +1195,8 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
   }
-  publishVelocityReports(estimator_->processWheel(z, kistler_good_, true));
+  publishVelocityReports(estimator_->processWheel(
+      z, velocity_adapter_.opticalUsableAt(z.stamp_ns), true));
   publishVelocityReports(estimator_->drainVelocity(z.stamp_ns));
 }
 
@@ -1197,7 +1213,8 @@ void EskfNode::onLegacyWheelTwist(
   std::lock_guard<std::mutex> lock(mutex_);
   const auto measurement = velocity_adapter_.legacyTwist(*message);
   const auto reports = estimator_->processLegacyWheel(
-      measurement, message->header.frame_id == "base_link", kistler_good_,
+      measurement, message->header.frame_id == "base_link",
+      velocity_adapter_.opticalUsableAt(measurement.stamp_ns),
       std::chrono::steady_clock::now());
   publishVelocityReports(reports);
   if (reports.should_drain)
