@@ -283,6 +283,39 @@ TEST(Replay, DelayedAndDuplicate)
   EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
 }
 
+TEST(Replay, NdtOutlierIsRejectedAndNormalMatchCanRecover)
+{
+  Estimate estimate;
+  estimate.x.stamp_ns = 1000000000LL;
+  estimate.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = estimate.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  for (int i = 1; i <= 10; ++i) {
+    ImuSample imu = held;
+    imu.stamp_ns = estimate.x.stamp_ns + i * 10000000LL;
+    ASSERT_TRUE(replay.ingest({imu.stamp_ns, static_cast<uint64_t>(i), imu}).accepted);
+  }
+  LidarPoseMeasurement bad;
+  bad.stamp_ns = 1050000000LL;
+  bad.p_base = Eigen::Vector3d(100.0, -80.0, 30.0);
+  const auto rejected = replay.ingest({bad.stamp_ns, 100, bad});
+  EXPECT_TRUE(rejected.accepted) << rejected.reason;
+  EXPECT_FALSE(rejected.update.accepted);
+  EXPECT_EQ(rejected.reason, "LIDAR_PHYSICAL_GATE");
+
+  LidarPoseMeasurement good;
+  good.stamp_ns = 1080000000LL;
+  good.p_base = Eigen::Vector3d(0.08, -0.04, 0.01);
+  const auto recovered = replay.ingest({good.stamp_ns, 101, good});
+  EXPECT_TRUE(recovered.accepted) << recovered.reason;
+  EXPECT_TRUE(recovered.update.accepted) << recovered.update.reason;
+  EXPECT_TRUE(validCovariance(replay.current().P));
+}
+
 TEST(Replay, ObservationTraceSeparatesHeaderUpdateFromFrontierReplay)
 {
   Estimate estimate;

@@ -47,3 +47,36 @@ TEST(ConverterSpeedFilter, OneSecondGapResetsInitializationBeforeNextInput)
   EXPECT_DOUBLE_EQ(restarted.velocity, -1.0);
 }
 
+TEST(ConverterSpeedFilter, BackwardQueryIsIdentifiedAndMustNotBeUsedAsForecast)
+{
+  ConverterSpeedFilter filter;
+  filter.push(2000000000LL, 8.0);
+  filter.push(2010000000LL, 9.0);
+  const auto backward = filter.query(2005000000LL);
+  ASSERT_TRUE(backward.initialized);
+  EXPECT_LT(backward.query_age_s, 0.0);
+  EXPECT_EQ(backward.measurement_stamp_ns, 2010000000LL);
+  // This verifies the legacy filter API's behavior. The I8-B2a V1 wrapper
+  // separately rejects such a query and waits for an IMU Header >= sample time.
+}
+
+TEST(ConverterSpeedFilter, StepInputSettlesAndDropoutRecoveryStartsFromNewSample)
+{
+  ConverterSpeedFilter filter;
+  filter.push(1000000000LL, 5.0);
+  for (int i = 1; i <= 20; ++i)
+    filter.push(1000000000LL + i * 4000000LL, i < 5 ? 5.0 : 12.0);
+  const auto step = filter.atMeasurementTime();
+  ASSERT_TRUE(step.initialized);
+  EXPECT_GT(step.velocity, 5.0);
+  // The original [v,a,j] model can overshoot because acceleration and jerk
+  // remain estimated states; preserve and characterize that behavior.
+  EXPECT_GT(step.velocity, 12.0);
+  EXPECT_LT(step.velocity, 15.0);
+  const auto stale = filter.query(2100000001LL);
+  EXPECT_FALSE(stale.initialized);
+  filter.push(2110000000LL, -2.0);
+  const auto recovered = filter.atMeasurementTime();
+  EXPECT_TRUE(recovered.initialized);
+  EXPECT_DOUBLE_EQ(recovered.velocity, -2.0);
+}

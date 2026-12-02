@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -10,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "converter_speed_filter.hpp"
@@ -118,27 +120,24 @@ void writeState(std::ostream& out, const char* mode, int64_t tick, int64_t front
 int main(int argc, char** argv) try
 {
   if (argc < 5) {
-    std::cerr << "usage: i8b2_replay TRACE SEED OUT_PREFIX A|V1 "
-                 "[--duration-s=1145] [--windows=836:870,...] "
-                 "[--v1-rx=VAR] [--v1-ry=VAR] [--wall-timeout-s=3600]\n";
+    std::cerr << "usage: i8b2_replay TRACE SEED OUT_PREFIX A|V1H|ADS|V1HDS|V1 "
+                 "[--duration-s=1145] [--windows=836:870,...] [--wall-timeout-s=3600]\n";
     return 2;
   }
   const std::string mode = argv[4];
-  if (mode != "A" && mode != "V1") throw std::runtime_error("mode must be A or V1");
-  double duration_s = 1145., timeout_s = 3600., r_x = 0.10, r_y = 0.10;
+  if (mode != "A" && mode != "V1H" && mode != "ADS" && mode != "V1HDS" && mode != "V1")
+    throw std::runtime_error("mode must be A, V1H, ADS, V1HDS, or V1");
+  double duration_s = 1145., timeout_s = 3600.;
   std::string window_arg;
   for (int i = 5; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg.rfind("--duration-s=", 0) == 0) duration_s = std::stod(arg.substr(13));
     else if (arg.rfind("--windows=", 0) == 0) window_arg = arg.substr(10);
-    else if (arg.rfind("--v1-rx=", 0) == 0) r_x = std::stod(arg.substr(8));
-    else if (arg.rfind("--v1-ry=", 0) == 0) r_y = std::stod(arg.substr(8));
     else if (arg.rfind("--wall-timeout-s=", 0) == 0) timeout_s = std::stod(arg.substr(17));
     else throw std::runtime_error("unknown option " + arg);
   }
-  if (!(duration_s > 0.) || duration_s > 1200. || !(timeout_s > 0.) || timeout_s > 7200. ||
-      !(r_x > 0.) || !(r_y > 0.) || !std::isfinite(r_x) || !std::isfinite(r_y))
-    throw std::runtime_error("duration, timeout, or V1 variance outside valid range");
+  if (!(duration_s > 0.) || duration_s > 1200. || !(timeout_s > 0.) || timeout_s > 7200.)
+    throw std::runtime_error("duration or timeout outside valid range");
 
   ImuSample held;
   const Estimate seed = loadSeed(argv[2], held);
@@ -153,8 +152,18 @@ int main(int argc, char** argv) try
   DelayedReplay candidate(seed, held, noise, imu_in_base, zero, optical_in_imu, identity);
   candidate.setHorizon(500000000LL);
   i8b2::ConverterSpeedFilter fx, fy;
-  bool kistler_seen = false, kistler_x_selected = false, kistler_y_selected = false;
-  double last_kistler_raw_x = 0.0, last_kistler_raw_y = 0.0;
+  i8b2::ConverterSpeedFilter causal_fx, causal_fy;
+  struct PendingKistler { int64_t stamp; uint64_t id; OpticalVelocityMeasurement z; };
+  std::deque<PendingKistler> pending_kistler;
+  uint64_t selected_id = 0, last_v1_id = 0;
+  int64_t selected_stamp = 0, next_decimation = ((seed.x.stamp_ns / 10000000LL) + 1) * 10000000LL;
+  double selected_raw_x = 0.0, selected_raw_y = 0.0;
+  bool selected_use_x = false, selected_use_y = false;
+  uint64_t candidate_velocity_updates = 0, candidate_velocity_accepts = 0;
+  uint64_t unique_physical_ids = 0, repeated_physical_ids = 0, invalid_forecasts = 0;
+  std::unordered_set<uint64_t> used_physical_ids;
+  uint64_t overwritten_unfused_samples = 0;
+  uint64_t selected_decimated = 0;
 
   std::ifstream trace(argv[1]);
   const std::string prefix = argv[3];
@@ -162,8 +171,10 @@ int main(int argc, char** argv) try
       predictions(prefix + ".predictions.csv"), events(prefix + ".events.csv"),
       updates(prefix + ".updates.csv"),
       summary(prefix + ".summary.csv");
+  std::ofstream velocity_audit(prefix + ".velocity.csv");
   std::string header, line;
-  if (!trace || !states || !calib || !predictions || !events || !updates || !summary || !std::getline(trace, header))
+  if (!trace || !states || !calib || !predictions || !events || !updates || !summary ||
+      !velocity_audit || !std::getline(trace, header))
     throw std::runtime_error("cannot open trace or output");
   const auto c = makeColumns(header);
   states << std::setprecision(17); calib << std::setprecision(17);
@@ -177,10 +188,13 @@ int main(int argc, char** argv) try
                  "HPHT_x,HPHT_y,A_update_available\n";
   events << "mode,stamp_ns,source,accepted,fused,reason,nis,innovation,raw_innovation,"
             "R_update,Pdiag_before,Pdiag_after,compute_ns\n";
-  updates << "mode,stamp_ns,accepted,reason,nis,raw_nis,dp_base_body_x,dp_base_body_y,"
+  updates << "mode,stamp_ns,source,accepted,reason,nis,raw_nis,dp_base_body_x,dp_base_body_y,"
              "dp_base_body_z,dv_map_x,dv_map_y,dv_map_z,dtheta_right_x,dtheta_right_y,"
              "dtheta_right_z,dbg_x,dbg_y,dbg_z,dba_x,dba_y,dba_z,Pdiag_before,Pdiag_after,"
              "Ppv_before,Ppv_after,PpTheta_before,PpTheta_after,H,innovation,R,HPHT\n";
+  velocity_audit << std::setprecision(17)
+      << "mode,physical_id,measurement_stamp_ns,fusion_stamp_ns,age_ms,raw_vx,raw_vy,"
+         "filtered_vx,filtered_vy,used_vx,used_vy,accepted,raw_nis,reason\n";
   auto writeEvent = [&](const char* which, int64_t stamp, const std::string& source,
                         const ReplayResult& r, uint64_t ns,
                         const Eigen::Matrix<double, 15, 1>* before,
@@ -202,7 +216,8 @@ int main(int argc, char** argv) try
     if (after) for (int i = 0; i < 15; ++i) events << (i ? ";" : "") << (*after)[i];
     events << ',' << ns << '\n';
   };
-  auto writeUpdate = [&](const char* which, int64_t stamp, const ReplayResult& result,
+  auto writeUpdate = [&](const char* which, int64_t stamp, const std::string& source,
+                         const ReplayResult& result,
                          const ObservationUpdateTrace& trace_update) {
     if (!trace_update.available) return;
     const auto& before = trace_update.before;
@@ -214,7 +229,7 @@ int main(int argc, char** argv) try
     const Eigen::Vector3d dtheta = so3Log(before.x.R.transpose() * after.x.R);
     const Eigen::Vector3d dbg = after.x.bg - before.x.bg;
     const Eigen::Vector3d dba = after.x.ba - before.x.ba;
-    updates << which << ',' << stamp << ',' << result.update.accepted << ','
+    updates << which << ',' << stamp << ',' << source << ',' << result.update.accepted << ','
         << (result.update.reason.empty() ? result.reason : result.update.reason) << ','
         << result.update.nis << ',' << result.update.raw_nis << ','
         << dp_body.x() << ',' << dp_body.y() << ',' << dp_body.z() << ','
@@ -257,7 +272,7 @@ int main(int argc, char** argv) try
   double max_dp = 0., max_dv = 0., max_dR = 0., max_dP = 0.;
   int64_t end_ns = seed.x.stamp_ns + static_cast<int64_t>(duration_s * 1e9);
   int64_t next_tick = ((seed.x.stamp_ns / 10000000LL) + 1) * 10000000LL;
-  int64_t next_v1_tick = next_tick;
+  int64_t next_candidate_state_tick = next_tick;
   const auto wall_start = std::chrono::steady_clock::now();
   bool timed_out = false;
   while (std::getline(trace, line)) {
@@ -290,10 +305,7 @@ int main(int argc, char** argv) try
       z.use_y = row.d("payload5") > .5; payload = z;
       if (z.status_good) {
         fx.push(stamp, z.xy.x()); fy.push(stamp, z.xy.y());
-        kistler_seen = true;
-        kistler_x_selected = z.use_x;
-        kistler_y_selected = z.use_y;
-        last_kistler_raw_x = z.xy.x(); last_kistler_raw_y = z.xy.y();
+        pending_kistler.push_back({stamp, id, z});
       }
     } else if (type == 4) {
       WheelVelocityMeasurement z; z.stamp_ns = stamp; z.speed_m_s = row.d("payload0");
@@ -301,15 +313,14 @@ int main(int argc, char** argv) try
     } else continue;
 
     ObservationUpdateTrace a_trace;
-    const bool trace_update = type == 3 && selected(stamp, seed.x.stamp_ns, windows);
+    const bool trace_update = type != 0 && selected(stamp, seed.x.stamp_ns, windows);
     const auto start_a = std::chrono::steady_clock::now();
     const ReplayResult a_result = a.ingest({stamp, id, payload}, trace_update ? &a_trace : nullptr);
     const uint64_t a_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - start_a).count());
     const Estimate a_after = a.current();
-    if (type == 4 && a_result.accepted && a_result.update.accepted)
-      kistler_x_selected = false; // accepted Wheel vx is the current arbiter choice
-    if (trace_update) writeUpdate("A", stamp, a_result, a_trace);
+    const std::string event_source = row.fields[c.at("source")];
+    if (trace_update) writeUpdate("A", stamp, event_source, a_result, a_trace);
     if (a_result.accepted != (row.i("accepted") != 0)) ++a_accept_mismatch;
     if (type != 0 && a_result.update.accepted != (row.i("fused") != 0)) ++a_fused_mismatch;
     max_a_dp = std::max(max_a_dp, (a_after.x.p - Eigen::Vector3d(
@@ -323,7 +334,7 @@ int main(int argc, char** argv) try
         row.d("bgx"), row.d("bgy"), row.d("bgz"))).norm());
     max_a_dba = std::max(max_a_dba, (a_after.x.ba - Eigen::Vector3d(
         row.d("bax"), row.d("bay"), row.d("baz"))).norm());
-    if (trace_update && a_trace.available) {
+    if (type == 3 && trace_update && a_trace.available) {
       const auto& raw = std::get<OpticalVelocityMeasurement>(payload);
       const auto sample_x = fx.atMeasurementTime(), sample_y = fy.atMeasurementTime();
       const auto forecast_x = fx.predictAt(frontier), forecast_y = fy.predictAt(frontier);
@@ -351,17 +362,17 @@ int main(int argc, char** argv) try
     if (type != 0 && selected(stamp, seed.x.stamp_ns, windows))
       writeEvent("A", stamp, row.fields[c.at("source")], a_result, a_ns, nullptr, nullptr);
 
-    if (mode == "V1" && type != 3) {
+    if (mode != "A" && type != 3) {
       SensorEvent v1_event{stamp, id, payload};
       const Estimate v1_before = candidate.current();
       const auto start_v1 = std::chrono::steady_clock::now();
       ObservationUpdateTrace v1_trace;
-      const bool capture_v1 = type == 3 && selected(stamp, seed.x.stamp_ns, windows);
+      const bool capture_v1 = type != 0 && selected(stamp, seed.x.stamp_ns, windows);
       const ReplayResult v1_result = candidate.ingest(v1_event, capture_v1 ? &v1_trace : nullptr);
       const uint64_t v1_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - start_v1).count());
       const Estimate v1_after = candidate.current();
-      if (capture_v1) writeUpdate("V1", stamp, v1_result, v1_trace);
+      if (capture_v1) writeUpdate(mode.c_str(), stamp, event_source, v1_result, v1_trace);
       if (type != 0) {
         ++v1_updates;
         if (v1_result.update.accepted) ++v1_fused;
@@ -369,88 +380,107 @@ int main(int argc, char** argv) try
       }
       Eigen::Matrix<double, 15, 1> pb = v1_before.P.diagonal(), pa = v1_after.P.diagonal();
       if (type != 0 && selected(stamp, seed.x.stamp_ns, windows))
-        writeEvent("V1", stamp, row.fields[c.at("source")], v1_result, v1_ns, &pb, &pa);
+        writeEvent(mode.c_str(), stamp, row.fields[c.at("source")], v1_result, v1_ns, &pb, &pa);
       max_dp = std::max(max_dp, (v1_after.x.p - a_after.x.p).norm());
       max_dv = std::max(max_dv, (v1_after.x.v - a_after.x.v).norm());
       max_dR = std::max(max_dR, so3Log(a_after.x.R.transpose() * v1_after.x.R).norm());
       max_dP = std::max(max_dP, (v1_after.P - a_after.P).cwiseAbs().maxCoeff());
     }
 
-    if (type == 0) {
-      // The real Converter publishes its extrapolated velocity at this IMU
-      // Header. This is a query-time estimate, not a Kistler sample retimed.
-      const auto pred_x = fx.query(stamp), pred_y = fy.query(stamp);
-      const bool use_x = kistler_seen && kistler_x_selected && pred_x.initialized;
-      const bool use_y = kistler_seen && kistler_y_selected && pred_y.initialized;
-      if ((use_x || use_y) && selected(stamp, seed.x.stamp_ns, windows)) {
-        Estimate a_at_output; ImuSample held_at_output;
-        if (a.atAfterEvents(stamp, a_at_output, &held_at_output)) {
-          OpticalVelocityMeasurement z;
-          z.stamp_ns = stamp; z.xy = {pred_x.velocity, pred_y.velocity};
-          z.variance = 0.26; z.status_good = true; z.use_x = use_x; z.use_y = use_y;
-          OpticalVelocityObservation observation(optical_in_imu, identity);
-          const auto lin = observation.linearize(a_at_output.x, held_at_output.omega, z);
-          const Eigen::MatrixXd hpht = lin.H * a_at_output.P * lin.H.transpose();
-          predictions << stamp << ',' << fx.measurementStampNs() << ','
-              << (stamp - fx.measurementStampNs()) * 1e-6 << ',' << use_x << ',' << use_y << ','
-              << last_kistler_raw_x << ',' << last_kistler_raw_y << ','
-              << pred_x.velocity << ',' << pred_y.velocity << ','
-              << pred_x.variance << ',' << pred_y.variance << ',';
-          int ix = use_x ? 0 : -1, iy = use_y ? (use_x ? 1 : 0) : -1;
-          predictions << (ix >= 0 ? lin.residual[ix] : std::numeric_limits<double>::quiet_NaN()) << ','
-              << (iy >= 0 ? lin.residual[iy] : std::numeric_limits<double>::quiet_NaN()) << ','
-              << (ix >= 0 ? hpht(ix, ix) : std::numeric_limits<double>::quiet_NaN()) << ','
-              << (iy >= 0 ? hpht(iy, iy) : std::numeric_limits<double>::quiet_NaN()) << ",1\n";
+    if (type == 3 && mode != "A") {
+      const auto& raw = std::get<OpticalVelocityMeasurement>(payload);
+      if (mode == "V1H" && raw.status_good) {
+        auto z = raw; z.xy = {fx.atMeasurementTime().velocity, fy.atMeasurementTime().velocity};
+        z.variance = 0.26;
+        SensorEvent event{stamp, id | (uint64_t{1} << 63), z};
+        ObservationUpdateTrace tr;
+        const auto result = candidate.ingest(event, selected(stamp, seed.x.stamp_ns, windows) ? &tr : nullptr);
+        ++candidate_velocity_updates;
+        if (used_physical_ids.insert(id).second) ++unique_physical_ids;
+        else ++repeated_physical_ids;
+        if (result.update.accepted) ++candidate_velocity_accepts;
+        if (selected(stamp, seed.x.stamp_ns, windows))
+          writeUpdate(mode.c_str(), stamp, "KISTLER_FILTERED_HEADER", result, tr);
+        velocity_audit << mode << ',' << id << ',' << stamp << ',' << stamp << ",0," << raw.xy.x() << ',' << raw.xy.y()
+          << ',' << z.xy.x() << ',' << z.xy.y() << ',' << z.xy.x() << ',' << z.xy.y() << ','
+          << result.update.accepted << ',' << result.update.raw_nis << ',' << result.update.reason << '\n';
+      }
+      if ((mode == "ADS" || mode == "V1HDS") && raw.status_good && stamp >= next_decimation) {
+        do { next_decimation += 10000000LL; } while (stamp >= next_decimation);
+        ++selected_decimated;
+        auto z = raw;
+        if (mode == "V1HDS") z.xy = {fx.atMeasurementTime().velocity, fy.atMeasurementTime().velocity};
+        z.variance = 0.26;
+        SensorEvent event{stamp, id | (uint64_t{1} << 63), z};
+        ObservationUpdateTrace tr;
+        const auto result = candidate.ingest(event, selected(stamp, seed.x.stamp_ns, windows) ? &tr : nullptr);
+        ++candidate_velocity_updates;
+        if (used_physical_ids.insert(id).second) ++unique_physical_ids;
+        else ++repeated_physical_ids;
+        if (result.update.accepted) ++candidate_velocity_accepts;
+        if (selected(stamp, seed.x.stamp_ns, windows))
+          writeUpdate(mode.c_str(), stamp, mode == "ADS" ? "KISTLER_RAW_DECIMATED" : "KISTLER_FILTERED_DECIMATED", result, tr);
+        selected_id = id; selected_stamp = stamp; selected_raw_x = raw.xy.x(); selected_raw_y = raw.xy.y();
+        selected_use_x = raw.use_x; selected_use_y = raw.use_y;
+        velocity_audit << mode << ',' << id << ',' << stamp << ',' << stamp << ",0," << raw.xy.x() << ',' << raw.xy.y()
+          << ',' << z.xy.x() << ',' << z.xy.y() << ',' << z.xy.x() << ',' << z.xy.y() << ','
+          << result.update.accepted << ',' << result.update.raw_nis << ',' << result.update.reason << '\n';
+      }
+    }
+    if (type == 0 && mode == "V1") {
+      while (!pending_kistler.empty() && pending_kistler.front().stamp <= stamp) {
+        const auto item = pending_kistler.front(); pending_kistler.pop_front();
+        if (item.z.status_good) {
+          causal_fx.push(item.stamp, item.z.xy.x()); causal_fy.push(item.stamp, item.z.xy.y());
+        }
+        if (item.z.status_good && item.stamp >= next_decimation) {
+          do { next_decimation += 10000000LL; } while (item.stamp >= next_decimation);
+          ++selected_decimated;
+          if (selected_id != 0 && selected_id != last_v1_id) ++overwritten_unfused_samples;
+          selected_id = item.id; selected_stamp = item.stamp;
+          selected_raw_x = item.z.xy.x(); selected_raw_y = item.z.xy.y();
+          selected_use_x = item.z.use_x; selected_use_y = item.z.use_y;
         }
       }
-      if (mode == "V1" && (use_x || use_y)) {
-        OpticalVelocityMeasurement z;
-        z.stamp_ns = stamp;
-        z.xy = {pred_x.velocity, pred_y.velocity};
-        z.variance = std::min(r_x, r_y);
-        z.status_good = true; z.use_x = use_x; z.use_y = use_y;
-        SensorEvent v1_event{stamp, id | (uint64_t{1} << 63), z};
-        if (use_x) v1_event.covariance_diagonal.push_back(r_x);
-        if (use_y) v1_event.covariance_diagonal.push_back(r_y);
-        ObservationUpdateTrace v1_trace;
-        const bool capture = selected(stamp, seed.x.stamp_ns, windows);
-        const auto start_v1 = std::chrono::steady_clock::now();
-        const auto v1_result = candidate.ingest(v1_event, capture ? &v1_trace : nullptr);
-        const uint64_t elapsed_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - start_v1).count());
-        const Estimate after = candidate.current();
-        ++v1_updates;
-        if (v1_result.update.accepted) ++v1_fused;
-        if (capture) {
-          writeEvent("V1", stamp, "KISTLER_CONVERTER_OUTPUT", v1_result, elapsed_ns,
-                     nullptr, nullptr);
-          writeUpdate("V1", stamp, v1_result, v1_trace);
-        }
-        max_dp = std::max(max_dp, (after.x.p - a.current().x.p).norm());
-        max_dv = std::max(max_dv, (after.x.v - a.current().x.v).norm());
-        max_dR = std::max(max_dR, so3Log(a.current().x.R.transpose() * after.x.R).norm());
-        max_dP = std::max(max_dP, (after.P - a.current().P).cwiseAbs().maxCoeff());
+      if (selected_id != 0 && selected_id != last_v1_id && selected_stamp <= stamp &&
+            (selected_use_x || selected_use_y)) {
+          const auto px = causal_fx.predictAt(stamp), py = causal_fy.predictAt(stamp);
+          if (px.initialized && py.initialized && px.query_age_s >= 0.0 && py.query_age_s >= 0.0) {
+            OpticalVelocityMeasurement z; z.stamp_ns = stamp; z.xy = {px.velocity, py.velocity};
+            z.variance = 0.26; z.status_good = true; z.use_x = selected_use_x; z.use_y = selected_use_y;
+            SensorEvent event{stamp, selected_id | (uint64_t{1} << 63), z};
+            ObservationUpdateTrace tr;
+            const auto result = candidate.ingest(event, selected(stamp, seed.x.stamp_ns, windows) ? &tr : nullptr);
+            ++candidate_velocity_updates;
+            if (used_physical_ids.insert(selected_id).second) ++unique_physical_ids;
+            else ++repeated_physical_ids;
+            if (result.update.accepted) ++candidate_velocity_accepts;
+            last_v1_id = selected_id; ++v1_updates;
+            if (selected(stamp, seed.x.stamp_ns, windows))
+              writeUpdate(mode.c_str(), stamp, "KISTLER_FILTERED_AT_IMU_HEADER", result, tr);
+            velocity_audit << mode << ',' << selected_id << ',' << selected_stamp << ',' << stamp << ','
+              << (stamp - selected_stamp) * 1e-6 << ',' << selected_raw_x << ',' << selected_raw_y << ','
+              << causal_fx.atMeasurementTime().velocity << ',' << causal_fy.atMeasurementTime().velocity << ','
+              << px.velocity << ',' << py.velocity << ',' << result.update.accepted << ',' << result.update.raw_nis
+              << ',' << result.update.reason << '\n';
+          } else ++invalid_forecasts;
       }
     }
     while (next_tick <= frontier) {
       Estimate a_sample; ImuSample a_held;
       if (selected(next_tick, seed.x.stamp_ns, windows) && a.atAfterEvents(next_tick, a_sample, &a_held))
-        writeState(states, mode == "A" ? "A" : "A_REFERENCE", next_tick, frontier,
-                   a_sample, a_held, imu_in_base);
+        writeState(states, "A_REFERENCE", next_tick, frontier, a_sample, a_held, imu_in_base);
       next_tick += 10000000LL;
     }
-    if (mode == "V1") {
-      // The V1 candidate deliberately replaces each raw Kistler event with an
-      // IMU-header-time converter output. Its committed frontier can therefore
-      // lag A's frontier briefly; schedule candidate samples from its own
-      // frontier so missing IMU ticks are not mistaken for missing states.
-      const int64_t v1_frontier = candidate.current().x.stamp_ns;
-      while (next_v1_tick <= v1_frontier) {
-        Estimate v1_sample; ImuSample v1_held;
-        if (selected(next_v1_tick, seed.x.stamp_ns, windows) &&
-            candidate.atAfterEvents(next_v1_tick, v1_sample, &v1_held))
-          writeState(states, "V1", next_v1_tick, v1_frontier, v1_sample, v1_held, imu_in_base);
-        next_v1_tick += 10000000LL;
+    if (mode != "A") {
+      const int64_t candidate_frontier = candidate.current().x.stamp_ns;
+      while (next_candidate_state_tick <= candidate_frontier) {
+        Estimate candidate_sample; ImuSample candidate_held;
+        if (selected(next_candidate_state_tick, seed.x.stamp_ns, windows) &&
+            candidate.atAfterEvents(next_candidate_state_tick, candidate_sample, &candidate_held))
+          writeState(states, mode.c_str(), next_candidate_state_tick, candidate_frontier,
+                     candidate_sample, candidate_held, imu_in_base);
+        next_candidate_state_tick += 10000000LL;
       }
     }
     if (rows % 50000 == 0) {
@@ -464,6 +494,14 @@ int main(int argc, char** argv) try
       << "\nA_max_gyro_bias_error," << max_a_dbg << "\nA_max_accel_bias_error," << max_a_dba
       << "\nV1_accept_mismatches," << v1_accept_mismatch
       << "\nV1_updates," << v1_updates << "\nV1_fused_updates," << v1_fused
+      << "\ncandidate_mode," << mode
+      << "\ncandidate_velocity_updates," << candidate_velocity_updates
+      << "\ncandidate_velocity_accepted," << candidate_velocity_accepts
+      << "\nselected_decimated_physical_samples," << selected_decimated
+      << "\nunique_physical_samples_used," << unique_physical_ids
+      << "\nrepeated_physical_sample_attempts," << repeated_physical_ids
+      << "\noverwritten_unfused_physical_samples," << overwritten_unfused_samples
+      << "\ninvalid_forecasts," << invalid_forecasts
       << "\nmax_position_delta_m," << max_dp << "\nmax_velocity_delta_mps," << max_dv
       << "\nmax_attitude_delta_rad," << max_dR << "\nmax_covariance_delta," << max_dP
       << "\nwall_timeout," << timed_out << '\n';
