@@ -466,3 +466,14 @@ reject reasons, and timing to three CSV files. Its maximum window is 120 s;
 this is still fixed-input replay, not closed-loop NDT validation. See the
 [design note](research/i6_9c_loop10/i8a_periodic_fusion/DESIGN.md) and
 [I8-A3 run record](research/i6_9c_loop10/i8a_periodic_fusion/I8A3_RESULTS.md).
+
+### I8-B3 isolated velocity-preprocessing evaluation
+
+The [I8-B3 report](research/i6_9c_loop10/i8a_periodic_fusion/I8B3_RESULTS.md)
+compares A and Converter-style V1H at unchanged physical Kistler Headers and
+R=0.26. It includes band-specific dynamic response, correlated innovations,
+fixed-NDT recovery interventions and screened GNSS residuals. V1H remains a
+research candidate: speed-spike propagation, missing Header-only timeout reset
+and correlated-observation covariance semantics require further work before
+production use. The offline `i8b2_replay --i8b3-stress` flag is never used by the
+production node. No ROS output route or production filter parameter is changed.

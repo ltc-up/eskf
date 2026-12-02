@@ -8,11 +8,14 @@
 namespace eskf_localizer::i8b2 {
 
 /**
- * Offline reproduction of ekf_converter::velocity_sensor_filter.
+ * Offline Converter-style velocity_sensor_filter candidate.
  *
  * Time is represented in the original Header's nanoseconds. The filter state
- * is [velocity, acceleration, jerk], with sigma_a=1 and sigma_r=0.01, exactly
- * matching the Converter implementation. A query only predicts a copy of the
+ * is [velocity, acceleration, jerk], with sigma_a=1 and sigma_r=0.01.
+ * Unlike legacy C++ integer expressions (1/20, 1/8, ...), Q below uses the
+ * full integrated continuous-noise coefficients. I8-B3 documents this existing
+ * candidate/reference difference; do not claim bit-identical Converter replay.
+ * A query only predicts a copy of the
  * state to the requested time. A gap >1s clears the initialized flag, as the
  * original get_velocity() does; reinitialization intentionally leaves P as-is.
  */

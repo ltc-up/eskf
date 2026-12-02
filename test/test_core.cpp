@@ -6,8 +6,73 @@
 #include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
+#include "../research/i6_9c_loop10/i8a_periodic_fusion/converter_speed_filter.hpp"
 
 using namespace eskf_localizer;
+TEST(Replay, RejectedVelocityDoesNotRollbackExternalPrefilter)
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000LL;
+  e.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = Eigen::Vector3d(0., 0., 9.80665);
+  DelayedReplay replay(e, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  i8b2::ConverterSpeedFilter filtered, control;
+  filtered.push(e.x.stamp_ns, 1.);
+  control.push(e.x.stamp_ns, 1.);
+  held.stamp_ns += 4000000LL;
+  ASSERT_TRUE(replay.ingest({held.stamp_ns, 1, held}).accepted);
+  filtered.push(held.stamp_ns, 10.);
+  control.push(held.stamp_ns, 1.);
+  OpticalVelocityMeasurement invalid;
+  invalid.stamp_ns = held.stamp_ns;
+  invalid.xy = {filtered.atMeasurementTime().velocity, 0.};
+  invalid.status_good = true;
+  invalid.variance = .26;
+  const auto rejected = replay.ingest({held.stamp_ns, 2, invalid});
+  EXPECT_FALSE(rejected.update.accepted);
+  EXPECT_EQ(rejected.reason, "OPTICAL_SPEED_MISMATCH");
+  filtered.push(held.stamp_ns+4000000LL, 1.);
+  control.push(held.stamp_ns+4000000LL, 1.);
+  EXPECT_GT(std::abs(filtered.atMeasurementTime().velocity-
+                     control.atMeasurementTime().velocity), 1.);
+  // Deliberately characterizes the candidate's missing filter transaction.
+}
+
+TEST(Replay, PrefilterCanHideRawSpikeFromPhysicalResidualGuard)
+{
+  i8b2::ConverterSpeedFilter filter;
+  for (int i = 0; i < 300; ++i)
+    filter.push(1000000000LL+i*4000000LL, 0.);
+  Estimate e;
+  e.x.stamp_ns = 2196000000LL;
+  e.P = initialCovariance();
+  ImuSample imu;
+  imu.stamp_ns = e.x.stamp_ns;
+  imu.force = Eigen::Vector3d(0.,0.,9.80665);
+  DelayedReplay raw(e, imu, ImuNoise{}, Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  imu.stamp_ns += 4000000LL;
+  ASSERT_TRUE(raw.ingest({imu.stamp_ns,100,imu}).accepted);
+  DelayedReplay prefiltered = raw;
+  OpticalVelocityMeasurement spike;
+  spike.stamp_ns = imu.stamp_ns;
+  spike.xy = {0.,10.};
+  spike.variance = .26;
+  spike.status_good = true;
+  spike.use_x = false;
+  spike.use_y = true;
+  EXPECT_EQ(raw.ingest({spike.stamp_ns,1,spike}).reason, "OPTICAL_SPEED_MISMATCH");
+  filter.push(spike.stamp_ns, 10.);
+  spike.xy.y() = filter.atMeasurementTime().velocity;
+  const auto result = prefiltered.ingest({spike.stamp_ns,1,spike});
+  EXPECT_TRUE(result.update.accepted) << result.reason;
+  EXPECT_GT(prefiltered.current().x.v.y(), 0.);
+  // Existing candidate gates the filtered residual, not the raw physical input.
+}
+
 TEST(Core, FrozenPythonPropagation)
 {
   Estimate e;

@@ -121,17 +121,20 @@ int main(int argc, char** argv) try
 {
   if (argc < 5) {
     std::cerr << "usage: i8b2_replay TRACE SEED OUT_PREFIX A|V1H|ADS|V1HDS|V1 "
-                 "[--duration-s=1145] [--windows=836:870,...] [--wall-timeout-s=3600]\n";
+                 "[--duration-s=1145] [--windows=836:870,...] [--wall-timeout-s=3600] "
+                 "[--i8b3-stress]\n";
     return 2;
   }
   const std::string mode = argv[4];
   if (mode != "A" && mode != "V1H" && mode != "ADS" && mode != "V1HDS" && mode != "V1")
     throw std::runtime_error("mode must be A, V1H, ADS, V1HDS, or V1");
   double duration_s = 1145., timeout_s = 3600.;
+  bool stress = false;
   std::string window_arg;
   for (int i = 5; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg.rfind("--duration-s=", 0) == 0) duration_s = std::stod(arg.substr(13));
+    else if (arg == "--i8b3-stress") stress = true;
     else if (arg.rfind("--windows=", 0) == 0) window_arg = arg.substr(10);
     else if (arg.rfind("--wall-timeout-s=", 0) == 0) timeout_s = std::stod(arg.substr(17));
     else throw std::runtime_error("unknown option " + arg);
@@ -178,6 +181,7 @@ int main(int argc, char** argv) try
     throw std::runtime_error("cannot open trace or output");
   const auto c = makeColumns(header);
   states << std::setprecision(17); calib << std::setprecision(17);
+  updates << std::setprecision(17);
   events << std::setprecision(17); summary << std::setprecision(17);
   stateHeader(states);
   calib << "stamp_ns,frontier_ns,age_ms,use_x,use_y,raw_x,raw_y,filtered_x,filtered_y,"
@@ -288,6 +292,7 @@ int main(int argc, char** argv) try
     const int type = static_cast<int>(row.i("type"));
     const uint64_t id = static_cast<uint64_t>(row.i("event_id"));
     const int64_t frontier = row.i("frontier_after_ns");
+    const double relative_s = (stamp - seed.x.stamp_ns) * 1e-9;
     EventData payload;
     if (type == 0) {
       ImuSample z; z.stamp_ns = stamp;
@@ -298,11 +303,23 @@ int main(int argc, char** argv) try
       z.p_base = {row.d("payload0"), row.d("payload1"), row.d("payload2")};
       z.R_base = Eigen::Quaterniond(row.d("payload6"), row.d("payload3"),
           row.d("payload4"), row.d("payload5")).normalized().toRotationMatrix(); payload = z;
+      // Isolated offline stress: induce a lateral state error with a short,
+      // physically plausible pose bias, then resume the original fixed NDT.
+      if (stress && relative_s >= 840. && relative_s < 840.3) {
+        z.p_base += z.R_base * Eigen::Vector3d(0., 0.3, 0.);
+        payload = z;
+      }
+      if (stress && relative_s >= 1030. && relative_s < 1030.5) continue;
     } else if (type == 3) {
+      if (stress && relative_s >= 925. && relative_s < 926.2) continue;
       OpticalVelocityMeasurement z; z.stamp_ns = stamp;
       z.xy = {row.d("payload0"), row.d("payload1")}; z.variance = row.d("payload2");
       z.status_good = row.d("payload3") > .5; z.use_x = row.d("payload4") > .5;
       z.use_y = row.d("payload5") > .5; payload = z;
+      if (stress && relative_s >= 895. && relative_s < 895.2) {
+        z.xy.y() += 0.5;
+        payload = z;
+      }
       if (z.status_good) {
         fx.push(stamp, z.xy.x()); fy.push(stamp, z.xy.y());
         pending_kistler.push_back({stamp, id, z});
@@ -488,7 +505,8 @@ int main(int argc, char** argv) try
       states.flush(); calib.flush(); events.flush();
     }
   }
-  summary << "metric,value\nrows," << rows << "\nA_accept_mismatches," << a_accept_mismatch
+  summary << "metric,value\ni8b3_stress," << stress << "\nrows," << rows
+      << "\nA_accept_mismatches," << a_accept_mismatch
       << "\nA_fused_mismatches," << a_fused_mismatch << "\nA_max_position_error_m," << max_a_dp
       << "\nA_max_velocity_error_mps," << max_a_dv << "\nA_max_attitude_error_rad," << max_a_dR
       << "\nA_max_gyro_bias_error," << max_a_dbg << "\nA_max_accel_bias_error," << max_a_dba

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <limits>
 
 #include "../research/i6_9c_loop10/i8a_periodic_fusion/converter_speed_filter.hpp"
 
@@ -79,4 +80,41 @@ TEST(ConverterSpeedFilter, StepInputSettlesAndDropoutRecoveryStartsFromNewSample
   const auto recovered = filter.atMeasurementTime();
   EXPECT_TRUE(recovered.initialized);
   EXPECT_DOUBLE_EQ(recovered.velocity, -2.0);
+}
+
+TEST(ConverterSpeedFilter, HeaderOnlyPathDoesNotInvokeLegacyTimeoutReset)
+{
+  ConverterSpeedFilter f;
+  f.push(1000000000LL, 5.);
+  f.push(1010000000LL, 6.);
+  // V1H uses push/atMeasurementTime, not the mutating query timeout path.
+  f.push(3010000000LL, -2.);
+  EXPECT_TRUE(f.initialized());
+  EXPECT_GT(f.covariance().norm(), 1.);
+  EXPECT_GT(std::abs(f.state()[1]), 0.01);
+}
+
+TEST(ConverterSpeedFilter, NonfiniteSamplePoisonsLaterFiniteSamples)
+{
+  ConverterSpeedFilter f;
+  f.push(1000000000LL, 5.);
+  f.push(1004000000LL, std::numeric_limits<double>::quiet_NaN());
+  f.push(1008000000LL, 5.);
+  EXPECT_FALSE(std::isfinite(f.atMeasurementTime().velocity));
+  // Characterization of the isolated legacy candidate, not accepted behavior.
+}
+
+TEST(ConverterSpeedFilter, SpikePersistsAfterRawInputReturnsToNormal)
+{
+  ConverterSpeedFilter clean, spiked;
+  for (int i = 0; i < 300; ++i) {
+    const int64_t t = 1000000000LL + i * 4000000LL;
+    clean.push(t, 2.);
+    spiked.push(t, i == 250 ? 12. : 2.);
+    if (i == 251) {
+      EXPECT_GT(std::abs(spiked.atMeasurementTime().velocity -
+                         clean.atMeasurementTime().velocity), 0.1);
+    }
+  }
+  EXPECT_TRUE(spiked.state().allFinite());
 }
