@@ -1,6 +1,8 @@
 #pragma once
 
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
+#include <optional>
+#include <limits>
 
 namespace eskf_localizer {
 /** @brief 6D `map -> base_link` matcher observation at its scan Header time. */
@@ -12,6 +14,18 @@ struct LidarPoseMeasurement
   Eigen::Matrix3d R_base = Eigen::Matrix3d::Identity();
   /// Original scan/match Header time, nanoseconds.
   int64_t stamp_ns = 0;
+  std::string frame_id = "map";
+  uint64_t observation_id = 0; // source-local identity; Header is replay duplicate key
+  std::string backend = "unknown";
+  // Presence is distinct from invalidity. Scores never imply calibrated pose R.
+  std::optional<bool> matcher_valid, converged;
+  std::optional<double> fitness, match_score, inlier_ratio, coverage;
+  std::optional<uint64_t> correspondences;
+  std::optional<Eigen::Matrix<double, 6, 6>> input_covariance;
+  // Explicit trusted geometry contract: rows in [map dp, prior-body right dtheta].
+  // No Hessian-to-subspace inference is enabled in this phase.
+  std::optional<Eigen::MatrixXd> reliable_projection;
+  std::optional<Eigen::Matrix<double, 6, 1>> direction_inflation;
 };
 
 /** @brief Fixed-R full pose observation with IMU/base lever-arm correction. */
@@ -23,7 +37,7 @@ public:
   {
   }
 
-  /** @brief Linearize position and right-chart attitude residual in map axes. */
+  /** @brief Linearize map position and prior-body right-chart attitude residual. */
   LinearizedObservation linearize(const EskfState& x, const LidarPoseMeasurement& z) const;
 
   /** @brief Apply fixed physical translation/rotation bounds before NIS update. */

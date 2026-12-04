@@ -350,15 +350,17 @@ void StateEstimator::complete(Submission& report, const SensorEvent& event,
   }
   completed.fused_velocity = completed.fused &&
       (source == "KISTLER" || source == "WHEEL");
-  if (completed.fused && source == "LIDAR" &&
-      event.stamp_ns >= fusion_.lidar_stamp_ns &&
-      result.update.measurement_covariance.rows() >= 6 &&
-      result.update.measurement_covariance.cols() >= 6) {
+  if (completed.fused && source == "LIDAR" && event.stamp_ns >= fusion_.lidar_stamp_ns) {
     fusion_.lidar_stamp_ns = event.stamp_ns;
     fusion_.lidar_nis = result.update.nis;
-    fusion_.lidar_covariance << result.update.measurement_covariance(0, 0),
-        result.update.measurement_covariance(1, 1),
-        result.update.measurement_covariance(5, 5);
+    const auto& A=result.update.reliable_projection;
+    const bool full_axes=A.size()==0 ||
+        (A.rows()==6 && A.cols()==6 && A.isApprox(Eigen::Matrix<double,6,6>::Identity(),1e-12));
+    if (full_axes && result.update.measurement_covariance.rows()==6 &&
+        result.update.measurement_covariance.cols()==6) {
+      fusion_.lidar_covariance << result.update.measurement_covariance(0,0),
+          result.update.measurement_covariance(1,1), result.update.measurement_covariance(5,5);
+    } else fusion_.lidar_covariance.setConstant(std::numeric_limits<double>::quiet_NaN());
   }
   if (completed.fused_velocity) updateStationaryEvidence();
   report.completed.push_back(std::move(completed));

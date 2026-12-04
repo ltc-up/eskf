@@ -1,0 +1,47 @@
+--- a/lidar_ndt/include/lidar_ndt/ndt_component_node.h
++++ b/lidar_ndt/include/lidar_ndt/ndt_component_node.h
+@@ -21,0 +22 @@
++#include "eskf_localizer/msg/lidar_match.hpp"
+@@ -151,0 +153,2 @@
++
++  rclcpp::Publisher<eskf_localizer::msg::LidarMatch>::SharedPtr lidar_match_pub_;
+--- a/lidar_ndt/src/ndt_component_node.cpp
++++ b/lidar_ndt/src/ndt_component_node.cpp
+@@ -291,0 +292,4 @@
++  if (declare_parameter("publish_atomic_match", false)) {
++    lidar_match_pub_=create_publisher<eskf_localizer::msg::LidarMatch>(
++        declare_parameter("atomic_match_topic",std::string("/localization/lidar_match")),10);
++  }
+@@ -1090,0 +1095,21 @@
++  if (lidar_match_pub_) {
++    eskf_localizer::msg::LidarMatch match;
++    match.pose=pose_msg; match.observation_id=context.frame_id;
++    match.backend=native.backend_name;
++    match.matcher_valid=measurement_valid; match.converged=native.converged;
++    // CUDA fit is optional Euclidean MSE; native normalized match score is separate.
++    if (cuda_backend && native.pcl_fit_enabled && native.pcl_fit_score_complete) {
++      match.backend="cuda_ndt_pcl_fit";
++      match.fitness_available=std::isfinite(native.pcl_fit_score);
++      match.fitness=native.pcl_fit_score;
++    } else if (!cuda_backend) {
++      match.fitness_available=std::isfinite(native.fitness_score);
++      match.fitness=native.fitness_score;
++    }
++    match.score_available=measurement_valid && std::isfinite(native.match_score);
++    match.score=native.match_score;
++    // Native correspondence counts differ by backend; zero means unavailable here.
++    match.correspondences_available=native.correspondences>0;
++    match.correspondences=native.correspondences;
++    lidar_match_pub_->publish(match);
++  }
+--- a/lidar_ndt/package.xml
++++ b/lidar_ndt/package.xml
+@@ -11,0 +12 @@
++  <depend>eskf_localizer</depend>
+--- a/lidar_ndt/test/test_map_collection_equivalence.cpp
++++ b/lidar_ndt/test/test_map_collection_equivalence.cpp
+@@ -1,0 +2 @@
++#include "lidar_ndt/common.h"
+@@ -52,0 +54,2 @@
++  // Match node startup: avoid the pre-existing lazy logger initialization lock.
++  initLogger("map_collection_equivalence_test");

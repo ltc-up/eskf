@@ -325,3 +325,35 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
   EXPECT_EQ(valid.measurement.stamp_ns, 10020000000LL);
   EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "DUPLICATE_OR_OUT_OF_ORDER");
 }
+
+TEST(Adapters, AtomicLidarPreservesHeaderAndExplicitMissingQuality)
+{
+  LidarPoseAdapter adapter;
+  eskf_localizer::msg::LidarMatch m;
+  m.pose.header.frame_id="map"; m.pose.header.stamp.sec=7;
+  m.pose.header.stamp.nanosec=123; m.pose.pose.pose.orientation.w=1.;
+  for (int i=0;i<6;++i) m.pose.pose.covariance[i*7]=.25;
+  m.pose.pose.covariance[1]=.02;
+  m.backend="cuda_ndt"; m.observation_id=42; m.matcher_valid=true;
+  m.converged=true; m.fitness=0.; // flag false: this zero is NOT a good score
+  LidarPoseMeasurement z; std::string reason;
+  ASSERT_TRUE(adapter.convert(m,z,reason));
+  EXPECT_EQ(z.stamp_ns,7000000123LL); EXPECT_EQ(z.observation_id,42u);
+  EXPECT_FALSE(z.fitness.has_value()); EXPECT_TRUE(z.matcher_valid.value());
+  ASSERT_TRUE(z.input_covariance.has_value()); EXPECT_DOUBLE_EQ((*z.input_covariance)(0,1),.02);
+  m.backend="gicp_mse"; m.fitness_available=true; m.fitness=2.;
+  ASSERT_TRUE(adapter.convert(m,z,reason)); EXPECT_EQ(z.backend,"gicp_mse"); EXPECT_DOUBLE_EQ(*z.fitness,2.);
+  m.fitness_available=false; ASSERT_TRUE(adapter.convert(m,z,reason)); EXPECT_FALSE(z.fitness.has_value());
+}
+
+TEST(Adapters, AtomicInvalidMatchReachesModernLifecycleButLegacyStillRejects)
+{
+  LidarPoseAdapter adapter; eskf_localizer::msg::LidarMatch m;
+  m.pose.header.frame_id="map"; m.pose.header.stamp.sec=1;
+  m.pose.pose.pose.orientation.w=1.; m.matcher_valid=false;
+  for(int i=0;i<6;++i) m.pose.pose.covariance[i*7]=i<3 ? 100. : 50.;
+  LidarPoseMeasurement z; std::string reason;
+  EXPECT_FALSE(adapter.convert(m,z,reason));
+  ASSERT_TRUE(adapter.convert(m,z,reason,true));
+  ASSERT_TRUE(z.matcher_valid.has_value()); EXPECT_FALSE(*z.matcher_valid);
+}

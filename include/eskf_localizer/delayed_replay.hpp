@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -10,6 +11,7 @@
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 #include "eskf_localizer/measurements/gnss_position.hpp"
 #include "eskf_localizer/measurements/lidar_pose.hpp"
+#include "eskf_localizer/manager/lidar_observation_manager.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 
@@ -125,6 +127,17 @@ public:
   /** @brief Drop replay events and replace the current checkpoint. */
   void reset(const Estimate& initial, const ImuSample& held);
 
+  // Set once before inserting events. Changing policy inside history is forbidden.
+  void configureLidar(const LidarObservationManager::Config& config) {
+    if (!events_.empty()) throw std::logic_error("lidar policy requires empty replay epoch");
+    lidar_manager_ = LidarObservationManager(config);
+  }
+  LidarObservationManager::State lidarState() const {
+    return snapshots_.empty() ? base_.lidar_state : snapshots_.back().lidar_state;
+  }
+  LidarObservationManager::Phase lidarPhaseAt(int64_t now_ns) const {
+    return lidar_manager_.phaseAt(lidarState(), now_ns);
+  }
   /** @brief Set retained replay horizon in nanoseconds. */
   void setHorizon(int64_t ns)
   {
@@ -137,6 +150,7 @@ private:
   {
     Estimate estimate;
     ImuSample held;
+    LidarObservationManager::State lidar_state;
   };
 
   bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
@@ -151,6 +165,7 @@ private:
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
   LidarPoseObservation lidar_;
+  LidarObservationManager lidar_manager_;
   GnssPositionObservation gnss_;
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;

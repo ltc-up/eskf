@@ -1,0 +1,20 @@
+#include "geometry_msgs/msg/PoseWithCovarianceStamped.idl"
+module eskf_localizer {
+  module msg {
+    // One physical registration, original scan Header inside pose. Covariance
+    // is uncalibrated provenance and must never be interpreted directly as R.
+    struct LidarMatch {
+      geometry_msgs::msg::PoseWithCovarianceStamped pose;
+      uint64 observation_id;
+      string backend;
+      boolean matcher_valid;
+      boolean converged;
+      boolean fitness_available;
+      double fitness;
+      boolean score_available;
+      double score;
+      boolean correspondences_available;
+      uint64 correspondences;
+    };
+  };
+};

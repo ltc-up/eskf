@@ -9,6 +9,30 @@
     output:
       mode: A
       formal_100hz: true
+    lidar:
+      mode: legacy_fixed
+      atomic_input: false
+      atomic_topic: /localization/lidar_match
+      diagnostics: false
+      position_variance_m2: [0.25, 0.25, 0.25]
+      attitude_stddev_deg: [1.0, 1.0, 1.0]
+      position_floor_m2: 0.0001
+      position_ceiling_m2: 25.0
+      attitude_floor_rad2: 0.00000001
+      attitude_ceiling_rad2: 0.1
+      degraded_scale: 3.0
+      maximum_scale: 5.0
+      recovery_scale: 1.0
+      position_in_body: false
+      enable_subspace: false
+      enable_direction_weights: false
+      fixed_reference_gate: true
+      fitness_backend: ""
+      fitness_good_max_m2: 4.0
+      fitness_suspect_min_m2: 10.0
+      interruption_ms: 500.0
+      recovery_confirmations: 0
+      rejected_good_request: 3
     imu:
       bosch_timeout_ms: 50.0
       pair_window_ms: 10.0

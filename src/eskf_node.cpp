@@ -69,6 +69,29 @@ void EskfNode::declareParameters()
                     std::string("/flyeagle/a2rl/eav25_bsu/wheels_speed_01"));
   declare_parameter("topics.steering", std::string("/vehicle/eav26_bsu/psa_status"));
   declare_parameter("topics.gnss", std::string("/vectornav/raw/gps"));
+  declare_parameter("lidar.mode", std::string("legacy_fixed"));
+  declare_parameter("lidar.atomic_input", false);
+  declare_parameter("lidar.atomic_topic", std::string("/localization/lidar_match"));
+  declare_parameter("lidar.diagnostics", false);
+  declare_parameter("lidar.position_variance_m2", std::vector<double>{.25,.25,.25});
+  declare_parameter("lidar.attitude_stddev_deg", std::vector<double>{1.,1.,1.});
+  declare_parameter("lidar.position_floor_m2", 1e-4);
+  declare_parameter("lidar.position_ceiling_m2", 25.);
+  declare_parameter("lidar.attitude_floor_rad2", 1e-8);
+  declare_parameter("lidar.attitude_ceiling_rad2", .1);
+  declare_parameter("lidar.degraded_scale", 3.);
+  declare_parameter("lidar.maximum_scale", 5.);
+  declare_parameter("lidar.recovery_scale", 1.);
+  declare_parameter("lidar.position_in_body", false);
+  declare_parameter("lidar.enable_subspace", false);
+  declare_parameter("lidar.enable_direction_weights", false);
+  declare_parameter("lidar.fixed_reference_gate", true);
+  declare_parameter("lidar.fitness_backend", std::string(""));
+  declare_parameter("lidar.fitness_good_max_m2", 4.);
+  declare_parameter("lidar.fitness_suspect_min_m2", 10.);
+  declare_parameter("lidar.interruption_ms", 500.);
+  declare_parameter("lidar.recovery_confirmations", 0);
+  declare_parameter("lidar.rejected_good_request", 3);
   declare_parameter("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_parameter("topics.initial_pose", std::string("/initialpose3d"));
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -157,6 +180,48 @@ void EskfNode::configureCore()
   estimator_ = std::make_unique<StateEstimator>(
       imu_config, ImuNoise{}, imu_in_base_, antenna.translation() - imu.translation(),
       optical.translation() - imu.translation(), optical.rotation());
+  LidarObservationManager::Config lc;
+  const auto lidar_mode = get_parameter("lidar.mode").as_string();
+  if (lidar_mode == "calibrated_fixed") lc.mode = LidarObservationManager::Mode::CalibratedFixed;
+  else if (lidar_mode == "quality_adaptive") lc.mode = LidarObservationManager::Mode::QualityAdaptive;
+  else if (lidar_mode != "legacy_fixed") throw std::invalid_argument("unknown lidar.mode");
+  const auto pv = get_parameter("lidar.position_variance_m2").as_double_array();
+  const auto av = get_parameter("lidar.attitude_stddev_deg").as_double_array();
+  if (pv.size()!=3 || av.size()!=3) throw std::invalid_argument("lidar variance arrays must have 3 entries");
+  for (int i=0;i<3;++i) {
+    if (!std::isfinite(av[i]) || av[i]<=0.) throw std::invalid_argument("invalid lidar attitude stddev");
+    lc.position_variance[i]=pv[i]; lc.attitude_variance[i]=std::pow(av[i]*M_PI/180.,2);
+  }
+  lc.position_floor=get_parameter("lidar.position_floor_m2").as_double();
+  lc.position_ceiling=get_parameter("lidar.position_ceiling_m2").as_double();
+  lc.attitude_floor=get_parameter("lidar.attitude_floor_rad2").as_double();
+  lc.attitude_ceiling=get_parameter("lidar.attitude_ceiling_rad2").as_double();
+  lc.degraded_scale=get_parameter("lidar.degraded_scale").as_double();
+  lc.maximum_scale=get_parameter("lidar.maximum_scale").as_double();
+  lc.recovery_scale=get_parameter("lidar.recovery_scale").as_double();
+  lc.position_in_body=get_parameter("lidar.position_in_body").as_bool();
+  lc.enable_subspace=get_parameter("lidar.enable_subspace").as_bool();
+  lc.enable_direction_weights=get_parameter("lidar.enable_direction_weights").as_bool();
+  lc.fixed_reference_gate=get_parameter("lidar.fixed_reference_gate").as_bool();
+  lc.fitness_backend=get_parameter("lidar.fitness_backend").as_string();
+  lc.fitness_good_max=get_parameter("lidar.fitness_good_max_m2").as_double();
+  lc.fitness_suspect_min=get_parameter("lidar.fitness_suspect_min_m2").as_double();
+  const double interruption_ms=get_parameter("lidar.interruption_ms").as_double();
+  const auto confirmations=get_parameter("lidar.recovery_confirmations").as_int();
+  const auto requests=get_parameter("lidar.rejected_good_request").as_int();
+  if (!std::isfinite(interruption_ms) || interruption_ms<=0. || interruption_ms>60000. ||
+      confirmations<0 || confirmations>100 || requests<1 || requests>1000)
+    throw std::invalid_argument("invalid lidar recovery parameters");
+  lc.interruption_ns=static_cast<int64_t>(interruption_ms*1e6);
+  lc.recovery_confirmations=static_cast<unsigned>(confirmations);
+  lc.rejected_good_request=static_cast<unsigned>(requests);
+  estimator_->configureLidar(lc);
+  lidar_preserve_invalid_=lc.mode!=LidarObservationManager::Mode::LegacyFixed;
+  if (get_parameter("lidar.diagnostics").as_bool()) {
+    lidar_observation_pub_=create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+        "/localization/eskf/lidar_observation",10);
+    estimator_->setEventTraceEnabled(true);
+  }
   const auto trace_path = get_parameter("research.event_trace_path").as_string();
   event_trace_start_ns_ = get_parameter("research.event_trace_start_ns").as_int();
   event_trace_end_ns_ = get_parameter("research.event_trace_end_ns").as_int();
@@ -207,6 +272,13 @@ void EskfNode::registerParameterCallback()
   // Parameter callbacks validate source-mode changes before publishing them
   // to the thread-safe mode manager.
   parameter_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& p) {
+    for (const auto& x : p) {
+      if (x.get_name().rfind("lidar.",0)==0) {
+        rcl_interfaces::msg::SetParametersResult rejected;
+        rejected.successful=false; rejected.reason="lidar policy is immutable; restart into a new replay epoch";
+        return rejected;
+      }
+    }
     auto m = estimator_->modes();
     for (const auto& x : p) {
       if (x.get_name() == "use_lidar_pose") {
@@ -281,7 +353,16 @@ void EskfNode::createSubscriptions()
         }
       },
       imu_options);
-  lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  if (get_parameter("lidar.atomic_input").as_bool()) {
+    lidar_match_sub_ = create_subscription<msg::LidarMatch>(
+        get_parameter("lidar.atomic_topic").as_string(),10,
+        [this](msg::LidarMatch::SharedPtr x) {
+          enqueueInput([this,x] {
+            auto pose=std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(x->pose);
+            onLidar(pose,x.get());
+          },false,"LIDAR");
+        });
+  } else lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       get_parameter("topics.lidar_pose").as_string(), 10,
       [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
         enqueueInput([this, x] { onLidar(x); }, false, "LIDAR");
@@ -706,7 +787,50 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
     for (const auto value : measurement) event_trace_file_ << ',' << value;
     event_trace_file_ << '\n';
   }
-  if (source == "LIDAR") logLidarEvent(completed.fused, result.reason);
+  if (source == "LIDAR") {
+    logLidarEvent(completed.fused, result.reason);
+    if (lidar_observation_pub_) {
+      const auto& z=std::get<LidarPoseMeasurement>(event.data);
+      const auto& u=result.update;
+      diagnostic_msgs::msg::DiagnosticArray array;
+      array.header.stamp=rclcpp::Time(z.stamp_ns); array.header.frame_id=z.frame_id;
+      diagnostic_msgs::msg::DiagnosticStatus status;
+      status.name="eskf_localizer/lidar_observation"; status.hardware_id=z.backend;
+      status.level=completed.fused ? 0 : 1; status.message=result.reason;
+      const auto put=[&](const std::string& key,const std::string& value) {
+        diagnostic_msgs::msg::KeyValue kv; kv.key=key; kv.value=value; status.values.push_back(kv);
+      };
+      const auto matrix=[&](const std::string& key,const auto& value) {
+        std::ostringstream text; text<<std::setprecision(17)<<value; put(key,text.str());
+      };
+      put("observation_id",std::to_string(z.observation_id));
+      put("event_id",std::to_string(event.id)); put("header_ns",std::to_string(z.stamp_ns));
+      put("backend",z.backend); put("quality",u.quality); put("quality_reason",u.quality_reason);
+      put("matcher_valid",z.matcher_valid ? (*z.matcher_valid ? "true":"false") : "missing");
+      put("converged",z.converged ? (*z.converged ? "true":"false") : "missing");
+      put("fitness",z.fitness ? std::to_string(*z.fitness) : "missing");
+      put("match_score",z.match_score ? std::to_string(*z.match_score) : "missing");
+      put("correspondences",z.correspondences ? std::to_string(*z.correspondences) : "missing");
+      put("coverage",z.coverage ? std::to_string(*z.coverage) : "missing");
+      put("inlier_ratio",z.inlier_ratio ? std::to_string(*z.inlier_ratio) : "missing");
+      put("fusion_state",u.fusion_state); put("recovery_requested",u.recovery_requested ? "true":"false");
+      put("dimension",std::to_string(u.observation_dimension));
+      put("nis",std::to_string(u.nis)); put("reference_statistic",std::to_string(u.raw_nis));
+      put("reference_semantics","fixed_6d_reference_not_actual_model_NIS");
+      put("residual_axes","map_position_m,prior_body_right_attitude_rad");
+      matrix("input_covariance",u.input_measurement_covariance);
+      matrix("base_R",u.base_measurement_covariance); matrix("update_R",u.measurement_covariance);
+      matrix("reference_R",u.gate_measurement_covariance); matrix("projection",u.reliable_projection);
+      matrix("raw_innovation",u.raw_innovation); matrix("kalman_gain",u.kalman_gain);
+      matrix("header_joseph_dp_map",u.position_correction);
+      matrix("header_joseph_dp_body",u.body_position_correction);
+      put("frontier_before_ns",std::to_string(completed.frontier_before_ns));
+      put("frontier_after_ns",std::to_string(completed.current.x.stamp_ns));
+      if(completed.has_trace_before) matrix("frontier_delta_including_propagation_and_replay",
+          completed.current.x.p-completed.p_before);
+      array.status.push_back(std::move(status)); lidar_observation_pub_->publish(array);
+    }
+  }
   if (completed.imu_gap) {
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
         "IMU replay gap: incoming=%ld current=%ld delta_ms=%.3f",
@@ -1074,25 +1198,52 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
 }
 
 /** @brief Convert and enqueue a map/base LiDAR pose using its scan Header time. */
-void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m)
+void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m,
+                       const msg::LidarMatch* match)
 {
   if (!estimator_->modes().use_lidar_pose) {
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
   const uint64_t input_id = estimator_->nextEventId();
+  const auto rejected_diagnostic=[&](const std::string& rejection) {
+    if (!lidar_observation_pub_) return;
+    diagnostic_msgs::msg::DiagnosticArray array; array.header=m->header;
+    diagnostic_msgs::msg::DiagnosticStatus status;
+    status.name="eskf_localizer/lidar_observation"; status.level=1; status.message=rejection;
+    status.hardware_id=match ? match->backend : "unknown";
+    const auto put=[&](const std::string& key,const std::string& value) {
+      diagnostic_msgs::msg::KeyValue kv; kv.key=key; kv.value=value; status.values.push_back(kv);
+    };
+    put("observation_id",std::to_string(match ? match->observation_id :
+        static_cast<uint64_t>(stampNs(m->header.stamp))));
+    put("event_id",std::to_string(input_id)); put("quality","INVALID");
+    put("quality_reason",rejection); put("dimension","0");
+    put("header_ns",std::to_string(stampNs(m->header.stamp)));
+    put("matcher_valid",match ? (match->matcher_valid ? "true":"false") : "missing");
+    put("converged",match ? (match->converged ? "true":"false") : "missing");
+    put("fitness",match && match->fitness_available ? std::to_string(match->fitness) : "missing");
+    put("match_score",match && match->score_available ? std::to_string(match->score) : "missing");
+    std::ostringstream raw; raw<<std::setprecision(17);
+    for(double v:m->pose.covariance) raw<<v<<' ';
+    put("input_covariance",raw.str());
+    put("update_R","unavailable_no_linearization"); put("reference_R","unavailable_no_linearization");
+    put("raw_innovation","unavailable_no_historical_prior"); put("nis","unavailable");
+    array.status.push_back(std::move(status)); lidar_observation_pub_->publish(array);
+  };
   if (!estimator_->initialized()) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
     RCLCPP_DEBUG(get_logger(),
                  "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=INITIALIZATION reason=NOT_READY",
                 static_cast<unsigned long>(input_id),
                 static_cast<long>(stampNs(m->header.stamp)));
+    rejected_diagnostic("INITIALIZATION_NOT_READY");
     logLidarEvent(false, "INITIALIZATION_NOT_READY");
     return;
   }
   LidarPoseMeasurement z;
   std::string reason;
-  if (!lidar_adapter_.convert(*m, z, reason)) {
+  if (!(match ? lidar_adapter_.convert(*match,z,reason,lidar_preserve_invalid_) : lidar_adapter_.convert(*m,z,reason))) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), reason);
     RCLCPP_DEBUG(get_logger(),
                  "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=ADAPTER accepted=0 reason=%s "
@@ -1107,6 +1258,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
                 m->pose.covariance[21],
                 m->pose.covariance[28],
                 m->pose.covariance[35]);
+    rejected_diagnostic(reason);
     logLidarEvent(false, reason);
     return;
   }
@@ -1125,6 +1277,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
               z.p_base.x(),
               z.p_base.y(),
               z.p_base.z());
+  z.observation_id = match ? match->observation_id : static_cast<uint64_t>(z.stamp_ns);
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 
@@ -1247,6 +1400,9 @@ void EskfNode::publishStatus()
     report.health = estimator_->status(now_ns, steady_now, active_, active_elapsed,
                                        sim_paused, use_legacy_wheel_twist_.load(),
                                        planner_traj_, planner_s_);
+    report.lidar_policy_phase=lidar_preserve_invalid_ ?
+        LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns)) : "LEGACY";
+    report.lidar_recovery_requested=estimator_->lidarObservationState().recovery_requested;
     report.summary_ready = last_diagnostics_summary_.time_since_epoch().count() == 0 ||
         steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);
     if (report.summary_ready) {

@@ -52,6 +52,7 @@ UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
     return out;
   }
   const Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
+  out.kalman_gain = kalman_gain;
   const Vector15 error_correction = kalman_gain * o.residual;
   // Keep the established correction-domain guard: attitude rad, gyro bias
   // rad/s and accelerometer bias m/s^2 are bounded before any state mutation.
@@ -75,6 +76,9 @@ UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
     out.reason = "POSTERIOR_COVARIANCE";
     return out;
   }
+  out.position_correction = error_correction.head<3>();
+  out.body_position_correction = e.x.R.transpose() * out.position_correction;
+  out.observation_dimension = static_cast<int>(n);
   inject(e.x, error_correction);
   e.P = posterior;
   out.accepted = true;

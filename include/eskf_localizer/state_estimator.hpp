@@ -25,6 +25,12 @@ public:
                  const Eigen::Vector3d& optical_in_imu,
                  const Eigen::Matrix3d& R_imu_optical);
 
+  void configureLidar(const LidarObservationManager::Config& c) { replay_.configureLidar(c); }
+
+  LidarObservationManager::State lidarObservationState() const { return replay_.lidarState(); }
+  LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const {
+    return replay_.lidarPhaseAt(now_ns);
+  }
   Estimate current() const { return replay_.current(); }
   ImuSample currentImu() const { return replay_.currentImu(); }
   bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }

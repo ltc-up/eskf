@@ -70,7 +70,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& gnss_in_imu,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
-    : base_{e, held}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
+    : base_{e, held, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
       optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
 {
 }
@@ -78,7 +78,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
 /** @brief Clear events, snapshots and duplicate identities at a new initialization. */
 void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
 {
-  base_ = {e, held};
+  base_ = {e, held, {}};
   events_.clear();
   snapshots_.clear();
   seen_.clear();
@@ -115,11 +115,45 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
   }
   LinearizedObservation o;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
-    if (!lidar_.physicalGate(s.estimate.x, *p)) {
-      reason = "LIDAR_PHYSICAL_GATE";
+    if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
+      // Production policy ignores all virtual/robust research event controls.
+      const auto before = s.estimate;
+      auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
+      if (update) *update = r;
+      if (update_trace) {
+        update_trace->available = true; update_trace->before = before;
+        update_trace->after = s.estimate;
+        update_trace->observation = lidar_.linearize(before.x, *p);
+        update_trace->observation.R = r.measurement_covariance;
+        if (r.reliable_projection.rows() > 0) {
+          const auto A = r.reliable_projection;
+          update_trace->observation.residual = A*update_trace->observation.residual.eval();
+          update_trace->observation.H = A*update_trace->observation.H.eval();
+        }
+      }
+      reason = "LIDAR:" + r.reason;
       return true;
     }
     o = lidar_.linearize(s.estimate.x, *p);
+    if (!lidar_.physicalGate(s.estimate.x, *p)) {
+      if (update) {
+        UpdateResult raw;
+        raw.reason="PHYSICAL_GATE"; raw.quality="UNASSESSED_LEGACY";
+        raw.quality_reason="LEGACY_FIXED"; raw.fusion_state="LEGACY";
+        raw.raw_innovation=raw.innovation=o.residual;
+        raw.base_measurement_covariance=raw.measurement_covariance=o.R;
+        raw.gate_measurement_covariance=o.R; raw.nis_limit=o.nis_limit;
+        raw.projected_state_covariance=o.H*s.estimate.P*o.H.transpose();
+        raw.innovation_covariance=raw.projected_state_covariance+o.R;
+        raw.nis=raw.raw_nis=o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
+        raw.reliable_projection=Eigen::Matrix<double,6,6>::Identity();
+        raw.observation_dimension=6;
+        if(p->input_covariance) raw.input_measurement_covariance=*p->input_covariance;
+        *update=std::move(raw);
+      }
+      reason = "LIDAR_PHYSICAL_GATE";
+      return true;
+    }
   } else if (auto p = std::get_if<GnssMeasurement>(&e.data)) {
     if (!gnss_.valid(*p)) {
       reason = "GNSS_UNAVAILABLE";
@@ -266,6 +300,16 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     r.robust_distance = robust_distance;
     r.gate_measurement_covariance = gate_R;
   }
+  if (o.source == "LIDAR") {
+    const auto& z=std::get<LidarPoseMeasurement>(e.data);
+    r.quality="UNASSESSED_LEGACY"; r.quality_reason="LEGACY_FIXED"; r.fusion_state="LEGACY";
+    r.observation_dimension=6; r.base_measurement_covariance=lidar_.linearize(update_before.x,z).R;
+    r.reliable_projection=Eigen::Matrix<double,6,6>::Identity();
+    if (z.input_covariance) r.input_measurement_covariance=*z.input_covariance;
+    if (e.robust_mode == SensorEvent::RobustMode::None) {
+      r.raw_innovation=o.residual; r.raw_nis=r.nis; r.gate_measurement_covariance=o.R;
+    }
+  }
   if (update) {
     *update = r;
   }
@@ -282,6 +326,10 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
                                    ObservationUpdateTrace* update_trace)
 {
   if (update_trace) *update_trace = ObservationUpdateTrace{};
+  if (const auto* z=std::get_if<LidarPoseMeasurement>(&e.data)) {
+    if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed &&
+        z->stamp_ns != e.stamp_ns) return {false,"LIDAR_HEADER_MISMATCH",0,{}};
+  }
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
     return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
   }

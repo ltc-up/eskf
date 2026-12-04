@@ -1,0 +1,9 @@
+/**:
+  ros__parameters:
+    lidar:
+      mode: legacy_fixed
+      position_variance_m2: [0.25, 0.25, 0.25]
+      attitude_stddev_deg: [1.0, 1.0, 1.0]
+      enable_subspace: false
+      fitness_backend: ""
+      diagnostics: true

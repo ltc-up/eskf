@@ -18,6 +18,8 @@ struct DiagnosticsInput {
   StateMachine::StatusSnapshot health;
   builtin_interfaces::msg::Time stamp;
   int64_t now_ns = 0;
+  std::string lidar_policy_phase;
+  bool lidar_recovery_requested = false;
   uint64_t lidar_fused = 0;
   uint64_t lidar_rejected = 0;
   uint64_t lidar_deferred = 0;

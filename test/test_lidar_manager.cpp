@@ -1,0 +1,235 @@
+#include <gtest/gtest.h>
+#include <Eigen/Cholesky>
+#include <Eigen/Eigenvalues>
+#include "eskf_localizer/delayed_replay.hpp"
+using namespace eskf_localizer;
+namespace {
+using Manager=LidarObservationManager;
+Manager::Config config() {
+  Manager::Config c; c.mode=Manager::Mode::QualityAdaptive; c.fitness_backend="cpu_ndt_omp"; return c;
+}
+LidarPoseMeasurement good(int64_t t=1000000000) {
+  LidarPoseMeasurement z; z.stamp_ns=t; z.backend="cpu_ndt_omp";
+  z.matcher_valid=true; z.converged=true; z.fitness=1.; return z;
+}
+Estimate estimate(int64_t t=1000000000) {
+  Estimate e; e.x.stamp_ns=t; e.P=Matrix15::Identity()*.01; return e;
+}
+}
+TEST(LidarManager, ParameterValidity) {
+  auto c=config(); c.position_variance.x()=0.; EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.maximum_scale=2.; EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.position_floor=26.; EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.attitude_variance.x()=NAN; EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.fitness_backend="any"; EXPECT_THROW(Manager{c},std::invalid_argument);
+}
+TEST(LidarManager, LegacyExactRAndIgnoresQuality) {
+  Manager m; auto z=good(); z.matcher_valid=false; z.fitness=NAN;
+  auto d=m.evaluate(estimate().x,z);
+  auto o=LidarPoseObservation(Eigen::Vector3d::Zero()).linearize(estimate().x,z);
+  EXPECT_TRUE(d.usable); EXPECT_TRUE(d.R.isApprox(o.R,0.));
+}
+TEST(LidarManager, MissingAndBackendSpecificQuality) {
+  Manager m(config()); auto z=good(); z.fitness.reset();
+  EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Degraded);
+  z=good(); z.backend="cuda_ndt";
+  EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Degraded);
+  auto c=config(); c.fitness_backend="gicp_mse"; z.backend="gicp_mse";
+  EXPECT_EQ(Manager(c).evaluate(estimate().x,z).quality,Manager::Quality::Good);
+}
+TEST(LidarManager, QualityTiers) {
+  Manager m(config()); auto z=good();
+  EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Good);
+  z.fitness=5.; auto d=m.evaluate(estimate().x,z);
+  EXPECT_EQ(d.quality,Manager::Quality::Degraded); EXPECT_DOUBLE_EQ(d.R(0,0),.75);
+  z.fitness=10.; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
+  z=good(); z.matcher_valid=false; EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Invalid);
+}
+TEST(LidarManager, NonfiniteMetadataAndPose) {
+  Manager m(config()); auto z=good(); z.fitness=NAN; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
+  z=good(); z.p_base.x()=INFINITY; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
+  z=good(); z.R_base.setZero(); EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
+  z=good(); z.inlier_ratio=1.1; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
+}
+TEST(LidarManager, InputCovarianceNeverTrusted) {
+  Manager m(config()); auto z=good(); z.input_covariance=Eigen::Matrix<double,6,6>::Constant(NAN);
+  EXPECT_TRUE(m.evaluate(estimate().x,z).usable);
+  z.input_covariance=-Eigen::Matrix<double,6,6>::Identity();
+  EXPECT_DOUBLE_EQ(m.evaluate(estimate().x,z).R(0,0),.25);
+}
+TEST(LidarManager, BoundsAndBodyRotation) {
+  auto c=config(); c.position_variance<<.05,.25,.25; c.position_in_body=true;
+  auto x=estimate().x; x.R=so3Exp(Eigen::Vector3d(0,0,M_PI/2.));
+  auto d=Manager(c).evaluate(x,good()); EXPECT_NEAR(d.R(0,0),.25,1e-12); EXPECT_NEAR(d.R(1,1),.05,1e-12);
+  c.position_variance.setConstant(1e-9); d=Manager(c).evaluate(x,good()); EXPECT_NEAR(d.R(0,0),c.position_floor,1e-12);
+  c.position_variance.setConstant(1000.); d=Manager(c).evaluate(x,good()); EXPECT_NEAR(d.R(0,0),c.position_ceiling,1e-12);
+  c=config(); c.enable_direction_weights=true; auto z=good(); z.fitness=5.; z.direction_inflation=Eigen::Matrix<double,6,1>::Constant(5.);
+  d=Manager(c).evaluate(x,z); EXPECT_LE(d.R(0,0),1.25+1e-12);
+}
+TEST(LidarManager, ProjectionDoesNotCreateInformationInDisabledDirection) {
+  auto c=config(); c.enable_subspace=true; Manager m(c); auto z=good();
+  Eigen::MatrixXd A=Eigen::MatrixXd::Zero(1,6); A(0,0)=1.; z.reliable_projection=A;
+  z.p_base.x()=.1; z.p_base.y()=.2; auto e=estimate(); const auto prior=e.P;
+  Manager::State s; auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  ASSERT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,1); EXPECT_EQ(u.measurement_covariance.rows(),1);
+  EXPECT_NEAR(e.P(1,1),prior(1,1),1e-15); EXPECT_DOUBLE_EQ(e.x.p.y(),0.);
+  EXPECT_LT(e.P(0,0),prior(0,0)); EXPECT_NEAR(u.nis_limit,10.827566,1e-6);
+}
+TEST(LidarManager, ArbitraryOrthonormalProjection) {
+  auto c=config(); c.enable_subspace=true; auto z=good();
+  Eigen::MatrixXd A=Eigen::MatrixXd::Zero(2,6); A(0,0)=A(0,1)=std::sqrt(.5); A(1,5)=1.;
+  z.reliable_projection=A; auto e=estimate(); Manager::State s;
+  auto u=Manager(c).update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,2);
+  A.row(1)=A.row(0); z.reliable_projection=A; EXPECT_FALSE(Manager(c).evaluate(e.x,z).usable);
+  z.reliable_projection=Eigen::MatrixXd::Zero(0,6); EXPECT_FALSE(Manager(c).evaluate(e.x,z).usable);
+}
+TEST(LidarManager, InflationAndProjectionCannotBypassRawGate) {
+  auto c=config(); c.enable_subspace=true; Manager m(c); auto z=good();
+  z.p_base.y()=3.; z.fitness=5.;
+  Eigen::MatrixXd A=Eigen::MatrixXd::Zero(1,6); A(0,0)=1.; z.reliable_projection=A;
+  auto e=estimate(); const auto before=e; Manager::State s;
+  auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"REFERENCE_GATE"); EXPECT_GT(u.raw_nis,22.457744);
+  EXPECT_DOUBLE_EQ(u.nis,0.); EXPECT_TRUE(e.P.isApprox(before.P,0.));
+  z.p_base.y()=6.; u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_EQ(u.reason,"PHYSICAL_GATE");
+}
+TEST(LidarManager, LargeInnovationRequestsRecoveryWithoutInvalidatingMatcher) {
+  Manager m(config()); auto z=good(); z.p_base.x()=3.; auto e=estimate(); Manager::State s;
+  for(int i=0;i<3;++i) { z.stamp_ns+=50000000; auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s); EXPECT_EQ(u.quality,"GOOD"); }
+  EXPECT_TRUE(s.recovery_requested); EXPECT_EQ(s.phase,Manager::Phase::PendingRecovery);
+}
+TEST(LidarManager, RecoveryAndInterruption) {
+  auto c=config(); c.recovery_confirmations=2; Manager m(c); auto e=estimate(); auto z=good(); Manager::State s;
+  auto update=[&] { auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s); z.stamp_ns+=50000000; return u; };
+  EXPECT_EQ(update().reason,"RECOVERY_CONFIRMING"); EXPECT_EQ(s.phase,Manager::Phase::Confirming);
+  EXPECT_TRUE(update().accepted); EXPECT_EQ(s.phase,Manager::Phase::Tracking);
+  EXPECT_TRUE(update().accepted); EXPECT_EQ(s.confirmations,0u);
+  EXPECT_EQ(m.phaseAt(s,z.stamp_ns+1000000000),Manager::Phase::Interrupted);
+  z.stamp_ns+=1000000000; EXPECT_EQ(update().reason,"RECOVERY_CONFIRMING");
+}
+TEST(LidarManager, JosephRejectsInvalidFullCovariance) {
+  auto e=estimate(); auto o=LidarPoseObservation(Eigen::Vector3d::Zero()).linearize(e.x,good());
+  o.R(0,0)=-1.; EXPECT_FALSE(josephUpdate(e,o).accepted);
+  o.R(0,0)=NAN; EXPECT_FALSE(josephUpdate(e,o).accepted);
+  o.R(0,0)=1.; o.R(1,0)=10.; EXPECT_FALSE(josephUpdate(e,o).accepted);
+}
+TEST(LidarManager, ReplayDeterminismDuplicateAndResearchIsolation) {
+  auto initial=estimate(); ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.81;
+  auto make=[&] { return DelayedReplay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity()); };
+  auto a=make(), b=make(); auto c=config(); c.recovery_confirmations=2;
+  a.configureLidar(c); b.configureLidar(c);
+  auto z1=good(initial.x.stamp_ns+10000000); auto z2=good(initial.x.stamp_ns+20000000); z2.p_base.x()=.1;
+  SensorEvent e1{z1.stamp_ns,1,z1}, e2{z2.stamp_ns,2,z2};
+  // Even malicious research inflation/clipping cannot affect production policy.
+  e2.covariance_scale=1e9; e2.robust_mode=SensorEvent::RobustMode::FarReference;
+  e2.robust_bound_diagonal={1e-9};
+  EXPECT_TRUE(a.ingest(e1).accepted); auto ra=a.ingest(e2);
+  EXPECT_TRUE(b.ingest(e2).accepted); auto rb=b.ingest(e1);
+  EXPECT_TRUE(rb.accepted); EXPECT_TRUE(ra.update.accepted);
+  EXPECT_TRUE(a.current().P.isApprox(b.current().P,1e-12)); EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
+  EXPECT_FALSE(a.ingest(e2).accepted); e2.id=3; EXPECT_FALSE(a.ingest(e2).accepted);
+  EXPECT_THROW(a.configureLidar(c),std::logic_error);
+}
+
+TEST(LidarManager, HeaderMismatchAndResetClearLifecycle)
+{
+  auto initial=estimate(); ImuSample held; held.stamp_ns=initial.x.stamp_ns;
+  DelayedReplay replay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity());
+  replay.configureLidar(config()); auto z=good(initial.x.stamp_ns+10000000);
+  EXPECT_EQ(replay.ingest({z.stamp_ns+1,1,z}).reason,"LIDAR_HEADER_MISMATCH");
+  EXPECT_TRUE(replay.ingest({z.stamp_ns,2,z}).accepted);
+  EXPECT_GT(replay.lidarState().last_stamp_ns,0);
+  replay.reset(initial,held); EXPECT_EQ(replay.lidarState().last_stamp_ns,0);
+  EXPECT_FALSE(replay.lidarState().recovery_requested);
+}
+TEST(LidarManager, DisabledGeometryMetadataIsInert)
+{
+  auto z=good(); z.direction_inflation=Eigen::Matrix<double,6,1>::Constant(NAN);
+  z.reliable_projection=Eigen::MatrixXd::Zero(6,6);
+  auto d=Manager(config()).evaluate(estimate().x,z);
+  EXPECT_TRUE(d.usable); EXPECT_EQ(d.quality,Manager::Quality::Good);
+  auto c=config(); c.enable_direction_weights=true;
+  EXPECT_FALSE(Manager(c).evaluate(estimate().x,z).usable);
+}
+TEST(LidarManager, AllObservationDimensionsUseMatchingGateAndFullProjection)
+{
+  for(int n=1;n<=6;++n) {
+    auto c=config(); c.enable_subspace=true; auto z=good();
+    z.reliable_projection=Eigen::MatrixXd::Identity(6,6).topRows(n).eval();
+    auto e=estimate(); Manager::State s;
+    auto u=Manager(c).update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+    ASSERT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,n);
+    EXPECT_EQ(u.kalman_gain.cols(),n); EXPECT_EQ(u.innovation.size(),n);
+  }
+}
+TEST(LidarManager, LegacyReplayMatchesOriginalSingleJoseph)
+{
+  auto initial=estimate(); ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.81;
+  DelayedReplay replay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity());
+  auto z=good(initial.x.stamp_ns+10000000); z.p_base.x()=.1;
+  Estimate expected=initial;
+  propagate(expected,held,.01,ImuNoise{});
+  const auto u=josephUpdate(expected,LidarPoseObservation(Eigen::Vector3d::Zero()).linearize(expected.x,z));
+  ASSERT_TRUE(u.accepted); auto result=replay.ingest({z.stamp_ns,1,z});
+  ASSERT_TRUE(result.update.accepted);
+  EXPECT_TRUE(replay.current().P.isApprox(expected.P,1e-14));
+  EXPECT_TRUE(replay.current().x.p.isApprox(expected.x.p,1e-14));
+}
+TEST(LidarManager, OptionalRecoveryWeightIsBoundedAndNeverSlowsNormalTracking)
+{
+  auto c=config(); c.recovery_scale=3.; Manager m(c); Manager::State s;
+  auto e=estimate(); auto z=good(); LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto u=m.update(e,z,model,s); ASSERT_TRUE(u.accepted);
+  EXPECT_NEAR(u.measurement_covariance(0,0),.75,1e-12);
+  z.stamp_ns+=50000000; u=m.update(e,z,model,s); ASSERT_TRUE(u.accepted);
+  EXPECT_NEAR(u.measurement_covariance(0,0),.25,1e-12);
+  c.recovery_scale=6.; EXPECT_THROW(Manager{c},std::invalid_argument);
+}
+
+TEST(LidarManager, DirectionWeightsCannotTightenRotatedBaseCovariance)
+{
+  auto c=config(); c.enable_direction_weights=true; c.position_in_body=true;
+  c.position_variance<<.05,.25,.5;
+  auto x=estimate().x; x.R=so3Exp(Eigen::Vector3d(.1,.2,.7)); auto z=good();
+  Eigen::Matrix<double,6,1> weights; weights<<5.,1.,2.,1.,1.,1.; z.direction_inflation=weights;
+  const auto d=Manager(c).evaluate(x,z);
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double,6,6>> diff(d.R-d.base_R);
+  EXPECT_GE(diff.eigenvalues().minCoeff(),-1e-12);
+  EXPECT_EQ(d.quality,Manager::Quality::Degraded);
+}
+
+TEST(LidarManager, CalibratedFixedDoesNotInventGoodQualityOrInflateMissingData)
+{
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.position_variance<<.05,.05,.25;
+  auto z=good(); z.fitness.reset(); auto d=Manager(c).evaluate(estimate().x,z);
+  EXPECT_EQ(d.quality,Manager::Quality::Degraded); EXPECT_NEAR(d.R(0,0),.05,1e-12);
+}
+
+TEST(LidarManager, MissingQualityCannotBypassConfiguredGoodRecoveryConfirmation)
+{
+  auto c=config(); c.recovery_confirmations=2; Manager m(c); Manager::State s;
+  auto e=estimate(); auto z=good(); LidarPoseObservation model(Eigen::Vector3d::Zero());
+  z.fitness=20.; EXPECT_FALSE(m.update(e,z,model,s).accepted);
+  z.stamp_ns+=50000000; z.fitness.reset(); EXPECT_TRUE(m.update(e,z,model,s).accepted);
+  z.stamp_ns+=50000000; z.fitness=1.; EXPECT_EQ(m.update(e,z,model,s).reason,"RECOVERY_CONFIRMING");
+  z.stamp_ns+=50000000; EXPECT_TRUE(m.update(e,z,model,s).accepted);
+  EXPECT_FALSE(s.awaiting_good_recovery);
+}
+
+TEST(LidarManager, LegacyPhysicalRejectionStillReportsUnmodifiedInnovation)
+{
+  auto initial=estimate(); ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.81;
+  DelayedReplay replay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity());
+  auto z=good(initial.x.stamp_ns+10000000); z.p_base.x()=6.;
+  auto result=replay.ingest({z.stamp_ns,1,z});
+  EXPECT_EQ(result.reason,"LIDAR_PHYSICAL_GATE"); EXPECT_FALSE(result.update.accepted);
+  ASSERT_EQ(result.update.raw_innovation.size(),6); EXPECT_DOUBLE_EQ(result.update.raw_innovation[0],6.);
+  EXPECT_TRUE(std::isfinite(result.update.nis)); EXPECT_DOUBLE_EQ(result.update.measurement_covariance(0,0),.25);
+  EXPECT_DOUBLE_EQ(replay.current().x.p.x(),0.);
+}
