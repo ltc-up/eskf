@@ -5,9 +5,12 @@ Run after sourcing the formal workspace and a Release overlay containing the
 ESKF and Observer. No input bag or map is copied or rewritten.
 """
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -41,8 +44,10 @@ EKF_POSE_COV_350 = [
 TOPICS = [
     '/clock', '/initialpose3d', '/localization/pose_twist_fusion_filter/kinematic_state',
     '/localization/ndt_pose', '/localization/eskf/prediction',
+    '/localization/lidar_match', '/localization/eskf/lidar_observation',
     '/localization/twist_estimator/twist_from_ins', '/eskf_state', '/diagnostics',
     '/flyeagle/a2rl/observer/ego_state', '/flyeagle/a2rl/observer/ego_loc',
+    '/flyeagle/a2rl/planner/reference_s_distance',
     '/localization/ndt_score', '/localization/ndt_matching_time',
     '/sensor/bosch/imu', '/vectornav/raw/imu', '/sensor/kistler/measurement',
     '/sensor/kistler/status', '/vehicle/eav26_bsu/wheels_speed',
@@ -63,6 +68,9 @@ def main():
     parser.add_argument('--start', type=float, default=350.0)
     parser.add_argument('--duration', type=float, default=600.0)
     parser.add_argument('--eskf-config', required=True, type=Path)
+    parser.add_argument('--ndt-config', type=Path, default=FROZEN / 'ndt.yaml')
+    parser.add_argument('--atomic-input', action='store_true',
+                        help='publish and fuse the atomic I8-P2 LiDAR match message')
     parser.add_argument('--initial-pose-offset', type=float, default=350.0,
                         help='bag offset of the recorded EKF pose; currently only 350 s is archived')
     args = parser.parse_args()
@@ -73,8 +81,34 @@ def main():
         raise SystemExit(f'refusing to overwrite {out}')
     out.mkdir(parents=True)
     (out / 'ndt_profile').mkdir()
+    shutil.copy2(args.eskf_config, out / 'eskf_config.yaml')
+    shutil.copy2(args.ndt_config, out / 'ndt_config.yaml')
+    shutil.copy2(FROZEN / 'deskew.yaml', out / 'deskew_config.yaml')
+    map_path = Path('/home/ltc/flyagle/data/map_data/map_1224.pcd')
+    with map_path.open('rb') as stream:
+        map_sha256 = hashlib.file_digest(stream, 'sha256').hexdigest()
+    prefix_env = os.environ.get('AMENT_PREFIX_PATH', '')
+    (out / 'run_manifest.json').write_text(json.dumps({
+        'input_bag': str(BAG), 'start_offset_s': args.start,
+        'duration_s': args.duration, 'initial_pose_offset_s': args.initial_pose_offset,
+        'atomic_input': args.atomic_input,
+        'eskf_config': str(args.eskf_config.resolve()),
+        'ndt_config': str(args.ndt_config.resolve()),
+        'deskew_config': str((FROZEN / 'deskew.yaml').resolve()),
+        'input_topics': INPUT_TOPICS, 'recorded_topics': TOPICS,
+        'ros_domain_id': '1', 'rmw_implementation': 'rmw_cyclonedds_cpp',
+        'ros_automatic_discovery_range': 'LOCALHOST',
+        'map': str(map_path), 'map_sha256': map_sha256,
+        'ament_prefix_path': prefix_env.split(os.pathsep),
+        'source_revision': subprocess.run(
+            ['git', '-C', str(PKG), 'rev-parse', 'HEAD'], text=True,
+            capture_output=True, check=False).stdout.strip() or 'uncommitted-copy',
+    }, indent=2) + '\n')
     env = os.environ.copy()
+    # This replay graph is entirely local. Restrict DDS discovery to localhost
+    # so a transient vehicle-network interface loss cannot stall replay ACKs.
     env.update(ROS_DOMAIN_ID='1', RMW_IMPLEMENTATION='rmw_cyclonedds_cpp',
+               ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST',
                ROS_HOME=str(out / 'ros_home'), ROS_LOG_DIR=str(out / 'ros_log'),
                GOMP_SPINCOUNT='100')
     Path(env['ROS_HOME']).mkdir()
@@ -139,10 +173,12 @@ def main():
     try:
         stack = start('stack', [
             'ros2', 'launch', str(PKG / 'research/i6_9b_loop10/loop10_eskf.launch.py'),
-            f'ndt_config:={FROZEN / "ndt.yaml"}',
+            f'ndt_config:={args.ndt_config}',
             f'eskf_config:={args.eskf_config}',
             f'deskew_config:={FROZEN / "deskew.yaml"}',
             'start_global_init:=false',
+            f'publish_atomic_match:={str(args.atomic_input).lower()}',
+            'atomic_match_topic:=/localization/lidar_match',
             f'ndt_log_dir:={out / "ndt_profile"}',
             'eskf_namespace:=/', 'use_sim_time:=true',
         ])
@@ -165,6 +201,7 @@ def main():
         player = start('play', [
             'ros2', 'bag', 'play', str(BAG), '--start-offset', str(args.start),
             '--playback-duration', str(args.duration), '--rate', '1', '--clock', '200',
+            '--disable-keyboard-controls',
             '--topics', *INPUT_TOPICS,
         ])
         time.sleep(2)

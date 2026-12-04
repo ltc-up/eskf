@@ -1,0 +1,102 @@
+# ———— node 节点参数 ————
+# 是否记录log
+lidar_log_open: false
+# 调试输出
+debug_output: false
+# rviz调试输出
+rviz_debug: false
+# Optional asynchronous runtime CSV diagnostics; keep disabled for normal operation.
+enable_profiling: true
+# MODE: "more_thuente" ; "gll" ; "zhang_hager"
+ndt_line_search_mode: "gll"
+gll_window_size: 3
+zh_eta: 0.85
+# ndt 发布话题名
+ndt_process_pose_with_covariance_topic_name: "/localization/ndt_pose"
+# rviz调试 点云 tf frame
+pc_map_frame: "map"
+# pc_map_frame: "global_ekf"
+
+# 是否使用ins true :用ins; false:用ekf
+use_common: false
+
+# Common/GNSS position reference: TF first, explicit YAML fallback.
+base_frame_id: "base_link"
+position_prior_frame_id: "vectornav_enu"
+position_prior_offset_base: [1.677, 0.0, 0.056]
+# 合并点云话题
+fusion_lidar_topic: "/sensor/lidar_fusion/points"
+# ahrs 话题名
+ahrs_topic_name: "/a2rl_localization/ahrs"
+# ekf 话题名
+ekf_topic_name: "/localization/pose_twist_fusion_filter/kinematic_state"
+# Reject a scan when its nearest seed is more than 120 ms away in sensor time.
+# The I4-P1 profiling baseline peaked at approximately 100 ms.
+seed_max_age_s: 0.12
+# 点云路径
+pcd_path: "/home/ltc/flyagle/data/map_data/map_1224.pcd"
+# 点云gps坐标
+pcd_origin_latitude: 24.4710399
+pcd_origin_longitude: 54.605548
+pcd_origin_altitude: 0.0
+
+# 是否使用cropbox 裁剪点云  true: 矩形裁剪; false: 圆形裁剪
+use_cropbox: true
+
+# 点云裁减半径
+clipping_radius: 60.0
+# 当前扫描点云裁剪高度 最大值  用来限制高度
+current_scan_clipping_height: 30.0
+# 当前扫描点云裁剪高度 最小值  可以用来去除地面  有地库，不去除地面
+current_scan_clipping_height_min: 1.0
+
+# cropbox 裁剪参数  车体坐标系下 x 前 y左 z 上
+cropbox_min_x: -100.0
+cropbox_max_x: 100.0
+cropbox_min_y: -35.0
+cropbox_max_y: 35.0
+cropbox_min_z: 1.0
+cropbox_max_z: 15.0
+
+# pcl::VoxelGrid<pcl::PointXYZ>  降采样 对全局以及当前扫描进行降采样，然后进行匹配
+leaf_size: 0.8
+# false=NdtRegistration CPU mode, true=NdtRegistration CUDA mode
+use_gpu_ndt: true
+# leaf_size = 0.5 ~ 1.0 × resolution
+resolution: 1.5
+# max iteration 最大迭代次数
+max_iteration: 35
+# NDT-GPU 匹配参数。Production 的 resolution/DIRECT7/q50/More-Thuente/max=35
+relative_objective_epsilon: 1.0e-3
+# Global statistical calibration scale for native CUDA-NDT covariance.
+cuda_ndt_covariance_scale: 1.0
+# Optional GPU PCL-like fitness used only for EKF-facing covariance.
+cuda_ndt_enable_pcl_fit_score: true
+# Bounded raw-point nearest-neighbor shell depth.
+cuda_ndt_pcl_fit_max_shell: 6
+
+# NDT-OMP匹配参数
+# 终止迭代的差值 0.01
+epsilon: 1e-2
+# 0.1 迭代步长
+step_size: 0.2
+
+# vectornav common 话题名
+common_topic_name: "/vectornav/raw/common"
+# IMU 外参 车体坐标系下[x, y, z, roll, pitch, yaw]单位为 米 及 角度
+vec_imu_external: [1.677, 0, 0.056, 180.0, 0.0, 0.0]
+# attitude 外参 车体坐标系下[x, y, z, roll, pitch, yaw]单位为 米 及 角度
+attitude_external: [1.677, 0, 0.056, 0.0, -90.0, 180.0]
+# 随机降采样保留的点云数
+downsample_keep_num: 5000
+
+# ---- 局部地图管理器 (LocalMapManager) ----
+# 离线地图管理器参数
+grid_cell_size: 20.0
+local_box_size_x: 400.0
+local_box_size_y: 400.0
+local_box_min_z: -10.0
+local_box_max_z: 30.0
+local_cylinder_radius: 120.0
+map_update_threshold: 10.0
+use_cylinder_filter: true
