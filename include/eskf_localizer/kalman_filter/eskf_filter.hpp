@@ -35,6 +35,11 @@ struct UpdateResult
   /// Unmodified innovation when a candidate robust update changes it.
   Eigen::VectorXd raw_innovation;
   double raw_nis = 0.;
+  /// NIS under configured base R before any bounded robust inflation.
+  double raw_model_nis = 0.;
+  /// Bounded covariance multiplier applied to the map-XY covariance block.
+  double inflation_multiplier = 1.;
+  bool robust_applied = false;
   double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;

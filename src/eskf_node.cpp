@@ -81,6 +81,9 @@ void EskfNode::declareParameters()
   declare_parameter("lidar.attitude_ceiling_rad2", .1);
   declare_parameter("lidar.degraded_scale", 3.);
   declare_parameter("lidar.maximum_scale", 5.);
+  declare_parameter("lidar.robust_update_mode", std::string("hard_gate"));
+  declare_parameter("lidar.soft_nis_threshold", 22.457744);
+  declare_parameter("lidar.maximum_xy_variance_m2", 0.25);
   declare_parameter("lidar.recovery_scale", 1.);
   declare_parameter("lidar.position_in_body", false);
   declare_parameter("lidar.enable_subspace", false);
@@ -198,6 +201,11 @@ void EskfNode::configureCore()
   lc.attitude_ceiling=get_parameter("lidar.attitude_ceiling_rad2").as_double();
   lc.degraded_scale=get_parameter("lidar.degraded_scale").as_double();
   lc.maximum_scale=get_parameter("lidar.maximum_scale").as_double();
+  const auto robust_mode=get_parameter("lidar.robust_update_mode").as_string();
+  if (robust_mode == "bounded_xy_inflation") lc.bounded_xy_inflation=true;
+  else if (robust_mode != "hard_gate") throw std::invalid_argument("unknown lidar.robust_update_mode");
+  lc.soft_nis_threshold=get_parameter("lidar.soft_nis_threshold").as_double();
+  lc.maximum_xy_variance=get_parameter("lidar.maximum_xy_variance_m2").as_double();
   lc.recovery_scale=get_parameter("lidar.recovery_scale").as_double();
   lc.position_in_body=get_parameter("lidar.position_in_body").as_bool();
   lc.enable_subspace=get_parameter("lidar.enable_subspace").as_bool();
@@ -815,7 +823,13 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("inlier_ratio",z.inlier_ratio ? std::to_string(*z.inlier_ratio) : "missing");
       put("fusion_state",u.fusion_state); put("recovery_requested",u.recovery_requested ? "true":"false");
       put("dimension",std::to_string(u.observation_dimension));
-      put("nis",std::to_string(u.nis)); put("reference_statistic",std::to_string(u.raw_nis));
+      put("nis",std::to_string(u.nis)); put("raw_nis",std::to_string(u.raw_model_nis));
+      put("reference_statistic",std::to_string(u.raw_nis));
+      put("reference_gate_statistic",std::to_string(u.raw_nis));
+      put("downweighted_nis",std::to_string(u.nis));
+      put("inflation_multiplier",std::to_string(u.inflation_multiplier));
+      put("robust_applied",u.robust_applied ? "true":"false");
+      put("acceptance_reason",u.accepted && u.robust_applied ? "ACCEPT_ROBUST_INFLATION" : u.reason);
       put("reference_semantics","fixed_6d_reference_not_actual_model_NIS");
       put("residual_axes","map_position_m,prior_body_right_attitude_rad");
       matrix("input_covariance",u.input_measurement_covariance);

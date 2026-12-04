@@ -3,6 +3,7 @@
 #include <Eigen/Eigenvalues>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace eskf_localizer {
@@ -18,6 +19,12 @@ void LidarObservationManager::Config::validate() const {
       !positive(degraded_scale) || !positive(maximum_scale) || degraded_scale < 1. ||
       maximum_scale < degraded_scale || !positive(recovery_scale) || recovery_scale < 1. ||
       recovery_scale > maximum_scale || interruption_ns <= 0 || rejected_good_request == 0 ||
+      !positive(soft_nis_threshold) || soft_nis_threshold > gates[6] ||
+      !positive(maximum_xy_variance) ||
+      (bounded_xy_inflation && (!fixed_reference_gate ||
+       mode != Mode::CalibratedFixed || enable_subspace || enable_direction_weights ||
+       position_in_body || recovery_scale != 1. ||
+       maximum_xy_variance + 1e-12 < std::max(position_variance.x(), position_variance.y()))) ||
       !positive(fitness_good_max) || !positive(fitness_suspect_min) ||
       fitness_good_max >= fitness_suspect_min ||
       (!fitness_backend.empty() && fitness_backend != "cpu_ndt_omp" &&
@@ -123,7 +130,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     const LidarPoseObservation& model, State& s) const {
   auto d = evaluate(estimate.x,z);
   UpdateResult out;
-  out.nis=out.raw_nis=std::numeric_limits<double>::quiet_NaN();
+  out.nis=out.raw_nis=out.raw_model_nis=std::numeric_limits<double>::quiet_NaN();
   const auto previous = phaseAt(s,z.stamp_ns);
   if (previous==Phase::Interrupted) {
     s.awaiting_good_recovery=true; s.confirmations=0; s.rejected_good=0;
@@ -170,7 +177,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     projected.R=d.projection*full.R*d.projection.transpose(); projected.nis_limit=0.;
     Estimate probe=estimate;
     const auto stats=josephUpdate(probe,projected);
-    out.nis=stats.nis; out.measurement_covariance=projected.R;
+    out.nis=stats.nis; out.raw_model_nis=stats.nis; out.measurement_covariance=projected.R;
     return finish();
   }
   if (d.quality==Quality::Good && config_.recovery_confirmations>0 &&
@@ -195,10 +202,67 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   projected.H=d.projection*full.H;
   projected.R=d.projection*full.R*d.projection.transpose();
   projected.nis_limit=gates[d.projection.rows()];
+  auto calculateNis = [&](const Eigen::MatrixXd& R) {
+    const Eigen::MatrixXd S=projected.H*estimate.P*projected.H.transpose()+R;
+    Eigen::LDLT<Eigen::MatrixXd> ldlt(S);
+    if (ldlt.info()!=Eigen::Success || (ldlt.vectorD().array()<=0.).any())
+      return std::numeric_limits<double>::infinity();
+    return projected.residual.dot(ldlt.solve(projected.residual));
+  };
+  out.raw_model_nis=calculateNis(projected.R);
+  if (config_.bounded_xy_inflation && out.raw_model_nis>config_.soft_nis_threshold) {
+    const Eigen::Matrix2d base_xy=d.R.topLeftCorner<2,2>();
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> xy_eig(base_xy);
+    const double largest=xy_eig.eigenvalues().maxCoeff();
+    if (!std::isfinite(largest) || largest<=0.) {
+      out.reason="INVALID_R"; out.nis=out.raw_model_nis;
+      out.measurement_covariance=projected.R; return finish();
+    }
+    const double lambda_max=std::max(1.,config_.maximum_xy_variance/largest);
+    auto fullCovarianceAt = [&](double lambda) {
+      Eigen::Matrix<double,6,6> candidate=d.R;
+      candidate.topLeftCorner<2,2>()=base_xy*lambda;
+      return candidate;
+    };
+    auto covarianceAt = [&](double lambda) {
+      const Eigen::Matrix<double,6,6> candidate=fullCovarianceAt(lambda);
+      return Eigen::MatrixXd(d.projection*candidate*d.projection.transpose());
+    };
+    const Eigen::MatrixXd cap_R=covarianceAt(lambda_max);
+    const double cap_nis=calculateNis(cap_R);
+    if (cap_nis>projected.nis_limit || !std::isfinite(cap_nis)) {
+      d.inflation_multiplier=lambda_max; d.robust_applied=lambda_max>1.;
+      d.R=fullCovarianceAt(lambda_max); projected.R=cap_R;
+      out.inflation_multiplier=lambda_max; out.robust_applied=d.robust_applied;
+      out.nis=cap_nis; out.measurement_covariance=projected.R;
+      out.reason="NIS_GATE";
+      s.phase=Phase::PendingRecovery; s.confirmations=0; s.awaiting_good_recovery=true;
+      if(d.quality==Quality::Good && ++s.rejected_good >= config_.rejected_good_request)
+        s.recovery_requested=true;
+      return finish();
+    }
+    double lo=1., hi=lambda_max;
+    for (int i=0;i<32;++i) {
+      const double mid=0.5*(lo+hi);
+      if (calculateNis(covarianceAt(mid))<=projected.nis_limit) hi=mid;
+      else lo=mid;
+    }
+    d.inflation_multiplier=hi; d.robust_applied=hi>1.+1e-10;
+    d.R=fullCovarianceAt(hi); projected.R=covarianceAt(hi);
+    projected.nis_limit=std::nextafter(projected.nis_limit,
+                                       std::numeric_limits<double>::infinity());
+  }
+  out.inflation_multiplier=d.inflation_multiplier; out.robust_applied=d.robust_applied;
+  out.measurement_covariance=projected.R;
   const double reference_nis=out.raw_nis;
   const auto reference_R=out.gate_measurement_covariance;
+  const double raw_model_nis=out.raw_model_nis;
+  const double inflation_multiplier=out.inflation_multiplier;
+  const bool robust_applied=out.robust_applied;
   out=josephUpdate(estimate,projected);
   out.raw_nis=reference_nis; out.gate_measurement_covariance=reference_R;
+  out.raw_model_nis=raw_model_nis;
+  out.inflation_multiplier=inflation_multiplier; out.robust_applied=robust_applied;
   if(out.accepted) {
     s.phase=d.quality==Quality::Good ? Phase::Tracking : Phase::Degraded;
     s.rejected_good=0; s.confirmations=0;

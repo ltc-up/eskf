@@ -210,6 +210,63 @@ TEST(LidarManager, CalibratedFixedDoesNotInventGoodQualityOrInflateMissingData)
   EXPECT_EQ(d.quality,Manager::Quality::Degraded); EXPECT_NEAR(d.R(0,0),.05,1e-12);
 }
 
+TEST(LidarManager, BoundedXYInflationKeepsCorrectionAndJosephUsesFinalR)
+{
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.maximum_scale=3.;
+  c.position_variance<<.01,.01,.25; c.bounded_xy_inflation=true;
+  Manager robust(c); auto hard_config=c; hard_config.bounded_xy_inflation=false;
+  Manager hard(hard_config); auto z=good(); z.p_base.x()=1.4;
+  auto e=estimate(), hard_e=e; const auto prior=e; Manager::State s, hard_s;
+  const auto model=LidarPoseObservation(Eigen::Vector3d::Zero());
+  const auto u=robust.update(e,z,model,s); const auto hard_u=hard.update(hard_e,z,model,hard_s);
+  EXPECT_TRUE(u.accepted); EXPECT_FALSE(hard_u.accepted);
+  EXPECT_EQ(hard_u.reason,"NIS_GATE");
+  EXPECT_GT(u.raw_model_nis,22.457744); EXPECT_LE(u.nis,22.457744+1e-9);
+  EXPECT_GT(u.inflation_multiplier,1.); EXPECT_LE(u.measurement_covariance(0,0),.25+1e-12);
+  EXPECT_NEAR(e.x.p.x(),u.kalman_gain(0,0)*1.4,1e-12);
+  EXPECT_GT(u.inflation_multiplier,c.maximum_scale);
+  auto expected=prior; auto observation=model.linearize(prior.x,z);
+  observation.R=u.measurement_covariance; observation.nis_limit=22.457744;
+  ASSERT_TRUE(josephUpdate(expected,observation).accepted);
+  EXPECT_TRUE(e.P.isApprox(expected.P,1e-12));
+  EXPECT_TRUE(e.x.p.isApprox(expected.x.p,1e-12));
+}
+
+TEST(LidarManager, BoundedXYInflationMatchesR4ForSmallInnovationsAndHonorsBudget)
+{
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed;
+  c.position_variance<<.01,.01,.25; c.bounded_xy_inflation=true;
+  auto hard_config=c; hard_config.bounded_xy_inflation=false;
+  auto z=good(); z.p_base.y()=.05; auto a=estimate(), b=a;
+  Manager::State sa,sb; const auto model=LidarPoseObservation(Eigen::Vector3d::Zero());
+  auto ua=Manager(c).update(a,z,model,sa); auto ub=Manager(hard_config).update(b,z,model,sb);
+  ASSERT_TRUE(ua.accepted); ASSERT_TRUE(ub.accepted);
+  EXPECT_DOUBLE_EQ(ua.inflation_multiplier,1.); EXPECT_FALSE(ua.robust_applied);
+  EXPECT_TRUE(a.P.isApprox(b.P,1e-14)); EXPECT_TRUE(a.x.p.isApprox(b.x.p,1e-14));
+
+  c.maximum_xy_variance=.03; Manager bounded(c); z=good(); z.p_base.x()=.95;
+  auto e=estimate(); const auto prior=e; Manager::State s;
+  const auto rejected=bounded.update(e,z,model,s);
+  EXPECT_FALSE(rejected.accepted); EXPECT_EQ(rejected.reason,"NIS_GATE");
+  EXPECT_GT(rejected.raw_model_nis,22.457744); EXPECT_LE(rejected.raw_nis,22.457744);
+  EXPECT_NEAR(rejected.measurement_covariance(0,0),.03,1e-12);
+  EXPECT_TRUE(e.x.p.isApprox(prior.x.p,0.)); EXPECT_TRUE(e.P.isApprox(prior.P,0.));
+}
+
+TEST(LidarManager, BoundedXYInflationCannotBypassReferenceOrPhysicalGates)
+{
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed;
+  c.position_variance<<.01,.01,.25; c.bounded_xy_inflation=true;
+  Manager m(c); const auto model=LidarPoseObservation(Eigen::Vector3d::Zero());
+  auto e=estimate(); Manager::State s; auto z=good(); z.p_base.y()=4.;
+  const auto before=e; auto u=m.update(e,z,model,s);
+  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"REFERENCE_GATE");
+  EXPECT_GT(u.raw_nis,22.457744); EXPECT_DOUBLE_EQ(u.inflation_multiplier,1.);
+  EXPECT_TRUE(e.P.isApprox(before.P,0.));
+  z=good(); z.p_base.x()=5.1; u=m.update(e,z,model,s);
+  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"PHYSICAL_GATE");
+}
+
 TEST(LidarManager, MissingQualityCannotBypassConfiguredGoodRecoveryConfirmation)
 {
   auto c=config(); c.recovery_confirmations=2; Manager m(c); Manager::State s;

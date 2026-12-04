@@ -17,6 +17,11 @@ public:
     double attitude_floor = 1e-8, attitude_ceiling = 0.1;
     double degraded_scale = 3., maximum_scale = 5.;
     double recovery_scale = 1.; // optional first admitted GOOD observation only
+    // Optional R5 policy: after the base-R NIS crosses the flexible threshold,
+    // increase only the map-XY covariance block up to an absolute variance cap.
+    bool bounded_xy_inflation = false;
+    double soft_nis_threshold = 22.457744;
+    double maximum_xy_variance = 0.25;
     bool position_in_body = false, enable_subspace = false, enable_direction_weights = false;
     bool fixed_reference_gate = true;
     // Fitness MSE m^2 (lower better), disabled until a backend is selected.
@@ -39,6 +44,8 @@ public:
     std::string reason;
     bool usable = false;
     Eigen::Matrix<double, 6, 6> base_R, R;
+    double inflation_multiplier = 1.;
+    bool robust_applied = false;
     Eigen::MatrixXd projection = Eigen::Matrix<double, 6, 6>::Identity();
   };
   LidarObservationManager();
