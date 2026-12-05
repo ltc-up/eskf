@@ -11,18 +11,21 @@ WS=Path('/home/ltc/flyagle/auto-eagle')
 BAG=Path('/media/ltc/T7/loop8_loc')
 MAP=Path('/home/ltc/flyagle/data/map_data/map_1224.pcd')
 C=sys.argv[1]
-OUT=ARCH/'replays'/f'{C}_startline_full_loop8_retry2'
+if C not in ('A','R1','R5'): raise SystemExit('candidate must be A, R1, or R5')
+RUN_NAME=os.environ.get('I9P2_RUN_NAME', f'{C}_startline_full_loop8')
+OUT=ARCH/'replays'/RUN_NAME
 if OUT.exists(): raise SystemExit(f'refuse overwrite {OUT}')
 OUT.mkdir(parents=True); (OUT/'ndt_profile').mkdir(); (OUT/'ros_home').mkdir(); (OUT/'ros_log').mkdir()
 ndt=Path('/home/ltc/flyagle/eskf_localizer/research/i6_1bc/loop8_effective_lidar_ndt.yaml')
 deskew=Path('/home/ltc/flyagle/eskf_localizer/research/i6_1bc/loop8_params_eskf.yaml')
 (OUT/'ndt_config.yaml').write_bytes(ndt.read_bytes()); (OUT/'deskew_config.yaml').write_bytes(deskew.read_bytes())
-ecfg=yaml.safe_load((ARCH/'configs'/'A_legacy.yaml').read_text())
-p=ecfg['/**']['ros__parameters']; p['lidar']['mode']='legacy_fixed'; p['lidar']['atomic_input']=True
+config_name={'A':'A_legacy.yaml','R1':'R1.yaml','R5':'R5.yaml'}[C]
+ecfg=yaml.safe_load((ARCH/'configs'/config_name).read_text())
+p=ecfg['/**']['ros__parameters']; p['lidar']['atomic_input']=True
 p['lidar']['diagnostics']=True
 (OUT/'eskf_config.yaml').write_text(yaml.safe_dump(ecfg,sort_keys=False))
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-manifest=(f'candidate=A legacy_fixed\nexternal_baseline=ecc1f2d I9 startup initialization\n'
+manifest=(f'candidate={C} config={config_name} lidar_mode={p["lidar"]["mode"]}\nexternal_baseline=252dec9 I9 startup initialization\n'
  f'bag={BAG}\nmap={MAP}\nmap_sha256={sha(MAP)}\n'
  f'ndt_config_source={ndt}\nndt_config_sha256={sha(ndt)}\n'
  f'deskew_config_source={deskew}\ndeskew_config_sha256={sha(deskew)}\n'
