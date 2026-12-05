@@ -1,0 +1,59 @@
+lidar_pose_estimation:
+  ros__parameters:
+    # 车体坐标系，用于表达 IMU 与速度传感器的外参
+    body_frame: "base_link"
+    # IMU 坐标系
+    imu_frame: "imu_bosch"
+    # Kistler 速度传感器坐标系
+    twist_frame: "kistler"
+    # Optional EAV25 compatibility input; disabled on the EAV26 production path.
+    use_legacy_wheel_twist: false
+    legacy_wheel_twist_topic: "/localization/wheel_velocity"
+    legacy_wheel_source_topic: "/flyeagle/a2rl/eav25_bsu/wheels_speed_01"
+    # 输出位姿使用的参考坐标系
+    pose_frame: "odom"
+
+    # 车轮半径，单位：米
+    wheel_radius: 0.30672
+    # 速度消息超时时间，同时作为速度外推的最大时长，单位：秒
+    twist_timeout: 0.1
+    # 加速度低通滤波截止频率，单位：Hz
+    acc_lpf_cutoff_hz: 3.0
+    # 车速高于该值时开启 Kistler 补偿，单位：米/秒
+    comp_on_speed: 2.0
+    # 车速低于该值时关闭 Kistler 补偿，单位：米/秒
+    comp_off_speed: 0.6
+    # 静止判定速度阈值，单位：米/秒
+    stop_threshold: 0.01
+    # 轮速与 Kistler 切换时的平滑过渡时长，单位：秒
+    source_blend_time: 0.3
+    # 是否补偿 z 方向的运动加速度（wx*vy - wy*vx）
+    z_compensate: true
+    # 是否积分 z 方向位移
+    z_integrate: true
+    # z 位移泄漏时间常数，单位：秒；小于等于 0 时关闭泄漏
+    z_leak_tau: 10.0
+
+lidar_deskew:
+  ros__parameters:
+    # 输入点云话题
+    lidar_topics:
+      - "/sensor/lidar_front/points"
+      - "/sensor/lidar_left/points"
+      - "/sensor/lidar_right/points"
+    # 输入点云话题中逐点相对时间的字段名称（字段单位为秒）
+    point_time_field: "timestamp"
+    # 输入位姿话题
+    pose_topic: "/localization/deskew/pose"
+
+    # 输出融合点云话题
+    output_topic: "/sensor/lidar_fusion/points"
+    # 输出融合点云坐标系
+    body_frame: "base_link"
+
+    # 点云同步器缓存队列长度
+    sync_queue_size: 10
+    # 等待位姿数据期间最多缓存的同步点云组数
+    scan_buffer_size: 3
+    # 最多保留的位姿采样数，2000 个点约覆盖 10 秒 @ 200 Hz
+    pose_buffer_size: 2000

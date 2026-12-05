@@ -84,6 +84,12 @@ public:
     const char * getPreprocessError() const {return preprocess_error_;}
     double getPreprocessTime() const {return preprocess_time_;}
     bool usesExperimentalBackend() const {return experimental_selected_;}
+    const std::string & selectedBackendName() const {return selected_backend_name_;}
+    const char * failureBackendIdentity() const
+    {
+      if (experimental_selected_) {return selected_backend_name_.c_str();}
+      return usesCudaBackend() ? "cuda_ndt" : "cpu_ndt_omp";
+    }
     bool usesCudaBackend() const
     {
       return registration_backend_ && registration_backend_->backend() == NdtBackend::CUDA_NDT;
@@ -180,6 +186,7 @@ private:
     /// @brief 持久化 registration backend，仅由 Matching Thread 调用
     std::unique_ptr < NdtRegistration > registration_backend_;
     bool experimental_selected_ = false;
+    std::string selected_backend_name_ = "unknown";
 #ifdef LIDAR_GICP_EXPERIMENTS
     std::unique_ptr<ExperimentalRegistration> experimental_backend_;
 #endif

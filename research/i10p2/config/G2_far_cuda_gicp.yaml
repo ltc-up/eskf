@@ -1,0 +1,79 @@
+lidar_log_open: false
+debug_output: false
+rviz_debug: false
+enable_profiling: true
+ndt_line_search_mode: gll
+gll_window_size: 3
+zh_eta: 0.85
+ndt_process_pose_with_covariance_topic_name: /localization/ndt_pose
+pc_map_frame: map
+use_common: false
+base_frame_id: base_link
+position_prior_frame_id: vectornav_enu
+position_prior_offset_base:
+- 1.677
+- 0.0
+- 0.056
+fusion_lidar_topic: /sensor/lidar_fusion/points
+ahrs_topic_name: /a2rl_localization/ahrs
+ekf_topic_name: /localization/eskf/seed_odom
+seed_max_age_s: 0.12
+pcd_path: /home/ltc/flyagle/data/map_data/map_1224.pcd
+pcd_origin_latitude: 24.4710399
+pcd_origin_longitude: 54.605548
+pcd_origin_altitude: 0.0
+use_cropbox: true
+clipping_radius: 60.0
+current_scan_clipping_height: 30.0
+current_scan_clipping_height_min: 1.0
+cropbox_min_x: -100.0
+cropbox_max_x: 100.0
+cropbox_min_y: -35.0
+cropbox_max_y: 35.0
+cropbox_min_z: 1.0
+cropbox_max_z: 15.0
+leaf_size: 0.8
+use_gpu_ndt: false
+resolution: 1.5
+max_iteration: 35
+relative_objective_epsilon: 0.001
+cuda_ndt_covariance_scale: 1.0
+cuda_ndt_enable_pcl_fit_score: true
+cuda_ndt_pcl_fit_max_shell: 6
+epsilon: 1e-2
+step_size: 0.2
+common_topic_name: /vectornav/raw/common
+vec_imu_external:
+- 1.677
+- 0
+- 0.056
+- 180.0
+- 0.0
+- 0.0
+attitude_external:
+- 1.677
+- 0
+- 0.056
+- 0.0
+- -90.0
+- 180.0
+downsample_keep_num: 5000
+grid_cell_size: 20.0
+local_box_size_x: 400.0
+local_box_size_y: 400.0
+local_box_min_z: -10.0
+local_box_max_z: 30.0
+local_cylinder_radius: 120.0
+map_update_threshold: 10.0
+use_cylinder_filter: true
+registration_backend: far_cuda_gicp
+far_cuda_gicp:
+  num_threads: 4
+  max_iterations: 50
+  max_correspondence_distance: 4.0
+  voxel_m: 1.0
+  kernel_scale_m: 1.0
+  step_epsilon: 0.005
+  max_time_ms: 150.0
+  max_source_points: 200000
+  max_target_points: 3000000

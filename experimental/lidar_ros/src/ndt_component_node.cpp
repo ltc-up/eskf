@@ -275,6 +275,9 @@ void NDTComponent::LidarInit()
 
   /* ------ ndt匹配初始化 --------- */
 
+  // Construct the selected backend before the atomic publisher reports its identity.
+  ndt_matcher_ = std::make_shared<NDTProcess>();
+
   std::string ndt_process_pose_with_covariance_topic_name;
   try {
     pc_map_frame_ = yaml_config["pc_map_frame"].as<std::string>();
@@ -291,10 +294,15 @@ void NDTComponent::LidarInit()
     ndt_process_pose_with_covariance_topic_name, 10);
 
   if (declare_parameter("publish_atomic_match", false)) {
-    lidar_match_pub_=create_publisher<eskf_localizer::msg::LidarMatch>(
-        declare_parameter("atomic_match_topic",std::string("/localization/lidar_match")),10);
+    const auto atomic_topic = declare_parameter(
+      "atomic_match_topic", std::string("/localization/lidar_match"));
+    lidar_match_pub_ = create_publisher<eskf_localizer::msg::LidarMatch>(atomic_topic, 10);
+    RCLCPP_INFO(
+      get_logger(), "Atomic LidarMatch publishing enabled: topic=%s backend=%s",
+      atomic_topic.c_str(), ndt_matcher_->selectedBackendName().c_str());
+  } else {
+    RCLCPP_WARN(get_logger(), "Atomic LidarMatch publishing disabled; only legacy ndt_pose is published");
   }
-  ndt_matcher_ = std::make_shared<NDTProcess>();
   /// --- 激光雷达订阅器 ---
 
   std::string fusion_lidar_topic;
@@ -1105,9 +1113,9 @@ void NDTComponent::finalizeFrame(
     match.pose=pose_msg; match.observation_id=context.frame_id;
     match.backend=native.backend_name;
     match.matcher_valid=measurement_valid; match.converged=native.converged;
-    // CUDA fit is optional Euclidean MSE; native normalized match score is separate.
+    // Backend identity remains stable; optional Euclidean PCL Fitness has its own
+    // availability flag and must not be encoded by changing the selected backend name.
     if (cuda_backend && native.pcl_fit_enabled && native.pcl_fit_score_complete) {
-      match.backend="cuda_ndt_pcl_fit";
       match.fitness_available=std::isfinite(native.pcl_fit_score);
       match.fitness=native.pcl_fit_score;
     } else if (!cuda_backend && !ndt_matcher_->usesExperimentalBackend()) {

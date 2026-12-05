@@ -85,6 +85,7 @@ NDTProcess::NDTProcess()
   if (selected != "ndt_cuda" && selected != "ndt_omp" && selected != "small_gicp" && selected != "far_cuda_gicp") {
     throw std::invalid_argument("Unknown registration_backend: " + selected);
   }
+  selected_backend_name_ = selected;
   use_gpu_ndt_ = selected == "ndt_cuda";
   experimental_selected_ = selected == "small_gicp" || selected == "far_cuda_gicp";
   if (experimental_selected_) {
@@ -152,15 +153,13 @@ NDTProcess::NDTProcess()
         yaml_config["cuda_ndt_pcl_fit_max_shell"].as<int>() : 6;
       registration_backend_ = std::make_unique<NdtRegistration>(cuda_config);
     } catch (const std::exception & error) {
-      printColor(
-        RED, std::string(
-          "CUDA NDT unavailable, falling back to NDT-OMP: ") + error.what(), log_path);
-      use_gpu_ndt_ = false;
+      throw std::runtime_error(
+        std::string("Selected backend ndt_cuda could not be initialized: ") + error.what());
     }
   }
 #else
   if (use_gpu_ndt_) {
-    printColor(RED, "use_gpu_ndt requested but ENABLE_CUDA_NDT is OFF; using NDT-OMP.", log_path);
+    throw std::runtime_error("Selected backend ndt_cuda requested but ENABLE_CUDA_NDT is OFF");
   }
 #endif
   if (!registration_backend_) {
@@ -206,18 +205,8 @@ bool NDTProcess::initializeGlobalTarget(
     }
     return initialized;
   } catch (const std::exception & error) {
-    printColor(
-      RED, std::string("CUDA global map initialization failed; falling back to NDT-OMP: ") +
-      error.what(), log_path);
-    NdtOmpConfig config;
-    config.num_threads = omp_get_max_threads();
-    config.resolution = resolution_;
-    config.transformation_epsilon = epsilon_;
-    config.max_iterations = max_iterations_;
-    config.step_size = step_size_;
-    registration_backend_ = std::make_unique<NdtRegistration>(config);
-    use_gpu_ndt_ = false;
-    return registration_backend_->initializeGlobalTarget(target, 1);
+    throw std::runtime_error(
+      std::string("Selected backend ndt_cuda failed to prepare its fixed target: ") + error.what());
   }
 }
 
@@ -309,7 +298,7 @@ bool NDTProcess::ndtMatchWithTarget(
 {
   const bool cuda_backend = usesCudaBackend();
   last_registration_result_ = RegistrationResult{};
-  last_registration_result_.backend_name = cuda_backend ? "cuda_ndt" : "cpu_ndt_omp";
+  last_registration_result_.backend_name = failureBackendIdentity();
   ndt_fitness_score_ = 100.0f;
   ndt_transform_probability_ = 0.0f;
   ndt_iteration_ = 0;
@@ -372,6 +361,11 @@ bool NDTProcess::ndtMatchWithTarget(
       if (!registration_backend_) {return fail("TARGET_NOT_READY", "registration backend unavailable");}
       last_registration_result_ = registration_backend_->align(registration_input);
     }
+    // Publish the selected registration backend consistently. Individual
+    // implementations may return a more specific internal solver label
+    // (e.g. small_gicp_gicp), but it must not make the selected backend appear
+    // to change across success and failure paths.
+    last_registration_result_.backend_name = selected_backend_name_;
 
     if (cuda_backend) {
       ndt_fitness_score_ = last_registration_result_.fitness_score;
@@ -409,14 +403,14 @@ bool NDTProcess::ndtMatchWithTarget(
     }
   } catch (std::exception & e) {
     last_registration_result_ = RegistrationResult{};
-    last_registration_result_.backend_name = usesCudaBackend() ? "cuda_ndt" : "cpu_ndt_omp";
+    last_registration_result_.backend_name = failureBackendIdentity();
     last_registration_result_.exit_reason = "BACKEND_EXCEPTION";
     last_registration_result_.backend_error = e.what();
     if (update_debug_scan) {TransformPointCloud(local_point_cloud_scan_filtered_, pcm_pose_estimate);}
     return false;
   } catch (...) {
     last_registration_result_ = RegistrationResult{};
-    last_registration_result_.backend_name = usesCudaBackend() ? "cuda_ndt" : "cpu_ndt_omp";
+    last_registration_result_.backend_name = failureBackendIdentity();
     last_registration_result_.exit_reason = "BACKEND_EXCEPTION";
     last_registration_result_.backend_error = "unknown exception";
     if (update_debug_scan) {TransformPointCloud(local_point_cloud_scan_filtered_, pcm_pose_estimate);}
