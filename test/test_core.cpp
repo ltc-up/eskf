@@ -171,6 +171,108 @@ TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
   EXPECT_NEAR(report.seed_vx, 15.0, 1e-9);
 }
 
+namespace {
+void initStationaryEstimator(StateEstimator& estimator)
+{
+  LidarObservationManager::Config lidar;
+  lidar.mode = LidarObservationManager::Mode::CalibratedFixed;
+  lidar.fitness_backend.clear();
+  estimator.configureLidar(lidar);
+  ImuSample imu;
+  imu.stamp_ns = 2000000000LL;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  estimator.processSelectedImu(imu);
+  OpticalVelocityMeasurement seed;
+  seed.stamp_ns = 1950000000LL;
+  seed.xy = Eigen::Vector2d::Zero();
+  seed.status_good = true;
+  estimator.processOptical(seed);
+  EXPECT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(),
+                                          Eigen::Matrix3d::Identity(), 0));
+  EXPECT_TRUE(estimator.initializeIfReady());
+}
+
+LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
+{
+  LidarPoseMeasurement z;
+  z.stamp_ns = stamp_ns;
+  z.p_base = Eigen::Vector3d(x, 0.0, 0.0);
+  z.R_base = Eigen::Matrix3d::Identity();
+  z.matcher_valid = true;
+  z.converged = true;
+  z.fitness = 1.0;
+  z.backend = "cpu_ndt_omp";
+  return z;
+}
+}  // namespace
+
+TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  initStationaryEstimator(estimator);
+  constexpr int64_t kEarlier = 2010000000LL;
+  constexpr int64_t kLater = 2020000000LL;
+  const auto later = poseAt(kLater, -1.0);
+  const auto first = estimator.submit({kLater, 100, later}, "LIDAR");
+  ASSERT_TRUE(first.accepted);
+  ASSERT_EQ(first.completed.size(), 1u);
+  ASSERT_TRUE(first.completed[0].fused);
+  EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
+  const auto before = estimator.status(kLater, std::chrono::steady_clock::now(),
+                                       false, 0, false, false, 0.0, 0.0);
+  ASSERT_EQ(before.sources.at("LIDAR").accepted, 1u);
+  ASSERT_EQ(before.sources.at("LIDAR").rejected, 0u);
+
+  // A late earlier pose moves the filter so the already-reported later pose
+  // now fails the physical gate; health and the fusion cache must follow.
+  const auto earlier = poseAt(kEarlier, 4.9);
+  const auto inserted = estimator.submit({kEarlier, 101, earlier}, "LIDAR");
+  ASSERT_TRUE(inserted.accepted);
+  ASSERT_EQ(inserted.completed.size(), 1u);
+  ASSERT_TRUE(inserted.completed[0].fused);
+  EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kEarlier);
+  EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
+  const auto after = estimator.status(kLater, std::chrono::steady_clock::now(),
+                                      false, 0, false, false, 0.0, 0.0);
+  EXPECT_EQ(after.sources.at("LIDAR").accepted, 1u);
+  EXPECT_EQ(after.sources.at("LIDAR").rejected, 1u);
+  EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kEarlier);
+}
+
+TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  initStationaryEstimator(estimator);
+  constexpr int64_t kEarlier = 2010000000LL;
+  constexpr int64_t kLater = 2020000000LL;
+  const auto later = poseAt(kLater, 5.9);
+  const auto first = estimator.submit({kLater, 200, later}, "LIDAR");
+  ASSERT_TRUE(first.accepted);
+  ASSERT_EQ(first.completed.size(), 1u);
+  ASSERT_FALSE(first.completed[0].fused);
+  EXPECT_EQ(estimator.fusion().lidar_stamp_ns, 0);
+
+  // The inserted pose shifts the filter enough for the later pose to pass both
+  // gates; the retroactive acceptance must appear in cache and health counts.
+  const auto earlier = poseAt(kEarlier, 4.9);
+  const auto inserted = estimator.submit({kEarlier, 201, earlier}, "LIDAR");
+  ASSERT_TRUE(inserted.accepted);
+  ASSERT_EQ(inserted.completed.size(), 1u);
+  ASSERT_TRUE(inserted.completed[0].fused);
+  EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
+  EXPECT_TRUE(std::isfinite(estimator.fusion().lidar_nis));
+  EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
+  const auto after = estimator.status(kLater, std::chrono::steady_clock::now(),
+                                      false, 0, false, false, 0.0, 0.0);
+  EXPECT_EQ(after.sources.at("LIDAR").accepted, 2u);
+  EXPECT_EQ(after.sources.at("LIDAR").rejected, 0u);
+  EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kLater);
+}
+
 TEST(Initialization, HistoricalPoseRepropagatesFromBufferedImu)
 {
   InitializationManager manager;

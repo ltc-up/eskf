@@ -190,6 +190,13 @@ private:
   std::ofstream event_trace_file_;
   int64_t event_trace_start_ns_ = 0;
   int64_t event_trace_end_ns_ = 0;
+  /// I10-P3 research-only full-state snapshot trace; empty disables it.
+  std::ofstream state_trace_file_;
+  int64_t last_state_trace_ns_ = 0;
+  // I10-P3 fixed-input diagnostic only; disabled in every production configuration.
+  std::string static_lidar_ablation_ = "off";
+  int64_t static_lidar_start_ns_ = 0;
+  int64_t static_lidar_end_ns_ = 0;
 
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;

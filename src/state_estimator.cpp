@@ -516,10 +516,98 @@ void StateEstimator::invalidateWheelVelocity()
   if (fusion_.velocity_from_wheel) fusion_.have_velocity = false;
 }
 
+/** @brief Repair health counts and fusion cache after late replay flips decisions. */
+void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revised)
+{
+  bool velocity_touched = false;
+  bool lateral_touched = false;
+  bool lidar_touched = false;
+  for (const auto& rev : revised) {
+    auto it = std::find_if(decisions_.begin(), decisions_.end(),
+        [&](const DecisionRecord& d) { return d.id == rev.id; });
+    if (it == decisions_.end()) continue;
+    const bool health_now = it->source == "IMU"
+        ? (rev.reason == "IN_ORDER" || rev.reason == "REPROPAGATED")
+        : rev.measurement_accepted;
+    health_.revise(it->source, it->health_accepted, health_now, rev.stamp_ns, rev.reason);
+    it->health_accepted = health_now;
+    it->fused = rev.measurement_accepted;
+    if (it->source == "LIDAR") {
+      it->lidar_nis = rev.nis;
+      it->lidar_covariance = rev.covariance_diagonal;
+    }
+    if (it->source == "KISTLER") {
+      if (it->use_x && it->stamp_ns == fusion_.velocity_stamp_ns &&
+          !fusion_.velocity_from_wheel) velocity_touched = true;
+      if (it->use_y && it->stamp_ns == fusion_.lateral_stamp_ns) lateral_touched = true;
+      if (rev.measurement_accepted && it->use_x &&
+          it->stamp_ns > fusion_.velocity_stamp_ns) velocity_touched = true;
+      if (rev.measurement_accepted && it->use_y &&
+          it->stamp_ns > fusion_.lateral_stamp_ns) lateral_touched = true;
+    } else if (it->source == "WHEEL") {
+      if (it->stamp_ns == fusion_.velocity_stamp_ns && fusion_.velocity_from_wheel)
+        velocity_touched = true;
+      if (rev.measurement_accepted && it->stamp_ns > fusion_.velocity_stamp_ns)
+        velocity_touched = true;
+    } else if (it->source == "LIDAR") {
+      if (it->stamp_ns == fusion_.lidar_stamp_ns) lidar_touched = true;
+      if (rev.measurement_accepted && it->stamp_ns > fusion_.lidar_stamp_ns)
+        lidar_touched = true;
+    }
+  }
+  const auto latest = [&](auto predicate) -> const DecisionRecord* {
+    const DecisionRecord* best = nullptr;
+    for (const auto& d : decisions_) {
+      if (d.fused && predicate(d) && (!best || d.stamp_ns >= best->stamp_ns)) best = &d;
+    }
+    return best;
+  };
+  if (velocity_touched) {
+    const auto* d = latest([](const DecisionRecord& r) {
+      return (r.source == "KISTLER" && r.use_x) || r.source == "WHEEL";
+    });
+    if (d) {
+      fusion_.velocity.x() = d->source == "KISTLER" ? d->xy.x() : d->speed_m_s;
+      fusion_.velocity_stamp_ns = d->stamp_ns;
+      fusion_.velocity_receive = std::chrono::steady_clock::now();
+      fusion_.velocity_from_wheel = d->source == "WHEEL";
+      fusion_.velocity_variance = d->source == "KISTLER" ? 0.26 : d->variance + 0.25;
+      fusion_.have_velocity = true;
+    } else {
+      fusion_.have_velocity = false;
+    }
+  }
+  if (lateral_touched) {
+    const auto* d = latest([](const DecisionRecord& r) {
+      return r.source == "KISTLER" && r.use_y;
+    });
+    if (d) {
+      fusion_.velocity.y() = d->xy.y();
+      fusion_.lateral_stamp_ns = d->stamp_ns;
+      fusion_.have_lateral = true;
+    } else {
+      fusion_.have_lateral = false;
+    }
+  }
+  if (lidar_touched) {
+    const auto* d = latest([](const DecisionRecord& r) { return r.source == "LIDAR"; });
+    if (d) {
+      fusion_.lidar_stamp_ns = d->stamp_ns;
+      fusion_.lidar_nis = d->lidar_nis;
+      fusion_.lidar_covariance = d->lidar_covariance;
+    } else {
+      fusion_.lidar_stamp_ns = 0;
+      fusion_.lidar_nis = std::numeric_limits<double>::quiet_NaN();
+      fusion_.lidar_covariance.setConstant(std::numeric_limits<double>::quiet_NaN());
+    }
+  }
+}
+
 void StateEstimator::complete(Submission& report, const SensorEvent& event,
                               const std::string& source, const ReplayResult& result,
                               const FrontierSnapshot* frontier_before)
 {
+  if (!result.revised_decisions.empty()) reconcileRevisions(result.revised_decisions);
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
   if (frontier_before) {
     completed.has_trace_before = true;
@@ -585,6 +673,35 @@ void StateEstimator::complete(Submission& report, const SensorEvent& event,
     } else fusion_.lidar_covariance.setConstant(std::numeric_limits<double>::quiet_NaN());
   }
   if (completed.fused_velocity) updateStationaryEvidence();
+  DecisionRecord record;
+  record.id = event.id;
+  record.stamp_ns = event.stamp_ns;
+  record.source = source;
+  record.health_accepted = result.accepted &&
+      (result.reason == "IN_ORDER" || result.reason == "REPROPAGATED" || completed.fused);
+  record.fused = completed.fused;
+  if (source == "KISTLER") {
+    const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
+    record.xy = measurement.xy;
+    record.use_x = measurement.use_x;
+    record.use_y = measurement.use_y;
+  } else if (source == "WHEEL") {
+    const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
+    record.speed_m_s = measurement.speed_m_s;
+    record.variance = measurement.variance;
+  } else if (source == "LIDAR") {
+    record.lidar_nis = result.update.nis;
+    const auto& A = result.update.reliable_projection;
+    const bool full_axes = A.size() == 0 ||
+        (A.rows() == 6 && A.cols() == 6 && A.isApprox(Eigen::Matrix<double,6,6>::Identity(),1e-12));
+    if (full_axes && result.update.measurement_covariance.rows() == 6 &&
+        result.update.measurement_covariance.cols() == 6) {
+      record.lidar_covariance << result.update.measurement_covariance(0,0),
+          result.update.measurement_covariance(1,1), result.update.measurement_covariance(5,5);
+    }
+  }
+  decisions_.push_back(std::move(record));
+  if (decisions_.size() > 4096) decisions_.pop_front();
   report.completed.push_back(std::move(completed));
 }
 

@@ -227,6 +227,26 @@ private:
     int64_t last_retry_frontier_ns = 0;
   };
   std::deque<PendingObservation> pending_observations_;
+  /** @brief Recent committed decisions, retained for late-replay revision repair. */
+  struct DecisionRecord {
+    uint64_t id = 0;
+    int64_t stamp_ns = 0;
+    std::string source;
+    bool health_accepted = false;
+    bool fused = false;
+    // KISTLER / WHEEL payload
+    Eigen::Vector2d xy = Eigen::Vector2d::Zero();
+    bool use_x = false;
+    bool use_y = false;
+    double speed_m_s = 0.0;
+    double variance = 0.0;
+    // LIDAR payload
+    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
+    Eigen::Vector3d lidar_covariance =
+        Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  };
+  std::deque<DecisionRecord> decisions_;
+  void reconcileRevisions(const std::vector<ReplayDecision>& revised);
   void retryPending(Submission& result);
   void resetFusionCache();
   void invalidateWheelVelocity();

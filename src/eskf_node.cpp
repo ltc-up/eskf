@@ -116,8 +116,12 @@ void EskfNode::declareParameters()
   declare_parameter("output.mode", std::string("A"));
   declare_parameter("output.formal_100hz", false);
   declare_parameter("research.event_trace_path", std::string(""));
+  declare_parameter("research.state_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
   declare_parameter("research.event_trace_end_ns", int64_t{0});
+  declare_parameter("research.static_lidar_ablation", std::string("off"));
+  declare_parameter("research.static_lidar_start_ns", int64_t{0});
+  declare_parameter("research.static_lidar_end_ns", int64_t{0});
   declare_parameter("topics.pose_prediction", std::string("localization/deskew/pose"));
   declare_parameter("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -234,6 +238,17 @@ void EskfNode::configureCore()
   const auto trace_path = get_parameter("research.event_trace_path").as_string();
   event_trace_start_ns_ = get_parameter("research.event_trace_start_ns").as_int();
   event_trace_end_ns_ = get_parameter("research.event_trace_end_ns").as_int();
+  static_lidar_ablation_ = get_parameter("research.static_lidar_ablation").as_string();
+  static_lidar_start_ns_ = get_parameter("research.static_lidar_start_ns").as_int();
+  static_lidar_end_ns_ = get_parameter("research.static_lidar_end_ns").as_int();
+  if (static_lidar_ablation_ != "off" && static_lidar_ablation_ != "attitude_only" &&
+      static_lidar_ablation_ != "no_update")
+    throw std::invalid_argument("research.static_lidar_ablation must be off, attitude_only or no_update");
+  if (static_lidar_ablation_ != "off" &&
+      (static_lidar_start_ns_ <= 0 || static_lidar_end_ns_ <= static_lidar_start_ns_))
+    throw std::invalid_argument("research static LiDAR ablation requires a finite Header window");
+  if (static_lidar_ablation_ == "attitude_only" && !lc.enable_subspace)
+    throw std::invalid_argument("attitude_only requires lidar.enable_subspace=true");
   if (!trace_path.empty()) {
     event_trace_file_.open(trace_path, std::ios::out | std::ios::trunc);
     if (!event_trace_file_) throw std::runtime_error("cannot open research.event_trace_path");
@@ -242,8 +257,17 @@ void EskfNode::configureCore()
         << "before_x,before_y,before_z,after_x,after_y,after_z,dx,dy,dz,forward,lateral,dyaw,"
         << "before_vx,before_vy,before_vz,after_vx,after_vy,after_vz,nis,"
         << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
-        << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7\n";
+        << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised\n";
     estimator_->setEventTraceEnabled(true);
+  }
+  const auto state_trace_path = get_parameter("research.state_trace_path").as_string();
+  if (!state_trace_path.empty()) {
+    state_trace_file_.open(state_trace_path, std::ios::out | std::ios::trunc);
+    if (!state_trace_file_) throw std::runtime_error("cannot open research.state_trace_path");
+    state_trace_file_ << "stamp_ns,px,py,pz,vx,vy,vz,qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz";
+    for (int i = 0; i < 15; ++i)
+      for (int j = 0; j < 15; ++j) state_trace_file_ << ",P" << i << '_' << j;
+    state_trace_file_ << '\n';
   }
   const auto mode = get_parameter("output.mode").as_string();
   if (mode != "A" && mode != "B" && mode != "C" && mode != "ABC" &&
@@ -826,7 +850,7 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
     for (const auto value : innovation) event_trace_file_ << ',' << value;
     for (const auto value : covariance) event_trace_file_ << ',' << value;
     for (const auto value : measurement) event_trace_file_ << ',' << value;
-    event_trace_file_ << '\n';
+    event_trace_file_ << ',' << result.revised_decisions.size() << '\n';
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
@@ -1340,6 +1364,17 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
               z.p_base.y(),
               z.p_base.z());
   z.observation_id = match ? match->observation_id : static_cast<uint64_t>(z.stamp_ns);
+  if (static_lidar_ablation_ != "off" && z.stamp_ns >= static_lidar_start_ns_ &&
+      z.stamp_ns < static_lidar_end_ns_) {
+    if (static_lidar_ablation_ == "attitude_only") {
+      Eigen::Matrix<double, 3, 6> attitude = Eigen::Matrix<double, 3, 6>::Zero();
+      attitude.rightCols<3>().setIdentity();
+      z.reliable_projection = attitude;
+    } else {
+      // Keep the physical event and diagnostic, but forbid a measurement correction.
+      z.matcher_valid = false;
+    }
+  }
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 
@@ -1463,6 +1498,22 @@ void EskfNode::publishStatus()
                                        sim_paused, use_legacy_wheel_twist_.load(),
                                        planner_traj_, planner_s_, activation_requested_,
                                        activation_wait_reason_);
+    if (state_trace_file_ && estimator_->initialized() &&
+        (last_state_trace_ns_ == 0 || now_ns - last_state_trace_ns_ >= 100'000'000)) {
+      last_state_trace_ns_ = now_ns;
+      const Estimate e = estimator_->current();
+      const Eigen::Quaterniond q(e.x.R);
+      state_trace_file_ << now_ns
+                        << ',' << e.x.p.x() << ',' << e.x.p.y() << ',' << e.x.p.z()
+                        << ',' << e.x.v.x() << ',' << e.x.v.y() << ',' << e.x.v.z()
+                        << ',' << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w()
+                        << ',' << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z()
+                        << ',' << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z();
+      for (int i = 0; i < 15; ++i)
+        for (int j = 0; j < 15; ++j) state_trace_file_ << ',' << e.P(i, j);
+      state_trace_file_ << '\n';
+      state_trace_file_.flush();
+    }
     report.lidar_policy_phase=lidar_preserve_invalid_ ?
         LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns)) : "LEGACY";
     report.lidar_recovery_requested=estimator_->lidarObservationState().recovery_requested;

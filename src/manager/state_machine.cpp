@@ -81,13 +81,39 @@ void StateMachine::record(const std::string& source,
 {
   auto& h = sources_[source];
   h.last_event_header_ns = std::max(h.last_event_header_ns, t);
+  auto& stamps = accepted_stamps_[source];
   if (accepted) {
     ++h.accepted;
-    h.last_good_ns = std::max(h.last_good_ns, t);
+    stamps.insert(t);
     // Delayed replay can accept an older event; freshness stays monotonic.
   } else {
     ++h.rejected;
   }
+  // Revisions only reach back across the replay horizon; bound the history.
+  constexpr int64_t kRetentionNs = 10'000'000'000LL;
+  while (stamps.size() > 1 && *stamps.begin() < h.last_event_header_ns - kRetentionNs)
+    stamps.erase(stamps.begin());
+  if (accepted) h.last_good_ns = std::max(h.last_good_ns, *stamps.rbegin());
+  h.last_reason = reason;
+}
+
+void StateMachine::revise(const std::string& source, bool was_accepted, bool accepted,
+                          int64_t t, const std::string& reason)
+{
+  if (was_accepted == accepted) return;
+  auto& h = sources_[source];
+  auto& stamps = accepted_stamps_[source];
+  if (was_accepted) {
+    if (h.accepted > 0) --h.accepted;
+    ++h.rejected;
+    const auto it = stamps.find(t);
+    if (it != stamps.end()) stamps.erase(it);
+  } else {
+    if (h.rejected > 0) --h.rejected;
+    ++h.accepted;
+    stamps.insert(t);
+  }
+  h.last_good_ns = stamps.empty() ? 0 : *stamps.rbegin();
   h.last_reason = reason;
 }
 
@@ -125,6 +151,7 @@ void StateMachine::resetFreshness()
     item.second.last_good_ns = 0;
     item.second.last_reason = "FILTER_RESET_WAITING_FOR_OBSERVATION";
   }
+  accepted_stamps_.clear();
 }
 
 int64_t StateMachine::lastAccepted(const char* source) const

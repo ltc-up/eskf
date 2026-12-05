@@ -45,6 +45,15 @@ TEST(LidarManager, QualityTiers) {
   z.fitness=10.; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
   z=good(); z.matcher_valid=false; EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Invalid);
 }
+TEST(LidarManager, InvalidMatcherNeverCorrectsState) {
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; Manager m(c); auto z=good();
+  z.matcher_valid=false; z.p_base.x()=.5;
+  auto e=estimate(); const auto prior=e; Manager::State s;
+  const auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"INVALID_MATCH_OR_METADATA");
+  EXPECT_EQ(u.observation_dimension,0);
+  EXPECT_DOUBLE_EQ(e.x.p.x(),prior.x.p.x()); EXPECT_TRUE(e.P.isApprox(prior.P,0.));
+}
 TEST(LidarManager, NonfiniteMetadataAndPose) {
   Manager m(config()); auto z=good(); z.fitness=NAN; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
   z=good(); z.p_base.x()=INFINITY; EXPECT_FALSE(m.evaluate(estimate().x,z).usable);
@@ -74,6 +83,19 @@ TEST(LidarManager, ProjectionDoesNotCreateInformationInDisabledDirection) {
   ASSERT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,1); EXPECT_EQ(u.measurement_covariance.rows(),1);
   EXPECT_NEAR(e.P(1,1),prior(1,1),1e-15); EXPECT_DOUBLE_EQ(e.x.p.y(),0.);
   EXPECT_LT(e.P(0,0),prior(0,0)); EXPECT_NEAR(u.nis_limit,10.827566,1e-6);
+}
+TEST(LidarManager, AttitudeOnlyStaticAblationPreservesPositionInformation) {
+  auto c=config(); c.enable_subspace=true; Manager m(c); auto z=good();
+  Eigen::Matrix<double,3,6> attitude=Eigen::Matrix<double,3,6>::Zero();
+  attitude.rightCols<3>().setIdentity(); z.reliable_projection=attitude;
+  z.p_base.x()=.2; z.p_base.y()=.1;
+  auto e=estimate(); const auto prior=e.P;
+  Manager::State state;
+  const auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),state);
+  ASSERT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,3);
+  EXPECT_TRUE(e.x.p.isApprox(Eigen::Vector3d::Zero(),1e-15));
+  EXPECT_TRUE((e.P.topLeftCorner<3,3>().isApprox(prior.topLeftCorner<3,3>(),1e-15)));
+  EXPECT_EQ(u.kalman_gain.cols(),3);
 }
 TEST(LidarManager, ArbitraryOrthonormalProjection) {
   auto c=config(); c.enable_subspace=true; auto z=good();
@@ -145,6 +167,75 @@ TEST(LidarManager, HeaderMismatchAndResetClearLifecycle)
   EXPECT_GT(replay.lidarState().last_stamp_ns,0);
   replay.reset(initial,held); EXPECT_EQ(replay.lidarState().last_stamp_ns,0);
   EXPECT_FALSE(replay.lidarState().recovery_requested);
+}
+
+TEST(LidarManager, LateObservationRevisesEarlierReportedAcceptance)
+{
+  auto initial=estimate();
+  initial.P=Matrix15::Identity()*10.;
+  ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.80665;
+  DelayedReplay replay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity());
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.fitness_backend.clear();
+  replay.configureLidar(c);
+  for (int i=1;i<=2;++i) {
+    auto imu=held; imu.stamp_ns+=i*10000000LL;
+    ASSERT_TRUE(replay.ingest({imu.stamp_ns,static_cast<uint64_t>(i),imu}).accepted);
+  }
+  auto later=good(initial.x.stamp_ns+20000000LL);
+  later.p_base.x()=-1.;
+  const auto first=replay.ingest({later.stamp_ns,10,later});
+  ASSERT_TRUE(first.accepted);
+  ASSERT_TRUE(first.update.accepted);
+  ASSERT_TRUE(replay.finalDecision(10));
+  EXPECT_TRUE(replay.finalDecision(10)->measurement_accepted);
+
+  auto earlier=good(initial.x.stamp_ns+10000000LL);
+  earlier.p_base.x()=4.9;
+  const auto inserted=replay.ingest({earlier.stamp_ns,11,earlier});
+  ASSERT_TRUE(inserted.accepted);
+  ASSERT_TRUE(inserted.update.accepted) << inserted.reason;
+  ASSERT_TRUE(replay.finalDecision(10));
+  EXPECT_FALSE(replay.finalDecision(10)->measurement_accepted);
+  EXPECT_EQ(replay.finalDecision(10)->reason,"LIDAR:PHYSICAL_GATE");
+  ASSERT_EQ(inserted.revised_decisions.size(),1u);
+  EXPECT_EQ(inserted.revised_decisions[0].id,10u);
+  EXPECT_FALSE(inserted.revised_decisions[0].measurement_accepted);
+}
+
+TEST(LidarManager, LateObservationCanFlipEarlierRejectionToAcceptance)
+{
+  auto initial=estimate();
+  initial.P=Matrix15::Identity()*10.;
+  ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.80665;
+  DelayedReplay replay(initial,held,ImuNoise{},Eigen::Vector3d::Zero(),
+      Eigen::Vector3d::Zero(),Eigen::Vector3d::Zero(),Eigen::Matrix3d::Identity());
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.fitness_backend.clear();
+  replay.configureLidar(c);
+  for (int i=1;i<=2;++i) {
+    auto imu=held; imu.stamp_ns+=i*10000000LL;
+    ASSERT_TRUE(replay.ingest({imu.stamp_ns,static_cast<uint64_t>(i),imu}).accepted);
+  }
+  auto later=good(initial.x.stamp_ns+20000000LL);
+  later.p_base.x()=5.9;
+  const auto first=replay.ingest({later.stamp_ns,20,later});
+  ASSERT_TRUE(first.accepted) << first.reason;
+  ASSERT_FALSE(first.update.accepted);
+  ASSERT_EQ(first.reason,"LIDAR:PHYSICAL_GATE");
+  ASSERT_TRUE(replay.finalDecision(20));
+  EXPECT_FALSE(replay.finalDecision(20)->measurement_accepted);
+
+  auto earlier=good(initial.x.stamp_ns+10000000LL);
+  earlier.p_base.x()=4.9;
+  const auto inserted=replay.ingest({earlier.stamp_ns,21,earlier});
+  ASSERT_TRUE(inserted.accepted) << inserted.reason;
+  ASSERT_TRUE(inserted.update.accepted) << inserted.reason;
+  ASSERT_TRUE(replay.finalDecision(20));
+  EXPECT_TRUE(replay.finalDecision(20)->measurement_accepted);
+  EXPECT_EQ(replay.finalDecision(20)->reason,"LIDAR:ACCEPT");
+  ASSERT_EQ(inserted.revised_decisions.size(),1u);
+  EXPECT_EQ(inserted.revised_decisions[0].id,20u);
+  EXPECT_TRUE(inserted.revised_decisions[0].measurement_accepted);
 }
 TEST(LidarManager, DisabledGeometryMetadataIsInert)
 {

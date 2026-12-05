@@ -4,6 +4,7 @@
 #include <mutex>
 #include <chrono>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <Eigen/Core>
 
@@ -63,6 +64,9 @@ public:
   /** @brief Record one accepted/rejected event and its Header-time reason. */
   void
   record(const std::string& source, bool accepted, int64_t stamp_ns, const std::string& reason);
+  /** @brief Re-apply a delayed-replay decision change without double counting. */
+  void revise(const std::string& source, bool was_accepted, bool accepted,
+              int64_t stamp_ns, const std::string& reason);
   /** @brief Record transport reception without taking the filter-state mutex. */
   void recordReceived(const std::string& source, std::chrono::steady_clock::time_point received);
   void expectSource(const std::string& source);
@@ -151,6 +155,8 @@ private:
   std::chrono::steady_clock::time_point last_clock_advance_steady_{};
   bool simulation_clock_paused_ = false;
   std::map<std::string, SourceHealth> sources_;
+  /// Accepted Header times still inside the delayed-replay revision window.
+  std::map<std::string, std::multiset<int64_t>> accepted_stamps_;
   mutable std::mutex receive_mutex_;
   std::map<std::string, ReceiveHealth> received_;
 };

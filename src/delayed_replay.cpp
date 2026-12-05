@@ -81,6 +81,7 @@ void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
   base_ = {e, held, {}};
   events_.clear();
   snapshots_.clear();
+  decisions_.clear();
   seen_.clear();
 }
 
@@ -370,15 +371,29 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
   const size_t start = std::min(index, snapshots_.size());
   // Preserve the affected suffix so an IMU gap cannot leave partial replay state committed.
   const std::deque<Snapshot> displaced(snapshots_.begin() + start, snapshots_.end());
+  const std::deque<ReplayDecision> displaced_decisions(
+      decisions_.begin() + start, decisions_.end());
   while (snapshots_.size() > start) {
     snapshots_.pop_back();
   }
+  while (decisions_.size() > start) decisions_.pop_back();
   Snapshot s = start == 0 ? base_ : snapshots_.back();
   std::string reason;
   std::string inserted_reason;
   size_t replayed = 0;
   UpdateResult inserted_update;
   bool blocked = false;
+  const auto decision_of = [](const SensorEvent& ev, const std::string& why,
+                              const UpdateResult& u) {
+    ReplayDecision decision{ev.id, ev.stamp_ns, why, u.accepted, u.nis,
+                            Eigen::Vector3d::Constant(
+                                std::numeric_limits<double>::quiet_NaN())};
+    if (u.measurement_covariance.rows() == 6 && u.measurement_covariance.cols() == 6) {
+      decision.covariance_diagonal << u.measurement_covariance(0,0),
+          u.measurement_covariance(1,1), u.measurement_covariance(5,5);
+    }
+    return decision;
+  };
   for (size_t i = start; i < events_.size(); ++i) {
     UpdateResult step_update;
     if (!step(s, events_[i], reason, &step_update,
@@ -390,6 +405,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
       inserted_reason = reason;
       inserted_update = std::move(step_update);
     }
+    decisions_.push_back(decision_of(events_[i], reason,
+        i == index ? inserted_update : step_update));
     snapshots_.push_back(s);
     ++replayed;
   }
@@ -398,7 +415,9 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
     while (snapshots_.size() > start) {
       snapshots_.pop_back();
     }
+    while (decisions_.size() > start) decisions_.pop_back();
     snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+    decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
     // The inserted event did not commit. Do not expose its temporary update as
     // an observation correction when a later replay step forced transaction rollback.
     if (update_trace) *update_trace = ObservationUpdateTrace{};
@@ -407,6 +426,14 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
   // A successful replay commits the inserted event exactly once, then moves
   // the checkpoint forward while retaining the configured rollback horizon.
   seen_.insert(e.id);
+  std::vector<ReplayDecision> revised_decisions;
+  for (const auto& old : displaced_decisions) {
+    const auto updated = finalDecision(old.id);
+    if (updated && (updated->reason != old.reason ||
+                    updated->measurement_accepted != old.measurement_accepted)) {
+      revised_decisions.push_back(*updated);
+    }
+  }
   const int64_t newest = current().x.stamp_ns;
   while (!events_.empty() && events_.front().stamp_ns < newest - horizon_ns_ &&
          !snapshots_.empty()) {
@@ -414,13 +441,22 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
     seen_.erase(events_.front().id);
     events_.pop_front();
     snapshots_.pop_front();
+    decisions_.pop_front();
   }
   // Preserve the inserted event's outcome (including gate reason) for diagnostics.
   return {true,
           inserted_reason.empty() ? (index + 1 == events_.size() ? "IN_ORDER" : "REPROPAGATED")
                                   : inserted_reason,
           replayed,
-          std::move(inserted_update)};
+          std::move(inserted_update), std::move(revised_decisions)};
+}
+
+std::optional<ReplayDecision> DelayedReplay::finalDecision(uint64_t event_id) const
+{
+  for (const auto& decision : decisions_) {
+    if (decision.id == event_id) return decision;
+  }
+  return std::nullopt;
 }
 
 /** @brief Return the newest retained state after all committed events. */

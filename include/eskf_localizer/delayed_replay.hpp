@@ -1,6 +1,8 @@
 #pragma once
 
 #include <deque>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -49,6 +51,19 @@ struct SensorEvent
   RobustMode robust_mode = RobustMode::None;
 };
 
+/** Latest committed decision for a retained physical event. */
+struct ReplayDecision
+{
+  uint64_t id = 0;
+  int64_t stamp_ns = 0;
+  std::string reason;
+  bool measurement_accepted = false;
+  /// Statistics of the final replay update, used to repair derived caches.
+  double nis = std::numeric_limits<double>::quiet_NaN();
+  Eigen::Vector3d covariance_diagonal =
+      Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+};
+
 struct ReplayResult
 {
   /// True means the event is committed to replay history, including a gated update.
@@ -59,6 +74,8 @@ struct ReplayResult
   size_t replayed = 0;
   /// Linearized innovation statistics for the inserted event, if it updated.
   UpdateResult update;
+  /// Previously committed events whose final replay decision changed.
+  std::vector<ReplayDecision> revised_decisions;
 };
 
 /** Optional exact-time snapshot around the inserted observation's Joseph update.
@@ -113,6 +130,9 @@ public:
   /** @brief Return the IMU sample committed with the newest retained snapshot. */
   ImuSample currentImu() const;
 
+  /** Final decision for an event still inside the rollback horizon. */
+  std::optional<ReplayDecision> finalDecision(uint64_t event_id) const;
+
   /**
    * @brief Query retained state at a sensor time.
    * @param stamp_ns Requested Header time in nanoseconds.
@@ -161,6 +181,7 @@ private:
   Snapshot base_;
   std::deque<SensorEvent> events_;
   std::deque<Snapshot> snapshots_;
+  std::deque<ReplayDecision> decisions_;
   /// IDs for committed events only; discarded when their events leave the horizon.
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
