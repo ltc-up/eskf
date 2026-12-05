@@ -1,0 +1,14 @@
+registration_backend: small_gicp
+publish_atomic_match: true
+small_gicp:
+  num_threads: 4
+  parallelism: tbb
+  covariance_knn: 20
+  max_iterations: 50
+  max_correspondence_distance: 4.0
+  translation_epsilon: 0.001
+  rotation_epsilon: 0.0017453292519943296
+  source_voxel: 0.0
+  target_voxel: 0.0
+  max_source_points: 200000
+  max_target_points: 3000000

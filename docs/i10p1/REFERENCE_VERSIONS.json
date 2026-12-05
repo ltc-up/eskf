@@ -1,0 +1,12 @@
+{
+  "baseline": "6718a55d5a84bbc5dbda48fb0a79f9c5d49d1522",
+  "ndt_test": "aa50e35467f89b4963f882d1f5abaace46d0ce70",
+  "FAR_engineering_patch_sha256": "8092b960e044da0c736a7cf82168411e9d2e384a5680ad1a8b2a7b0adad48331",
+  "dependency_versions": {
+    "parameter_management": "66c1481b16d9a86497751f91b0d048ad8d129921",
+    "time_series_logging": "d91a26211bdba041e3e1d329755f2e5697b1db0a",
+    "Sophus": "1.24.6",
+    "robin-map": "1.4.0",
+    "cuCollections": "67110a53135ffdd43814794c6c39751f8d74e080"
+  }
+}

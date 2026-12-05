@@ -1,0 +1,10 @@
+enabled: false
+online_sensor_event_integration: false
+mutually_exclusive_with_pose_fusion: true
+input_coordinates: raw_lidar_or_deskewed_base_with_explicit_fixed_extrinsic
+state_coordinates: map_imu_right_error
+noise_variance_m2_experimental: 0.01
+point_correlation_model_qualified: false
+max_iterations: 10
+historical_prior_required: true
+commit_once_per_scan: true

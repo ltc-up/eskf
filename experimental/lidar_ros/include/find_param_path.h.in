@@ -1,0 +1,8 @@
+#ifndef FIND_PARAM_PATH_H_IN
+#define FIND_PARAM_PATH_H_IN
+
+#define YAML_PATH "@YAML_PATH@"
+#define SOURCE_PATH "@SOURCE_PATH@"
+#define LOG_PATH "@LOG_PATH@"
+
+#endif //FIND_PARAM_PATH_H_IN

@@ -1,0 +1,12 @@
+registration_backend: far_cuda_gicp
+publish_atomic_match: true
+far_cuda_gicp:
+  num_threads: 4
+  max_iterations: 50
+  max_correspondence_distance: 4.0
+  voxel_m: 1.0
+  kernel_scale_m: 1.0
+  step_epsilon: 0.005
+  max_time_ms: 150.0
+  max_source_points: 200000
+  max_target_points: 3000000

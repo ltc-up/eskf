@@ -1,0 +1,45 @@
+--- a/lib_cpp/odometry_cpp/base/odometry_base/include/odometry_base/odometry_base.hpp
++++ b/lib_cpp/odometry_cpp/base/odometry_base/include/odometry_base/odometry_base.hpp
+@@ -31,6 +31,7 @@
+ class OdometryBase
+ {
+ public:
++  virtual ~OdometryBase() = default; // I10: polymorphic ownership
+   // In the final class, create the following, static constructors
+   // static std::unique_ptr<BaseClass<TEMPLATE_PARAM>> from_config(
+   //   tam::pmg::ParamReferenceManager * pmg, tam::tsl::ReferenceLogger * logger)
+--- a/lib_cpp/odometry_cpp/modules/registration_handler/include/registration_handler/registration_handler_base.hpp
++++ b/lib_cpp/odometry_cpp/modules/registration_handler/include/registration_handler/registration_handler_base.hpp
+@@ -53,6 +53,11 @@
+ class RegistrationHandler : public OdometryBase<TConfig, types::RegistrationConfig, types::RegistrationDebug>
+ {
+ public:
++  ~RegistrationHandler() override {
++#ifdef __CUDACC__
++    cudaFree(error_d_);
++#endif
++  }
+ /**
+  * @brief Register a frame to the map
+  * @param [in] frame                    Frame to register
+@@ -130,7 +135,7 @@
+ #ifdef __CUDACC__
+     INIT_MODULE(MAP, MapType::CUDA_VOXELHASHMAP, frame_map_, cuda::VoxelHashMap, map_config, map_debug);
+ #endif
+-    this->frame_map_->init(false);
++    this->frame_map_->init(1, false); // I10: first argument is thread count, not update_map
+   }
+ 
+   /**
+--- a/lib_cpp/odometry_cpp/modules/map_handler/include/map_handler/voxel_hash_map.cuh
++++ b/lib_cpp/odometry_cpp/modules/map_handler/include/map_handler/voxel_hash_map.cuh
+@@ -298,6 +298,9 @@
+ class VoxelHashMap : public MapHandler<TConfig>
+ {
+ public:
++  ~VoxelHashMap() override {
++    cudaFree(counter_d_); cudaFree(counter2_d_); cudaFree(counter_d_async_);
++  }
+   // Define map type
+   using StaticMapType = cuco::static_map<custom_voxel_type, fixed_sized_points_array<TConfig>*,
+     cuco::extent<std::size_t, types::MAX_MAP_SIZE>, ::cuda::thread_scope_device, custom_key_equal,
