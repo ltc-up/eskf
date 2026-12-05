@@ -27,6 +27,8 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
 {
   odom_ =
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
+  seed_ = n.create_publisher<nav_msgs::msg::Odometry>(
+      n.get_parameter("topics.seed_odom").as_string(), 10);
   candidate_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.output_candidate").as_string(), 10);
   const std::array<const char*, 11> comparison_topics{
@@ -56,6 +58,16 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
 void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
 {
   publishOdometry(e, imu, false, true);
+}
+
+/** @brief Publish the internal seed stream without the formal-publication gate. */
+void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
+{
+  if (e.x.stamp_ns <= 0 || imu.stamp_ns != e.x.stamp_ns ||
+      !e.x.p.allFinite() || !e.x.v.allFinite() || !e.P.allFinite()) {
+    return;
+  }
+  publishOdometry(e, imu, false, true, seed_);
 }
 
 void OutputAdapter::publishCandidate(const Estimate& e, const ImuSample& imu,
@@ -141,7 +153,7 @@ void OutputAdapter::publishOdometry(const Estimate& e, const ImuSample& imu,
     m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
     m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
   }
-  if (candidate) {
+  if (candidate || target) {
     (target ? target : candidate_)->publish(m);
     return;
   }

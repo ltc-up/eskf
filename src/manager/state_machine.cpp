@@ -209,21 +209,8 @@ TrackingState StateMachine::trackingState(const TrackingInputs& input) const
              input.now_ns - input.committed_imu_ns > kImuDegradedAfterNs) {
     propagation = TrackingState::DEGRADED;
   }
-  TrackingState velocity = TrackingState::TRACKING;
-  if (!(input.use_kistler && acceptedFresh("KISTLER_VX", input.now_ns, 100000000LL)) &&
-      !(input.use_wheel && acceptedFresh("WHEEL_VX", input.now_ns, 100000000LL))) {
-    const int64_t latest_velocity_ns = std::max(
-        input.use_kistler ? lastAccepted("KISTLER_VX") : 0,
-        input.use_wheel ? lastAccepted("WHEEL_VX") : 0);
-    const int64_t age = latest_velocity_ns > 0
-        ? std::max<int64_t>(0, input.now_ns - latest_velocity_ns)
-        : std::numeric_limits<int64_t>::max();
-    velocity = age > kImuLostAfterNs
-        ? TrackingState::LOST : TrackingState::DEGRADED;
-  }
   auto aggregate = observation;
   if (severity(propagation) > severity(aggregate)) aggregate = propagation;
-  if (severity(velocity) > severity(aggregate)) aggregate = velocity;
   return aggregate;
 }
 
@@ -234,6 +221,11 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.state = trackingState(input.tracking);
   out.initialized = input.tracking.initialized;
   out.publication_active = input.publication_active;
+  out.activation_requested = input.activation_requested;
+  out.activation = input.publication_active ? "ACTIVE"
+      : input.activation_requested ? "REQUESTED_WAITING" : "OFF";
+  out.activation_wait_reason = input.publication_active
+      ? std::string{} : input.activation_wait_reason;
   out.simulation_clock_paused = input.simulation_clock_paused;
   out.committed_imu_ns = input.tracking.committed_imu_ns;
   out.vectornav_calibration_pairs = input.vectornav_calibration_pairs;
@@ -301,10 +293,11 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     if (reason == "MODE_DISABLED" || reason == "AUTO_REGION_DISABLED") return std::string("OFF");
     if (reason == "KISTLER_VX_SELECTED") return std::string("STANDBY");
     if (reason.find("INVALID") != std::string::npos ||
-        reason.find("MISMATCH") != std::string::npos ||
-        reason.find("REJECT") != std::string::npos ||
         reason.find("FRAME") != std::string::npos ||
         reason.find("NAN") != std::string::npos) return std::string("INVALID");
+    if (reason.find("MISMATCH") != std::string::npos ||
+        reason.find("REJECT") != std::string::npos ||
+        reason.find("GATE") != std::string::npos) return std::string("REJECTED");
     if (standby) return std::string("STANDBY");
     if (it->second.last_good_ns <= 0) return std::string("WAIT");
     const auto age = input.tracking.now_ns - it->second.last_good_ns;
@@ -326,6 +319,9 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
       accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
   for (const auto& item : sources_) {
     if (out.source_status.count(item.first)) continue;
+    // Initialization is a one-shot decision; generic observation freshness
+    // must not turn a successful initialization into STALE 100 ms later.
+    if (item.first == "INITIALIZATION") continue;
     const auto age = item.second.last_good_ns > 0 ?
         input.tracking.now_ns - item.second.last_good_ns :
         std::numeric_limits<int64_t>::max();
@@ -339,12 +335,23 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
         item.second.last_reason.find("ACCEPT") != std::string::npos;
     out.source_status[item.first] = inactive ? "OFF" :
         item.second.last_event_header_ns <= 0 ? "WAIT" :
-        age > 100000000LL ? "STALE" : accepted ? "ACTIVE" : "INVALID";
+        age > 100000000LL ? "STALE" : accepted ? "ACTIVE" :
+        item.second.last_reason.find("MISMATCH") != std::string::npos ||
+            item.second.last_reason.find("REJECT") != std::string::npos
+            ? "REJECTED" : "INVALID";
+  }
+  const auto init_it = sources_.find("INITIALIZATION");
+  if (init_it != sources_.end()) {
+    const auto& reason = init_it->second.last_reason;
+    const bool accepted = reason == "INITIALIZED" || reason == "REPROPAGATED" ||
+        reason == "RELOCALIZED" || reason.find("ACCEPT") != std::string::npos;
+    out.source_status["INITIALIZATION"] = accepted ? "ACTIVE" : "REJECTED";
   }
   for (const auto& item : out.source_status) {
     out.source_level[item.first] = item.second == "INVALID" ? 2 :
         item.second == "PAUSED" || item.second == "NO_RX" ? 3 :
-        item.second == "STALE" || item.second == "WARN" ? 1 : 0;
+        item.second == "STALE" || item.second == "WARN" ||
+            item.second == "REJECTED" ? 1 : 0;
     const auto health = out.sources.find(item.first);
     const bool rejected = health != out.sources.end() &&
         health->second.last_event_header_ns > 0 &&
@@ -360,7 +367,8 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
         (item.second == "OFF" || item.second == "STANDBY") ? 0 :
         item.second == "NO_RX" || item.second == "PAUSED" ? 3 :
         item.second == "STALE" ? 3 :
-        item.second == "WARN" || item.second == "INVALID" || rejected ? 2 :
+        item.second == "WARN" || item.second == "INVALID" ||
+            item.second == "REJECTED" || rejected ? 2 :
         item.second == "WAIT" ? 1 : 0;
   }
   for (const auto& item : out.receive_status) {

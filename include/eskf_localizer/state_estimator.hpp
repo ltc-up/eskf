@@ -131,7 +131,8 @@ public:
   StateMachine::StatusSnapshot status(int64_t now_ns,
       std::chrono::steady_clock::time_point steady_now,
       bool active, int64_t active_elapsed_ns, bool sim_paused, bool legacy_wheel_input,
-      double planner_traj, double planner_s) const;
+      double planner_traj, double planner_s, bool activation_requested = false,
+      const std::string& activation_wait_reason = {}) const;
   StateMachine::ActivationDecision activationDecision(int64_t now_ns,
       std::chrono::steady_clock::time_point steady_now,
       bool active, int64_t active_elapsed_ns, bool sim_paused,
@@ -151,13 +152,11 @@ public:
     return velocity_input_.wheelSpeedAt(stamp_ns);
   }
   VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
-  VelocityReports processWheel(const WheelVelocityMeasurement& sample,
-                               bool kistler_good, bool native_wheel);
+  VelocityReports processWheel(const WheelVelocityMeasurement& sample, bool native_wheel);
   void observeLegacyWheelRaw(uint64_t source_stamp_ns, double left_rad_s,
                              std::chrono::steady_clock::time_point received);
   VelocityReports processLegacyWheel(const WheelVelocityMeasurement& sample,
-      bool frame_valid, bool kistler_good,
-      std::chrono::steady_clock::time_point received);
+      bool frame_valid, std::chrono::steady_clock::time_point received);
   VelocityReports drainVelocity(int64_t now_ns);
   struct ImuStep {
     ImuSample selected;
@@ -173,8 +172,24 @@ public:
     double variance = 0.0;
   };
   RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
-  /** Start the replay epoch exactly once after a pose and a selected IMU exist. */
-  bool initializeIfReady();
+  /** Start the replay epoch exactly once after a pose and a selected IMU exist.
+   *  @param rejection Optional stable rejection reason for the caller's log. */
+  bool initializeIfReady(std::string* rejection = nullptr);
+
+  /** Last initialization decision, including accepted seed and rejection details. */
+  struct InitializationReport {
+    uint64_t serial = 0;
+    bool accepted = false;
+    int64_t pose_stamp_ns = 0;
+    int64_t state_stamp_ns = 0;
+    int64_t pose_age_ns = 0;
+    bool repropagated = false;
+    bool aligned = false;
+    std::string seed_source = "none";
+    double seed_vx = 0.0;
+    std::string rejection;
+  };
+  const InitializationReport& initializationReport() const { return init_report_; }
 
 private:
   DelayedReplay replay_;
@@ -185,9 +200,16 @@ private:
   StateMachine health_;
   FusionCache fusion_;
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d optical_in_imu_ = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d R_imu_optical_ = Eigen::Matrix3d::Identity();
   uint64_t next_id_ = 1;
   ImuSample last_imu_;
   bool have_imu_ = false;
+  std::vector<ImuSample> imu_history_;
+  std::deque<OpticalVelocityMeasurement> optical_history_;
+  std::deque<WheelVelocityMeasurement> wheel_history_;
+  InitializationReport init_report_;
+  uint64_t init_serial_ = 0;
   std::chrono::steady_clock::time_point last_selected_imu_steady_{};
   int64_t stationary_since_ns_ = 0;
   int64_t stationary_evidence_ns_ = 0;
@@ -212,6 +234,22 @@ private:
   void selectImu(const ImuSample& sample,
                  std::chrono::steady_clock::time_point received);
   void restoreSelectedImu(const ImuSample& sample, bool had_imu);
+  struct VelocitySeed {
+    bool valid = false;
+    Eigen::Vector3d v_map = Eigen::Vector3d::Zero();
+    double variance = 0.0;
+    int64_t stamp_ns = 0;
+    std::string source = "none";
+    double vx = 0.0;
+  };
+  VelocitySeed velocitySeedAt(int64_t target_ns) const;
+  const ImuSample* imuNear(int64_t target_ns) const;
+  void recordSeedCandidate(const OpticalVelocityMeasurement& sample);
+  void recordSeedCandidate(const WheelVelocityMeasurement& sample);
+  void clearInitializationHistory();
+  bool repropagateFromPose(const InitializationManager::InitTiming& timing,
+                           const Estimate& initial, const ImuSample& held,
+                           std::string& reason);
   void dispatchVelocity(const VelocitySelection& selection, VelocityReports& reports);
   bool gnssEnabled(double planner_traj, double planner_s) const;
   StateMachine::TrackingInputs trackingInputs(int64_t now_ns, bool active,

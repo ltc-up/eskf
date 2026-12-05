@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 
@@ -18,13 +22,22 @@ enum class TrackingState
  * @brief Build the initial IMU-origin state from map/base pose and first IMU.
  *
  * Initial pose uses `map -> base_link`; the manager shifts it to the ESKF IMU
- * reference point using the configured lever arm. The first valid IMU Header
- * supplies the state time; no GNSS sample is required by this class.
+ * reference point using the configured lever arm. The caller supplies the
+ * state time explicitly: a zero pose Header means "current pose", while a
+ * historical Header is repropagated through buffered IMU history by the caller.
  */
 class InitializationManager
 {
 public:
-  /** @brief Set the accepted base pose and its original sensor Header time. */
+  /// Pose Header closer than this to the newest IMU is treated as current.
+  static constexpr int64_t kCurrentPoseToleranceNs = 5000000LL;
+  /// Longest bounded alignment of a historical pose without IMU coverage.
+  static constexpr int64_t kMaxAlignmentNs = 500000000LL;
+  /// Window around the pose time used to select a velocity seed.
+  static constexpr int64_t kVelocitySeedWindowNs = 100000000LL;
+
+  /** @brief Set the accepted base pose and its original sensor Header time.
+   *  @param stamp_ns Sensor Header time, or 0 for a manual current pose. */
   void setPose(const Eigen::Vector3d& p_base, const Eigen::Matrix3d& R, int64_t stamp_ns);
 
   /** @brief Cache the latest valid body-frame IMU sample. */
@@ -36,9 +49,66 @@ public:
     return pose_ready_ && imu_ready_;
   }
 
+  bool poseReady() const
+  {
+    return pose_ready_;
+  }
+
+  int64_t poseStamp() const
+  {
+    return stamp_ns_;
+  }
+
+  const Eigen::Vector3d& position() const
+  {
+    return p_base_;
+  }
+
+  const Eigen::Matrix3d& rotation() const
+  {
+    return R_;
+  }
+
+  /** @brief Reject the latched pose and wait for a new initialization result. */
+  void clearPose();
+
+  /** @brief Initialization time decision from the pose Header and IMU history. */
+  struct InitTiming
+  {
+    /// True when a decision (usable or rejected) was reached.
+    bool decided = false;
+    /// True when the pose cannot be transferred safely to the current epoch.
+    bool reject = false;
+    /// Stable rejection reason when `reject` is set.
+    std::string reason;
+    /// True when the pose is older than the IMU ring and was aligned by seed.
+    bool aligned = false;
+    /// True when replay must start at the pose time and consume buffered IMUs.
+    bool repropagate = false;
+    /// True when the pose is used directly at the newest IMU time.
+    bool current = false;
+    /// State time of the first replay checkpoint, nanoseconds.
+    int64_t state_stamp_ns = 0;
+    /// First buffered IMU strictly after the pose time (repropagation only).
+    size_t first_replay_index = 0;
+    /// Newest IMU time minus pose Header time, nanoseconds.
+    int64_t pose_age_ns = 0;
+  };
+
+  /**
+   * @brief Choose how a latched pose enters the current epoch.
+   * @param imu_history Chronological valid IMU samples retained before init.
+   */
+  InitTiming resolveTiming(const std::vector<ImuSample>& imu_history) const;
+
   /** @brief Construct initial state and frozen initial covariance.
-   *  @param imu_in_base IMU origin expressed in base_link coordinates, metres. */
-  Estimate initial(const Eigen::Vector3d& imu_in_base) const;
+   *  @param lever IMU origin expressed in base_link coordinates, metres.
+   *  @param state_stamp_ns State time used for the first replay checkpoint.
+   *  @param v_map Initial map-frame velocity of the IMU origin, metres/second.
+   *  @param position_offset_map Bounded-alignment displacement, metres. */
+  Estimate initial(const Eigen::Vector3d& lever, int64_t state_stamp_ns,
+                   const Eigen::Vector3d& v_map,
+                   const Eigen::Vector3d& position_offset_map = Eigen::Vector3d::Zero()) const;
 
   /** @brief Return readiness state: uninitialized, waiting for IMU or initialized. */
   TrackingState state() const
@@ -56,7 +126,7 @@ private:
   /// Cached map/base pose, position in metres and base-to-map rotation.
   Eigen::Vector3d p_base_ = Eigen::Vector3d::Zero();
   Eigen::Matrix3d R_ = Eigen::Matrix3d::Identity();
-  /// Original pose and newest IMU Header times, nanoseconds.
+  /// Pose Header time (0 means manual current pose) and newest IMU Header time.
   int64_t stamp_ns_ = 0;
   int64_t imu_stamp_ns_ = 0;
   /// Readiness latches; both are required before constructing the initial state.

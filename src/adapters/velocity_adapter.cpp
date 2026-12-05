@@ -6,7 +6,10 @@
 namespace eskf_localizer {
 
 namespace {
-constexpr int64_t kKistlerStatusFreshnessNs = 100000000LL;
+// Kistler status arrives at 10 Hz while its velocity arrives at 150 Hz; the
+// two contracts must not share one freshness threshold.
+constexpr int64_t kKistlerStatusFreshnessNs = 250000000LL;
+constexpr int64_t kKistlerMeasurementFreshnessNs = 100000000LL;
 constexpr double kZeroResultantWheelMismatchMps = 5.0;
 constexpr double kWheelRadiusM = 0.30672;
 constexpr double kSteeringScaleRadPerUnit = 1.10430802e-04;
@@ -27,7 +30,7 @@ bool VelocityAdapter::opticalUsableAt(int64_t stamp_ns) const
   return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 &&
       last_valid_optical_stamp_ns_ > 0 &&
       std::abs(stamp_ns - status_stamp_ns_) <= kKistlerStatusFreshnessNs &&
-      std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= kKistlerStatusFreshnessNs;
+      std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= kKistlerMeasurementFreshnessNs;
 }
 
 /**

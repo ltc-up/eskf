@@ -30,8 +30,10 @@ public:
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
   VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
+  /** @param kistler_x_fused A Kistler vx was actually fused within the window,
+   *         not merely that the adapter marked its status healthy. */
   VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
-                                bool kistler_good, bool native_wheel);
+                                bool kistler_x_fused, bool native_wheel);
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
   int64_t lastKistlerStamp() const { return last_kistler_ns_; }

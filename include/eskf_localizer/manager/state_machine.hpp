@@ -81,16 +81,16 @@ public:
     int64_t active_elapsed_ns = 0;
     int64_t committed_imu_ns = 0;
     bool both_imu_unavailable = false;
-    bool use_kistler = true;
-    bool use_wheel = true;
   };
-  /** @brief Combine accepted position, committed IMU and fused velocity health. */
+  /** @brief Combine accepted position and committed IMU health; velocity stays an admission input. */
   TrackingState trackingState(const TrackingInputs& input) const;
   struct StatusInputs {
     TrackingInputs tracking;
     std::chrono::steady_clock::time_point steady_now{};
     bool simulation_clock_paused = false;
     bool publication_active = false;
+    bool activation_requested = false;
+    std::string activation_wait_reason;
     bool kistler_enabled = true;
     bool wheel_enabled = true;
     bool legacy_wheel_input = false;
@@ -108,6 +108,9 @@ public:
     TrackingState state = TrackingState::UNINITIALIZED;
     bool initialized = false;
     bool publication_active = false;
+    bool activation_requested = false;
+    std::string activation = "OFF";
+    std::string activation_wait_reason;
     bool simulation_clock_paused = false;
     bool first_position_waiting = false;
     bool imu_fresh = false;

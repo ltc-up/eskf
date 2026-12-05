@@ -99,6 +99,9 @@ private:
 
   // Initialization and event processing: preserve timestamp order and retry deferred updates.
   void tryInitialize();
+  void logInitializationReport();
+  /** @brief Fulfil a persistent activation request as soon as health allows. */
+  bool tryActivate();
   bool addEvent(const SensorEvent& event, const std::string& source);
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
@@ -141,6 +144,12 @@ private:
   /// Runtime enable switch exposed by trigger_node.
   /// Formal publication is explicitly activated after a healthy initialized state.
   bool active_ = false;
+  /// Persists until cancelled; activation happens automatically once health allows.
+  bool activation_requested_ = false;
+  std::string activation_wait_reason_;
+  uint64_t last_init_report_serial_ = 0;
+  /// Independent 100 Hz cadence for the internal seed stream.
+  int64_t last_seed_output_ns_ = 0;
   std::chrono::steady_clock::time_point active_since_steady_{};
   /// Latest Kistler status (`stst == 0`).
   int64_t active_since_ros_ns_ = 0;

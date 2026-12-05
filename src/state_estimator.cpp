@@ -14,7 +14,8 @@ StateEstimator::StateEstimator(const ImuInputManager::Config& imu_config,
                                const Eigen::Matrix3d& R_imu_optical)
     : replay_(Estimate{}, ImuSample{}, noise, imu_in_base, gnss_in_imu,
               optical_in_imu, R_imu_optical), imu_input_(imu_config),
-      imu_in_base_(imu_in_base)
+      imu_in_base_(imu_in_base), optical_in_imu_(optical_in_imu),
+      R_imu_optical_(R_imu_optical)
 {
 }
 
@@ -24,18 +25,227 @@ constexpr int64_t kPendingGapRetryAdvanceNs = 25000000LL;
 constexpr size_t kMaxPendingObservations = 200;
 constexpr size_t kMaxPendingRetriesPerImu = 8;
 constexpr auto kPendingRetryBudget = std::chrono::milliseconds(3);
+constexpr int64_t kInitializationHistoryNs = 6000000000LL;
+constexpr size_t kMaxInitializationImuHistory = 4096;
+constexpr int64_t kSeedImuMaxAgeNs = 50000000LL;
 }
 
-bool StateEstimator::initializeIfReady()
+/**
+ * @brief Start the replay epoch from the latched pose and buffered IMU evidence.
+ *
+ * A current pose (or zero Header) starts at the newest IMU with an optional
+ * velocity seed. A historical pose covered by the IMU ring replays from its own
+ * Header time through the normal `submit` path; a pose older than the ring is
+ * only accepted within the bounded alignment window. Anything else is rejected
+ * with a concrete reason instead of being re-stamped as current.
+ */
+bool StateEstimator::initializeIfReady(std::string* rejection)
 {
+  if (rejection) rejection->clear();
   if (!init_.ready() || replay_.current().x.stamp_ns != 0) return false;
-  const Estimate initial = init_.initial(imu_in_base_);
-  ImuSample held = last_imu_;
-  held.stamp_ns = initial.x.stamp_ns;
-  replay_.reset(initial, held);
+  const auto timing = init_.resolveTiming(imu_history_);
+  if (!timing.decided) return false;
+
+  init_report_ = InitializationReport{};
+  init_report_.serial = ++init_serial_;
+  init_report_.pose_stamp_ns = init_.poseStamp();
+  init_report_.pose_age_ns = timing.pose_age_ns;
+
+  if (timing.reject) {
+    init_report_.rejection = timing.reason;
+    health_.record("INITIALIZATION", false, init_.poseStamp(),
+                   "INITIALIZATION_REJECTED:" + timing.reason);
+    init_.clearPose();
+    if (rejection) *rejection = timing.reason;
+    return false;
+  }
+
+  // A historical replay must know the speed at the pose time; a zero seed in
+  // high-speed motion would make the first observations fail their gates.
+  const int64_t seed_target_ns = timing.repropagate ? init_.poseStamp() : timing.state_stamp_ns;
+  const VelocitySeed seed = velocitySeedAt(seed_target_ns);
+  if (timing.repropagate && !seed.valid) {
+    init_report_.rejection = "INITIALIZATION_VELOCITY_SEED_MISSING";
+    health_.record("INITIALIZATION", false, init_.poseStamp(),
+                   "INITIALIZATION_REJECTED:VELOCITY_SEED_MISSING");
+    init_.clearPose();
+    if (rejection) *rejection = init_report_.rejection;
+    return false;
+  }
+
+  const Eigen::Vector3d v_map = seed.valid ? seed.v_map : Eigen::Vector3d::Zero();
+  Eigen::Vector3d position_offset = Eigen::Vector3d::Zero();
+  if (timing.aligned) {
+    const double age_s = static_cast<double>(timing.pose_age_ns) * 1e-9;
+    position_offset = v_map * age_s;
+  }
+  Estimate initial = init_.initial(imu_in_base_, timing.state_stamp_ns, v_map,
+                                   position_offset);
+  if (timing.aligned) {
+    const double age_s = static_cast<double>(timing.pose_age_ns) * 1e-9;
+    const double sigma_m = 2.0 * age_s;
+    initial.P.block<3, 3>(0, 0).diagonal().array() += sigma_m * sigma_m;
+  }
+
+  if (timing.repropagate) {
+    ImuSample held = imu_history_[timing.first_replay_index - 1];
+    std::string reason;
+    if (!repropagateFromPose(timing, initial, held, reason)) {
+      init_report_.rejection = reason;
+      health_.record("INITIALIZATION", false, init_.poseStamp(),
+                     "INITIALIZATION_REJECTED:" + reason);
+      init_.clearPose();
+      if (rejection) *rejection = reason;
+      return false;
+    }
+  } else {
+    ImuSample held = last_imu_;
+    held.stamp_ns = initial.x.stamp_ns;
+    replay_.reset(initial, held);
+  }
+
   init_.setState(TrackingState::INITIALIZED);
-  health_.record("INITIALIZATION", true, initial.x.stamp_ns, "INITIALIZED");
+  health_.record("INITIALIZATION", true, initial.x.stamp_ns,
+                 timing.repropagate ? "REPROPAGATED" : "INITIALIZED");
+  init_report_.accepted = true;
+  init_report_.state_stamp_ns = replay_.current().x.stamp_ns;
+  init_report_.repropagated = timing.repropagate;
+  init_report_.aligned = timing.aligned;
+  init_report_.seed_source = seed.valid ? seed.source : "none";
+  init_report_.seed_vx = seed.vx;
+  clearInitializationHistory();
   return true;
+}
+
+/** @brief Replay buffered IMU samples from the pose checkpoint through `submit`. */
+bool StateEstimator::repropagateFromPose(const InitializationManager::InitTiming& timing,
+                                         const Estimate& initial, const ImuSample& held,
+                                         std::string& reason)
+{
+  replay_.reset(initial, held);
+  for (size_t i = timing.first_replay_index; i < imu_history_.size(); ++i) {
+    const auto result = submit({imu_history_[i].stamp_ns, nextEventId(), imu_history_[i]}, "IMU");
+    if (!result.accepted) {
+      reason = "INITIALIZATION_IMU_HISTORY_GAP";
+      replay_.reset(Estimate{}, ImuSample{});
+      return false;
+    }
+  }
+  return true;
+}
+
+/** @brief Nearest valid IMU sample for a seed time, within 50 ms. */
+const ImuSample* StateEstimator::imuNear(int64_t target_ns) const
+{
+  const ImuSample* best = have_imu_ ? &last_imu_ : nullptr;
+  int64_t best_dt = best ? std::abs(best->stamp_ns - target_ns)
+                         : std::numeric_limits<int64_t>::max();
+  for (const auto& sample : imu_history_) {
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < best_dt) {
+      best = &sample;
+      best_dt = dt;
+    }
+  }
+  return best_dt <= kSeedImuMaxAgeNs ? best : nullptr;
+}
+
+/**
+ * @brief Select a planar velocity seed at the initialization time.
+ *
+ * The nearest adapter-valid Kistler sample is preferred, with Wheel as the
+ * fallback. Seeds use the same lever-arm physics and observation variance as
+ * the running filter; no synthetic lateral velocity is introduced.
+ */
+StateEstimator::VelocitySeed StateEstimator::velocitySeedAt(int64_t target_ns) const
+{
+  const OpticalVelocityMeasurement* optical = nullptr;
+  int64_t optical_dt = std::numeric_limits<int64_t>::max();
+  for (const auto& sample : optical_history_) {
+    if (!sample.use_x) continue;
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < optical_dt) {
+      optical = &sample;
+      optical_dt = dt;
+    }
+  }
+  const WheelVelocityMeasurement* wheel = nullptr;
+  int64_t wheel_dt = std::numeric_limits<int64_t>::max();
+  for (const auto& sample : wheel_history_) {
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < wheel_dt) {
+      wheel = &sample;
+      wheel_dt = dt;
+    }
+  }
+  const bool use_optical =
+      optical && optical_dt <= InitializationManager::kVelocitySeedWindowNs;
+  const bool use_wheel =
+      wheel && wheel_dt <= InitializationManager::kVelocitySeedWindowNs;
+  if (!use_optical && !use_wheel) return {};
+
+  const ImuSample* imu = imuNear(target_ns);
+  if (!imu) return {};
+
+  const Eigen::Vector3d omega = imu->omega;
+  VelocitySeed seed;
+  // Kistler is the primary vx source; Wheel only seeds when no usable Kistler
+  // sample covers the window, matching the running Fx arbitration.
+  if (use_optical) {
+    const Eigen::Vector3d v_body =
+        R_imu_optical_ * Eigen::Vector3d(optical->xy.x(), optical->xy.y(), 0.0) -
+        omega.cross(optical_in_imu_);
+    seed.v_map = init_.rotation() * v_body;
+    seed.variance = optical->variance;
+    seed.stamp_ns = optical->stamp_ns;
+    seed.source = "kistler";
+    seed.vx = optical->xy.x();
+  } else {
+    const Eigen::Vector3d v_body =
+        Eigen::Vector3d(wheel->speed_m_s, 0.0, 0.0) + omega.cross(imu_in_base_);
+    seed.v_map = init_.rotation() * v_body;
+    seed.variance = wheel->variance + 0.25;
+    seed.stamp_ns = wheel->stamp_ns;
+    seed.source = "wheel";
+    seed.vx = wheel->speed_m_s;
+  }
+  seed.valid = true;
+  return seed;
+}
+
+/** @brief Retain adapter-valid Kistler samples for later seed selection. */
+void StateEstimator::recordSeedCandidate(const OpticalVelocityMeasurement& sample)
+{
+  if (!sample.status_good || !sample.xy.allFinite() || sample.stamp_ns <= 0 ||
+      !sample.use_x) {
+    return;
+  }
+  if (!optical_history_.empty() && sample.stamp_ns < optical_history_.back().stamp_ns) return;
+  optical_history_.push_back(sample);
+  const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+  while (!optical_history_.empty() && optical_history_.front().stamp_ns < cutoff) {
+    optical_history_.pop_front();
+  }
+}
+
+/** @brief Retain valid Wheel samples for later seed selection. */
+void StateEstimator::recordSeedCandidate(const WheelVelocityMeasurement& sample)
+{
+  if (!sample.valid || !std::isfinite(sample.speed_m_s) || sample.stamp_ns <= 0) return;
+  if (!wheel_history_.empty() && sample.stamp_ns < wheel_history_.back().stamp_ns) return;
+  wheel_history_.push_back(sample);
+  const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+  while (!wheel_history_.empty() && wheel_history_.front().stamp_ns < cutoff) {
+    wheel_history_.pop_front();
+  }
+}
+
+/** @brief Release pre-initialization history once an epoch exists. */
+void StateEstimator::clearInitializationHistory()
+{
+  imu_history_.clear();
+  optical_history_.clear();
+  wheel_history_.clear();
 }
 
 StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
@@ -121,6 +331,7 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 StateEstimator::VelocityReports StateEstimator::processOptical(
     const OpticalVelocityMeasurement& sample)
 {
+  if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   VelocityReports reports;
   const auto selected = velocity_input_.ingestOptical(sample);
   updateStationaryEvidence();
@@ -130,12 +341,23 @@ StateEstimator::VelocityReports StateEstimator::processOptical(
 }
 
 StateEstimator::VelocityReports StateEstimator::processWheel(
-    const WheelVelocityMeasurement& sample, bool kistler_good, bool native_wheel)
+    const WheelVelocityMeasurement& sample, bool native_wheel)
 {
+  if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
+  // Suppression follows the velocity observation that the filter actually
+  // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.
+  const bool kistler_x_fused = fusion_.have_velocity && !fusion_.velocity_from_wheel &&
+      fusion_.velocity_stamp_ns > 0 &&
+      std::abs(sample.stamp_ns - fusion_.velocity_stamp_ns) <=
+          VelocityInputManager::kWindowNs;
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestWheel(sample, kistler_good, native_wheel);
+  const auto selected = velocity_input_.ingestWheel(sample, kistler_x_fused, native_wheel);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
-  if (reports.wheel_suppressed_by_kistler && !native_wheel) return reports;
+  if (reports.wheel_suppressed_by_kistler) {
+    if (native_wheel)
+      health_.record("WHEEL_VX", false, sample.stamp_ns, "KISTLER_VX_SELECTED");
+    return reports;
+  }
   dispatchVelocity(selected, reports);
   reports.should_drain = true;
   return reports;
@@ -156,7 +378,7 @@ void StateEstimator::observeLegacyWheelRaw(uint64_t source_stamp_ns, double left
 }
 
 StateEstimator::VelocityReports StateEstimator::processLegacyWheel(
-    const WheelVelocityMeasurement& sample, bool frame_valid, bool kistler_good,
+    const WheelVelocityMeasurement& sample, bool frame_valid,
     std::chrono::steady_clock::time_point received)
 {
   constexpr int64_t kToleranceNs = 250000000LL;
@@ -189,7 +411,7 @@ StateEstimator::VelocityReports StateEstimator::processLegacyWheel(
   }
   last_legacy_wheel_output_ns_ = sample.stamp_ns;
   last_legacy_fused_raw_wheel_ns_ = latest_legacy_raw_wheel_ns_;
-  auto reports = processWheel(sample, kistler_good, false);
+  auto reports = processWheel(sample, false);
   if (reports.wheel_suppressed_by_kistler)
     reject("KISTLER_VX_SELECTED");
   return reports;
@@ -381,6 +603,18 @@ void StateEstimator::selectImu(const ImuSample& sample,
   last_selected_imu_steady_ = received;
   updateStationaryEvidence();
   init_.setImu(sample);
+  if (replay_.current().x.stamp_ns == 0 && sample.stamp_ns > 0 &&
+      (imu_history_.empty() || sample.stamp_ns > imu_history_.back().stamp_ns)) {
+    imu_history_.push_back(sample);
+    const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+    while (!imu_history_.empty() && imu_history_.front().stamp_ns < cutoff) {
+      imu_history_.erase(imu_history_.begin());
+    }
+    if (imu_history_.size() > kMaxInitializationImuHistory) {
+      imu_history_.erase(imu_history_.begin(),
+                         imu_history_.begin() + (imu_history_.size() - kMaxInitializationImuHistory));
+    }
+  }
 }
 
 void StateEstimator::restoreSelectedImu(const ImuSample& sample, bool had_imu)
@@ -431,9 +665,10 @@ bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
                                        const Eigen::Matrix3d& R,
                                        int64_t pose_stamp_ns)
 {
-  if (pose_stamp_ns <= last_relocalized_pose_ns_ || init_.ready()) return false;
+  if (init_.ready()) return false;
+  if (pose_stamp_ns > 0 && pose_stamp_ns <= last_relocalized_pose_ns_) return false;
   init_.setPose(p_base, R, pose_stamp_ns);
-  last_relocalized_pose_ns_ = pose_stamp_ns;
+  if (pose_stamp_ns > 0) last_relocalized_pose_ns_ = pose_stamp_ns;
   last_used_global_init_scan_ns_ = last_global_init_scan_ns_;
   replay_.reset(Estimate{}, ImuSample{});
   pending_observations_.clear();
@@ -496,8 +731,8 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request,
   }
   init_.setImu(last_imu_);
   init_.setPose(request.p_base, request.R, request.pose_stamp_ns);
-  Estimate estimate = init_.initial(imu_in_base_);
-  estimate.x.stamp_ns = last_imu_.stamp_ns;
+  const Estimate estimate = init_.initial(imu_in_base_, last_imu_.stamp_ns,
+                                          Eigen::Vector3d::Zero());
   replay_.reset(estimate, last_imu_);
   imu_input_.confirmCommitted(last_imu_.stamp_ns);
   last_relocalized_pose_ns_ = request.pose_stamp_ns;
@@ -505,6 +740,7 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request,
   pending_observations_.clear();
   velocity_input_.reset();
   resetFusionCache();
+  clearInitializationHistory();
   health_.resetFreshness();
   health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
   init_.setState(TrackingState::INITIALIZED);
@@ -526,8 +762,7 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
   const auto modes = modes_.get();
   return {now_ns, init_.ready(), modes.use_lidar_pose,
       gnssEnabled(planner_traj, planner_s), active, active_elapsed_ns,
-      replay_.currentImu().stamp_ns, imu_input_.bothUnavailable(now_ns),
-      modes.use_kistler, modes.use_wheel_fallback};
+      replay_.currentImu().stamp_ns, imu_input_.bothUnavailable(now_ns)};
 }
 
 TrackingState StateEstimator::trackingState(int64_t now_ns, bool active,
@@ -540,7 +775,8 @@ TrackingState StateEstimator::trackingState(int64_t now_ns, bool active,
 StateMachine::StatusSnapshot StateEstimator::status(int64_t now_ns,
     std::chrono::steady_clock::time_point steady_now, bool active,
     int64_t active_elapsed_ns, bool sim_paused, bool legacy_wheel_input,
-    double planner_traj, double planner_s) const
+    double planner_traj, double planner_s, bool activation_requested,
+    const std::string& activation_wait_reason) const
 {
   const auto modes = modes_.get();
   const bool gnss_enabled = gnssEnabled(planner_traj, planner_s);
@@ -550,6 +786,8 @@ StateMachine::StatusSnapshot StateEstimator::status(int64_t now_ns,
   input.steady_now = steady_now;
   input.simulation_clock_paused = sim_paused;
   input.publication_active = active;
+  input.activation_requested = activation_requested;
+  input.activation_wait_reason = activation_wait_reason;
   input.kistler_enabled = modes.use_kistler;
   input.wheel_enabled = modes.use_wheel_fallback;
   input.legacy_wheel_input = legacy_wheel_input;

@@ -100,6 +100,7 @@ void EskfNode::declareParameters()
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
   declare_parameter("topics.odom",
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
+  declare_parameter("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
   declare_parameter("topics.output_candidate", std::string("/localization/eskf/output_candidate"));
   declare_parameter("topics.output_candidate_b0", std::string("/localization/eskf/i7/b_delay_0ms"));
   declare_parameter("topics.output_candidate_b10", std::string("/localization/eskf/i7/b_delay_10ms"));
@@ -462,7 +463,10 @@ void EskfNode::createServices()
              std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
         std::lock_guard<std::mutex> l(mutex_);
         if (!req->data) {
-          if (active_) RCLCPP_INFO(get_logger(), "ESKF publication disabled; filtering continues");
+          if (active_ || activation_requested_)
+            RCLCPP_INFO(get_logger(), "ESKF publication disabled; filtering continues");
+          activation_requested_ = false;
+          activation_wait_reason_.clear();
           active_ = false;
           output_->setPublishingEnabled(false);
           res->success = true;
@@ -473,52 +477,25 @@ void EskfNode::createServices()
         // disable an already publishing estimator when a later health sample
         // has become stale.
         if (active_) {
+          activation_requested_ = true;
           output_->setPublishingEnabled(true);
           res->success = true;
           res->message = "publication already enabled";
           return;
         }
-        if (!estimator_->initialized()) {
-          active_ = false;
-          output_->setPublishingEnabled(false);
-          res->success = false;
-          res->message = "activation rejected: filter is not initialized";
+        // The request persists: a not-yet-healthy filter activates itself later
+        // without the operator repeating the trigger.
+        activation_requested_ = true;
+        if (tryActivate()) {
+          res->success = true;
+          res->message = "publication enabled";
           return;
         }
-        const auto now_ns = now().nanoseconds();
-        const auto steady_now = std::chrono::steady_clock::now();
-        const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
-        const auto activation = estimator_->activationDecision(
-            now_ns, steady_now, active_, 0, sim_paused, planner_traj_, planner_s_);
-        const auto state = activation.state;
-        if (!activation.allowed) {
-          active_ = false;
-          output_->setPublishingEnabled(false);
-          res->success = false;
-          std::ostringstream reason;
-          reason << "activation rejected: state=" << trackingStateName(state)
-                 << " imu=" << (activation.imu_fresh ? "fresh" : "stale_or_missing")
-                 << " velocity=" << (activation.velocity_fresh ? "fresh" : "stale_or_missing")
-                 << " filter=" << (activation.filter_valid ? "valid" : "invalid_or_time_misaligned")
-                 << " sim_clock=" << (sim_paused ? "paused" : "advancing");
-          res->message = reason.str();
-          return;
-        }
-        const bool was_active = active_;
-        if (!was_active) {
-          active_since_steady_ = steady_now;
-          active_since_ros_ns_ = now_ns;
-          const auto activation_state = trackingStateName(state);
-          RCLCPP_INFO(get_logger(), "ESKF publication activated state=%s", activation_state);
-        }
-        active_ = true;
-        output_->setPublishingEnabled(true);
-        if (!was_active) {
-          output_->publishEstimate(estimator_->current(), estimator_->currentImu());
-          if (formal_100hz_) last_formal_output_ns_ = estimator_->current().x.stamp_ns;
-        }
-        res->success = true;
-        res->message = std::string("publication enabled; startup state ") + trackingStateName(state);
+        const bool initialized = estimator_->initialized();
+        res->success = initialized;
+        res->message = (initialized ? "activation requested; waiting: "
+                                    : "activation requested; filter not initialized; waiting: ") +
+                       activation_wait_reason_;
       });
   mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
       "set_sensor_modes",
@@ -601,10 +578,66 @@ void EskfNode::createPublishers()
 void EskfNode::tryInitialize()
 {
   if (!estimator_->haveImu()) return;
-  if (estimator_->initializeIfReady()) {
-    RCLCPP_INFO(get_logger(), "ESKF_INITIALIZED stamp_ns=%ld",
-                static_cast<long>(estimator_->current().x.stamp_ns));
+  estimator_->initializeIfReady();
+  logInitializationReport();
+  if (activation_requested_) tryActivate();
+}
+
+/** @brief Emit one event-level record per initialization decision. */
+void EskfNode::logInitializationReport()
+{
+  const auto& report = estimator_->initializationReport();
+  if (report.serial == 0 || report.serial == last_init_report_serial_) return;
+  last_init_report_serial_ = report.serial;
+  if (!report.accepted) {
+    RCLCPP_ERROR(get_logger(),
+        "ESKF_INITIALIZATION_REJECTED reason=%s pose_header_ns=%ld pose_age_ms=%.1f",
+        report.rejection.c_str(), static_cast<long>(report.pose_stamp_ns),
+        report.pose_age_ns * 1e-6);
+    return;
   }
+  RCLCPP_INFO(get_logger(),
+      "ESKF_INITIALIZED pose_header_ns=%ld state_stamp_ns=%ld pose_age_ms=%.1f "
+      "repropagated=%d aligned=%d seed=%s seed_vx=%.2f",
+      static_cast<long>(report.pose_stamp_ns), static_cast<long>(report.state_stamp_ns),
+      report.pose_age_ns * 1e-6, report.repropagated ? 1 : 0, report.aligned ? 1 : 0,
+      report.seed_source.c_str(), report.seed_vx);
+}
+
+/** @brief Fulfil a persistent activation request once health is satisfied. Caller holds mutex_. */
+bool EskfNode::tryActivate()
+{
+  if (active_) return true;
+  if (!activation_requested_) return false;
+  if (!estimator_->initialized()) {
+    activation_wait_reason_ = "filter is not initialized";
+    return false;
+  }
+  const auto now_ns = now().nanoseconds();
+  const auto steady_now = std::chrono::steady_clock::now();
+  const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
+  const auto activation = estimator_->activationDecision(
+      now_ns, steady_now, active_, 0, sim_paused, planner_traj_, planner_s_);
+  if (!activation.allowed) {
+    std::ostringstream reason;
+    reason << "state=" << trackingStateName(activation.state)
+           << " imu=" << (activation.imu_fresh ? "fresh" : "stale_or_missing")
+           << " velocity=" << (activation.velocity_fresh ? "fresh" : "stale_or_missing")
+           << " filter=" << (activation.filter_valid ? "valid" : "invalid_or_time_misaligned")
+           << " sim_clock=" << (sim_paused ? "paused" : "advancing");
+    activation_wait_reason_ = reason.str();
+    return false;
+  }
+  active_ = true;
+  active_since_steady_ = steady_now;
+  active_since_ros_ns_ = now_ns;
+  output_->setPublishingEnabled(true);
+  activation_wait_reason_.clear();
+  output_->publishEstimate(estimator_->current(), estimator_->currentImu());
+  if (formal_100hz_) last_formal_output_ns_ = estimator_->current().x.stamp_ns;
+  RCLCPP_INFO(get_logger(), "ESKF publication activated state=%s",
+              trackingStateName(activation.state));
+  return true;
 }
 
 /**
@@ -966,10 +999,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
   }
   for (const auto& selected : selection.samples) {
     const auto step = estimator_->processSelectedImu(selected);
-    if (step.initialized_now) {
-      RCLCPP_INFO(get_logger(), "ESKF_INITIALIZED stamp_ns=%ld",
-                  static_cast<long>(step.selected.stamp_ns));
-    }
+    if (step.initialized_now) logInitializationReport();
     for (const auto& report : step.submissions) consumeSubmission(report);
     if (!step.processed) continue;
     if (!step.submissions.empty() && step.submissions.front().accepted)
@@ -981,10 +1011,18 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     } else {
       output_->publishRawMotion(step.selected, nullptr, 0.0);
     }
-    if (formal_100hz_ && estimator_->initialized()) {
+    if (estimator_->initialized()) {
       const auto current = estimator_->current();
       constexpr int64_t period_ns = 10000000LL;
       if (current.x.stamp_ns == selected.stamp_ns &&
+          (last_seed_output_ns_ == 0 ||
+           current.x.stamp_ns / period_ns > last_seed_output_ns_ / period_ns)) {
+        // Internal state is available to the NDT seed consumer independently of
+        // the formal-publication gate.
+        output_->publishSeed(current, step.selected);
+        last_seed_output_ns_ = current.x.stamp_ns;
+      }
+      if (formal_100hz_ &&
           (last_formal_output_ns_ == 0 ||
            current.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
         output_->publishEstimate(current, selected);
@@ -993,6 +1031,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     }
     publishScheduledCandidate(step.selected, selection.switched);
   }
+  if (activation_requested_) tryActivate();
 }
 
 /** Generate candidate slots from committed IMU Header time; no wall-clock prediction. */
@@ -1167,9 +1206,13 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
     auto Q = checkedQuaternion(q.x, q.y, q.z, q.w);
     const int64_t pose_stamp_ns = stampNs(m->header.stamp);
     const int64_t now_ns = now().nanoseconds();
+    // A zero Header is the explicit manual "current pose" form: it is anchored
+    // at the newest selected IMU, never at a historical timestamp.
+    const bool manual_current = pose_stamp_ns == 0;
     if (!std::isfinite(m->pose.pose.position.x) || !std::isfinite(m->pose.pose.position.y) ||
-        !std::isfinite(m->pose.pose.position.z) || pose_stamp_ns <= 0 ||
-        pose_stamp_ns > now_ns || now_ns - pose_stamp_ns > kGlobalInitPoseFreshnessNs) {
+        !std::isfinite(m->pose.pose.position.z) ||
+        (!manual_current &&
+         (pose_stamp_ns > now_ns || now_ns - pose_stamp_ns > kGlobalInitPoseFreshnessNs))) {
       RCLCPP_WARN(get_logger(), "INITIAL_POSE_IGNORED reason=INVALID_POSITION_OR_STAMP");
       return;
     }
@@ -1177,7 +1220,12 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
     // global_init publishes only a successful result, with Header=publication
     // time. Its transient-local sample initializes startup; a later, newer
     // success is the existing operator retry path while stationary.
-    if (pose_stamp_ns <= estimator_->lastRelocalizedPose()) {
+    if (manual_current && estimator_->initialized()) {
+      RCLCPP_WARN(get_logger(),
+                  "INITIAL_POSE_IGNORED reason=ALREADY_INITIALIZED_USE_RELOCALIZE");
+      return;
+    }
+    if (!manual_current && pose_stamp_ns <= estimator_->lastRelocalizedPose()) {
       RCLCPP_WARN(get_logger(),
                   "INITIAL_POSE_IGNORED reason=RESULT_NOT_NEW pose_header_ns=%ld last_header_ns=%ld",
                   static_cast<long>(pose_stamp_ns),
@@ -1362,8 +1410,7 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
   }
-  publishVelocityReports(estimator_->processWheel(
-      z, velocity_adapter_.opticalUsableAt(z.stamp_ns), true));
+  publishVelocityReports(estimator_->processWheel(z, true));
   publishVelocityReports(estimator_->drainVelocity(z.stamp_ns));
 }
 
@@ -1381,7 +1428,6 @@ void EskfNode::onLegacyWheelTwist(
   const auto measurement = velocity_adapter_.legacyTwist(*message);
   const auto reports = estimator_->processLegacyWheel(
       measurement, message->header.frame_id == "base_link",
-      velocity_adapter_.opticalUsableAt(measurement.stamp_ns),
       std::chrono::steady_clock::now());
   publishVelocityReports(reports);
   if (reports.should_drain)
@@ -1409,11 +1455,14 @@ void EskfNode::publishStatus()
   report.now_ns = now_ns;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    logInitializationReport();
+    if (activation_requested_) tryActivate();
     const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
     const auto active_elapsed = activeElapsedNs(now_ns, steady_now);
     report.health = estimator_->status(now_ns, steady_now, active_, active_elapsed,
                                        sim_paused, use_legacy_wheel_twist_.load(),
-                                       planner_traj_, planner_s_);
+                                       planner_traj_, planner_s_, activation_requested_,
+                                       activation_wait_reason_);
     report.lidar_policy_phase=lidar_preserve_invalid_ ?
         LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns)) : "LEGACY";
     report.lidar_recovery_requested=estimator_->lidarObservationState().recovery_requested;

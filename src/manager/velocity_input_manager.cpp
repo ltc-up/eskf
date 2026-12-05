@@ -52,18 +52,21 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 }
 
 VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasurement& z,
-                                                    bool kistler_good, bool native_wheel)
+                                                    bool kistler_x_fused, bool native_wheel)
 {
   VelocitySelection selected;
   last_wheel_ns_ = z.stamp_ns;
   last_wheel_speed_m_s_ = z.speed_m_s;
-  const bool comparable = kistler_good && last_kistler_ns_ > 0 &&
+  // Wheel yields only while a Kistler vx observation is actually reaching the
+  // filter; adapter status alone must never blank the wheel fallback.
+  const bool comparable = kistler_x_fused && last_kistler_vx_ >= kKistlerLowSpeedMps &&
+      last_kistler_ns_ > 0 &&
       std::abs(z.stamp_ns - last_kistler_ns_) <= kWindowNs;
-  if (comparable && last_kistler_vx_ >= kKistlerLowSpeedMps) {
+  if (comparable) {
     selected.wheel_suppressed_by_kistler = true;
     return selected;
   }
-  if (comparable || !kistler_good || last_kistler_ns_ <= 0 ||
+  if (!kistler_x_fused || last_kistler_ns_ <= 0 ||
       z.stamp_ns - last_kistler_ns_ > kWindowNs) {
     selected.events.emplace_back(z);
     if (native_wheel) {

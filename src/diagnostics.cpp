@@ -96,6 +96,10 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   value(overall, "first_position_observation", h.first_position_waiting ? "WAITING" : "SEEN_OR_INACTIVE");
   value(overall, "initialized", h.initialized ? "true" : "false");
   value(overall, "publication_active", h.publication_active ? "true" : "false");
+  value(overall, "activation", h.activation);
+  value(overall, "activation_requested", h.activation_requested ? "true" : "false");
+  value(overall, "activation_wait_reason",
+        h.activation_wait_reason.empty() ? "none" : h.activation_wait_reason);
   array.status.push_back(std::move(overall));
   diagnostic_msgs::msg::DiagnosticStatus sensor;
   sensor.name = "eskf_localizer/sensor_health";
@@ -144,7 +148,7 @@ void Diagnostics::publish(const DiagnosticsInput& input)
     const auto it = h.source_status.find(name);
     return it == h.source_status.end() ? std::string("WAIT") : it->second;
   };
-  RCLCPP_INFO(logger_, "%sESKF health %s\033[0m %s %s %s %s %s %s active=%s clock=%s",
+  RCLCPP_INFO(logger_, "%sESKF health %s\033[0m %s %s %s %s %s %s active=%s clock=%s activation=%s%s%s",
       color(state_text), state_text.c_str(),
       tagged("Bosch", status("IMU_BOSCH")).c_str(),
       tagged("VectorNav", status("IMU_VECTORNAV")).c_str(),
@@ -153,7 +157,9 @@ void Diagnostics::publish(const DiagnosticsInput& input)
       tagged("LiDAR", status("LIDAR")).c_str(),
       tagged("GNSS", status("GNSS")).c_str(),
       h.publication_active ? "YES" : "NO",
-      h.simulation_clock_paused ? "PAUSED" : "RUNNING");
+      h.simulation_clock_paused ? "PAUSED" : "RUNNING",
+      h.activation.c_str(), h.activation_wait_reason.empty() ? "" : " ",
+      h.activation_wait_reason.c_str());
   std::string reject_reason = "none";
   uint64_t reject_count = 0;
   for (const auto& item : input.lidar_reject_reasons) {

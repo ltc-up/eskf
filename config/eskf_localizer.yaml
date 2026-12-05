@@ -54,6 +54,7 @@
       output_candidate: /localization/eskf/output_candidate
       planner_s: /flyeagle/a2rl/planner/reference_s_distance
       odom: /localization/pose_twist_fusion_filter/kinematic_state
+      seed_odom: /localization/eskf/seed_odom
       pose_prediction: /localization/eskf/prediction
       twist_compat: /localization/twist_estimator/twist_from_ins
       acc_compat: /localization/acc_lowpass

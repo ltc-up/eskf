@@ -36,6 +36,9 @@ public:
                                   const ImuSample& imu, bool covariance_available);
   /** @brief Gate formal localization and compatibility output independently of filtering. */
   void setPublishingEnabled(bool enabled) { publishing_enabled_.store(enabled); }
+  /** @brief Publish the internal initialization seed for NDT cold start.
+   *  Deliberately independent of the formal publication gate. */
+  void publishSeed(const Estimate& e, const ImuSample& imu);
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
   void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, double variance);
@@ -43,6 +46,7 @@ public:
 private:
   /// Production-compatible fused state and raw selected-motion publishers.
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr candidate_;
   std::array<rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr, 11> comparison_candidates_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;

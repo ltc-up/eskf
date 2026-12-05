@@ -3,9 +3,11 @@
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/delayed_replay.hpp"
 #include "eskf_localizer/output_predictor.hpp"
+#include "eskf_localizer/manager/initialization_manager.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
+#include "eskf_localizer/state_estimator.hpp"
 #include "../research/i6_9c_loop10/i8a_periodic_fusion/converter_speed_filter.hpp"
 
 using namespace eskf_localizer;
@@ -104,19 +106,213 @@ TEST(Initialization, ExplicitPoseReplacementStartsFreshNominalState)
                   Eigen::Matrix3d::Identity(),
                   2900000000LL);
   ASSERT_TRUE(manager.ready());
-  const Estimate first = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0));
+  const Estimate first = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), imu.stamp_ns,
+                                         Eigen::Vector3d::Zero());
   EXPECT_NEAR(first.x.p.x(), 1.5, 1e-12);
   EXPECT_EQ(first.x.stamp_ns, imu.stamp_ns);
 
   Eigen::Matrix3d rotated = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.4));
   manager.setPose(Eigen::Vector3d(8.0, -3.0, 1.0), rotated, 3100000000LL);
-  const Estimate relocated = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0));
+  const Estimate relocated = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), 3100000000LL,
+                                             Eigen::Vector3d::Zero());
   EXPECT_NEAR(relocated.x.p.x(), 8.0 + (rotated * Eigen::Vector3d(0.5, 0.0, 0.0)).x(), 1e-12);
   EXPECT_NEAR((relocated.x.R - rotated).norm(), 0.0, 1e-12);
   EXPECT_EQ(relocated.x.stamp_ns, 3100000000LL);
   EXPECT_TRUE(validCovariance(relocated.P));
   EXPECT_TRUE(relocated.x.bg.isZero(0.0));
   EXPECT_TRUE(relocated.x.ba.isZero(0.0));
+}
+
+TEST(Initialization, ZeroHeaderPoseStartsAtCurrentImuTime)
+{
+  InitializationManager manager;
+  ImuSample imu;
+  imu.stamp_ns = 3000000000LL;
+  manager.setImu(imu);
+  manager.setPose(Eigen::Vector3d(4.0, 5.0, 0.0), Eigen::Matrix3d::Identity(), 0);
+  const auto timing = manager.resolveTiming({});
+  ASSERT_TRUE(timing.decided);
+  EXPECT_TRUE(timing.current);
+  EXPECT_FALSE(timing.reject);
+  EXPECT_EQ(timing.state_stamp_ns, imu.stamp_ns);
+  const Estimate e = manager.initial(Eigen::Vector3d(1.0, 0.0, 0.0),
+                                     timing.state_stamp_ns, Eigen::Vector3d::Zero());
+  EXPECT_EQ(e.x.stamp_ns, imu.stamp_ns);
+  EXPECT_NEAR(e.x.p.x(), 5.0, 1e-12);
+}
+
+TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  ImuSample imu;
+  imu.stamp_ns = 2000000000LL;
+  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  estimator.processSelectedImu(imu);
+
+  OpticalVelocityMeasurement kistler;
+  kistler.stamp_ns = 1950000000LL;
+  kistler.xy = Eigen::Vector2d(15.0, 0.0);
+  kistler.status_good = true;
+  estimator.processOptical(kistler);
+
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = 1999000000LL;  // Closer to the IMU time than the Kistler sample.
+  wheel.speed_m_s = 13.0;
+  wheel.valid = true;
+  estimator.processWheel(wheel, true);
+
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(),
+                                          Eigen::Matrix3d::Identity(), 0));
+  ASSERT_TRUE(estimator.initializeIfReady());
+  const auto report = estimator.initializationReport();
+  EXPECT_EQ(report.seed_source, "kistler");
+  EXPECT_NEAR(report.seed_vx, 15.0, 1e-9);
+}
+
+TEST(Initialization, HistoricalPoseRepropagatesFromBufferedImu)
+{
+  InitializationManager manager;
+  ImuSample latest;
+  latest.stamp_ns = 3000000000LL;
+  manager.setImu(latest);
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(),
+                  1500000000LL);
+  std::vector<ImuSample> history;
+  for (int64_t t = 1000000000LL; t <= 2500000000LL; t += 5000000LL) {
+    ImuSample s;
+    s.stamp_ns = t;
+    history.push_back(s);
+  }
+  const auto timing = manager.resolveTiming(history);
+  ASSERT_TRUE(timing.decided);
+  EXPECT_TRUE(timing.repropagate);
+  EXPECT_FALSE(timing.current);
+  EXPECT_FALSE(timing.reject);
+  EXPECT_EQ(timing.state_stamp_ns, 1500000000LL);
+  ASSERT_LT(timing.first_replay_index, history.size());
+  EXPECT_GT(history[timing.first_replay_index].stamp_ns, 1500000000LL);
+  EXPECT_LE(history[timing.first_replay_index - 1].stamp_ns, 1500000000LL);
+}
+
+TEST(Initialization, HistoricalPoseInitializesEstimatorThroughBufferedImuReplay)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  constexpr int64_t kPoseNs = 1500000000LL;
+  std::vector<ImuSample> history;
+  for (int64_t t = 1000000000LL; t <= 2500000000LL; t += 5000000LL) {
+    ImuSample s;
+    s.stamp_ns = t;
+    s.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    history.push_back(s);
+    estimator.processSelectedImu(s);
+  }
+
+  OpticalVelocityMeasurement kistler;
+  kistler.stamp_ns = kPoseNs;
+  kistler.xy = Eigen::Vector2d(12.0, 0.0);
+  kistler.status_good = true;
+  estimator.processOptical(kistler);
+
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
+                                          Eigen::Matrix3d::Identity(), kPoseNs));
+  std::string rejection;
+  ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
+  const auto report = estimator.initializationReport();
+  EXPECT_TRUE(report.accepted);
+  EXPECT_TRUE(report.repropagated);
+  EXPECT_EQ(report.seed_source, "kistler");
+  EXPECT_NEAR(report.seed_vx, 12.0, 1e-9);
+  EXPECT_EQ(report.pose_stamp_ns, kPoseNs);
+  // The pose Header time is the replay checkpoint; the buffered suffix carries
+  // the committed state up to the newest IMU before initialization returns.
+  EXPECT_EQ(report.state_stamp_ns, history.back().stamp_ns);
+  EXPECT_EQ(estimator.current().x.stamp_ns, history.back().stamp_ns);
+  EXPECT_TRUE(estimator.current().P.allFinite());
+  EXPECT_TRUE(validCovariance(estimator.current().P));
+  EXPECT_NEAR(estimator.current().x.p.x(), 22.0, 0.5);
+  EXPECT_NEAR(estimator.current().x.p.y(), 20.0, 0.5);
+  EXPECT_NEAR(estimator.current().x.v.x(), 12.0, 0.5);
+}
+
+TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  for (int64_t t = 1000000000LL; t <= 1500000000LL; t += 5000000LL) {
+    ImuSample s;
+    s.stamp_ns = t;
+    s.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    estimator.processSelectedImu(s);
+  }
+  for (int64_t t = 1900000000LL; t <= 2500000000LL; t += 5000000LL) {
+    ImuSample s;
+    s.stamp_ns = t;
+    s.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    estimator.processSelectedImu(s);
+  }
+  OpticalVelocityMeasurement kistler;
+  kistler.stamp_ns = 1500000000LL;
+  kistler.xy = Eigen::Vector2d(12.0, 0.0);
+  kistler.status_good = true;
+  estimator.processOptical(kistler);
+
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
+                                          Eigen::Matrix3d::Identity(), 1500000000LL));
+  std::string rejection;
+  EXPECT_FALSE(estimator.initializeIfReady(&rejection));
+  EXPECT_EQ(rejection, "INITIALIZATION_IMU_HISTORY_GAP");
+  EXPECT_EQ(estimator.initializationReport().rejection, rejection);
+  // The rejected pose is dropped, so a later current pose can still initialize.
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(1.0, 2.0, 0.0),
+                                          Eigen::Matrix3d::Identity(), 0));
+  ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
+  EXPECT_EQ(estimator.current().x.stamp_ns, 2500000000LL);
+  EXPECT_NEAR(estimator.current().x.p.x(), 1.0, 1e-9);
+}
+
+TEST(Initialization, BoundedAlignmentOnlyWithinLimit)
+{
+  InitializationManager manager;
+  ImuSample latest;
+  latest.stamp_ns = 3000000000LL;
+  manager.setImu(latest);
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(),
+                  2800000000LL);  // 200 ms older than the IMU, no readable history.
+  const auto aligned = manager.resolveTiming({});
+  ASSERT_TRUE(aligned.decided);
+  EXPECT_TRUE(aligned.aligned);
+  EXPECT_FALSE(aligned.repropagate);
+  EXPECT_EQ(aligned.state_stamp_ns, latest.stamp_ns);
+  EXPECT_EQ(aligned.pose_age_ns, 200000000LL);
+  const Eigen::Vector3d offset =
+      Eigen::Vector3d(2.0, 0.0, 0.0) * (static_cast<double>(aligned.pose_age_ns) * 1e-9);
+  const Estimate e = manager.initial(Eigen::Vector3d::Zero(), aligned.state_stamp_ns,
+                                     Eigen::Vector3d(2.0, 0.0, 0.0), offset);
+  EXPECT_NEAR(e.x.p.x(), 1.4, 1e-9);
+
+  manager.setPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 1000000000LL);
+  const auto rejected = manager.resolveTiming({});
+  EXPECT_TRUE(rejected.reject);
+  EXPECT_EQ(rejected.reason, "INITIALIZATION_HISTORY_INSUFFICIENT");
+}
+
+TEST(Initialization, FuturePoseIsRejectedNotRetimed)
+{
+  InitializationManager manager;
+  ImuSample latest;
+  latest.stamp_ns = 3000000000LL;
+  manager.setImu(latest);
+  manager.setPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(),
+                  3100000000LL);
+  const auto timing = manager.resolveTiming({});
+  ASSERT_TRUE(timing.decided);
+  EXPECT_TRUE(timing.reject);
+  EXPECT_EQ(timing.reason, "INITIALIZATION_POSE_IN_FUTURE");
 }
 
 TEST(Health, ResetClearsFreshnessButKeepsLifetimeCounters)
@@ -155,25 +351,88 @@ TEST(StateMachine, SeparatesPositionImuAndCommittedVelocityHealth)
   EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
 }
 
-TEST(StateMachine, DisabledHistoryCannotSatisfyPositionOrVelocityHealth)
+TEST(StateMachine, VelocityOutageDoesNotGateTrackingState)
 {
   StateMachine machine;
   constexpr int64_t now = 7000000000LL;
+  const auto steady_now = std::chrono::steady_clock::now();
   machine.record("LIDAR", true, now, "ACCEPT");
-  machine.record("KISTLER_VX", true, now, "ACCEPT");
   EXPECT_EQ(machine.state(now, true, false, false), TrackingState::INITIALIZED);
 
   StateMachine::TrackingInputs input;
   input.now_ns = now;
   input.initialized = true;
+  input.active = true;
   input.committed_imu_ns = now;
-  input.use_kistler = false;
-  input.use_wheel = false;
-  EXPECT_EQ(machine.trackingState(input), TrackingState::LOST);
-  input.use_wheel = true;
-  EXPECT_EQ(machine.trackingState(input), TrackingState::LOST);
-  machine.record("WHEEL_VX", true, now, "ACCEPT");
+  // Missing velocity is an activation-health input, never a reason to stop
+  // internal propagation or to declare the filter LOST.
   EXPECT_EQ(machine.trackingState(input), TrackingState::TRACKING);
+
+  StateMachine::StatusInputs status;
+  status.tracking = input;
+  status.steady_now = steady_now;
+  status.activation_requested = true;
+  status.activation_wait_reason = "velocity=stale_or_missing";
+  const auto snapshot = machine.status(status);
+  EXPECT_EQ(snapshot.activation, "REQUESTED_WAITING");
+  EXPECT_EQ(snapshot.activation_wait_reason, "velocity=stale_or_missing");
+}
+
+TEST(StateMachine, ActivationWaitsForVelocityAndAcceptsWheelFallback)
+{
+  StateMachine machine;
+  const auto steady = std::chrono::steady_clock::now();
+  constexpr int64_t now = 5000000000LL;
+  machine.record("LIDAR", true, now, "ACCEPT");
+  StateMachine::ActivationInputs input;
+  input.now_ns = now;
+  input.state = TrackingState::INITIALIZED;
+  input.initialized = true;
+  input.have_imu = true;
+  input.imu_values_finite = true;
+  input.selected_imu_ns = now;
+  input.selected_imu_receive = steady;
+  input.filter_valid = true;
+  input.use_kistler = true;
+  input.use_wheel = true;
+
+  // Kistler never produced a fused vx: activation must wait, repeatedly.
+  for (int i = 0; i < 3; ++i) {
+    const auto decision = machine.activation(input, steady);
+    EXPECT_FALSE(decision.allowed);
+    EXPECT_TRUE(decision.imu_fresh);
+    EXPECT_FALSE(decision.velocity_fresh);
+  }
+  // Wheel takes over the missing Kistler vx.
+  machine.record("WHEEL_VX", true, now, "ACCEPT");
+  for (int i = 0; i < 3; ++i)
+    EXPECT_TRUE(machine.activation(input, steady).allowed);
+  // Disabling the wheel removes the only velocity source again.
+  input.use_wheel = false;
+  EXPECT_FALSE(machine.activation(input, steady).allowed);
+}
+
+TEST(StateMachine, PausedSimClockKeepsHeaderFreshAndResumesOnAdvance)
+{
+  StateMachine machine;
+  const auto t0 = std::chrono::steady_clock::now();
+  EXPECT_FALSE(machine.observeClock(5000000000LL, true, t0));
+  EXPECT_TRUE(machine.observeClock(5000000000LL, true, t0 + std::chrono::milliseconds(300)));
+  StateMachine::ActivationInputs input;
+  input.now_ns = 5000000000LL;
+  input.state = TrackingState::INITIALIZED;
+  input.initialized = true;
+  input.have_imu = true;
+  input.imu_values_finite = true;
+  input.selected_imu_ns = input.now_ns;
+  input.selected_imu_receive = t0 - std::chrono::seconds(1);  // Wall receive is stale.
+  input.filter_valid = true;
+  input.simulation_clock_paused = true;
+  machine.record("WHEEL_VX", true, input.now_ns, "ACCEPT");
+  EXPECT_TRUE(machine.activation(input, t0 + std::chrono::milliseconds(300)).allowed);
+  EXPECT_FALSE(machine.observeClock(5500000000LL, true, t0 + std::chrono::milliseconds(400)));
+  input.simulation_clock_paused = false;
+  EXPECT_FALSE(machine.activation(input, t0 + std::chrono::milliseconds(400)).allowed);
 }
 
 TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
@@ -234,7 +493,8 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   EXPECT_FALSE(lateral.use_x);
   EXPECT_TRUE(lateral.use_y);
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
-  selected = manager.ingestWheel(wheel, true, true);
+  // The low-speed Kistler sample yields vx to the wheel, so no vx was fused.
+  selected = manager.ingestWheel(wheel, false, true);
   ASSERT_EQ(selected.events.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 100000000LL, true, true).events.empty());
