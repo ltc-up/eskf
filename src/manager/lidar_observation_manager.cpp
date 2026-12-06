@@ -161,12 +161,20 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     auto reference=full;
     reference.R.setZero(); reference.R.diagonal().head<3>().setConstant(.25);
     reference.R.diagonal().tail<3>().setConstant(std::pow(M_PI/180.,2));
-    const Eigen::MatrixXd S=reference.H*estimate.P*reference.H.transpose()+reference.R;
-    out.raw_nis=reference.residual.dot(S.ldlt().solve(reference.residual));
-    out.gate_measurement_covariance=reference.R;
-    if (!std::isfinite(out.raw_nis) || out.raw_nis > gates[6]) out.reason="REFERENCE_GATE";
+    const Eigen::VectorXd rr=d.projection*reference.residual;
+    const Eigen::MatrixXd Hr=d.projection*reference.H, Rr=d.projection*reference.R*d.projection.transpose();
+    const Eigen::MatrixXd S=Hr*estimate.P*Hr.transpose()+Rr;
+    out.raw_nis=rr.dot(S.ldlt().solve(rr));
+    out.gate_measurement_covariance=Rr;
+    auto full_z=z; full_z.horizontal_yaw_only=false;
+    const auto full_reference=model.linearize(estimate.x,full_z);
+    auto fullS=full_reference.H*estimate.P*full_reference.H.transpose()+reference.R;
+    out.full_reference_nis=full_reference.residual.dot(fullS.ldlt().solve(full_reference.residual));
+    if (!std::isfinite(out.raw_nis) || out.raw_nis > gates[d.projection.rows()]) out.reason="REFERENCE_GATE";
   }
-  if (!model.physicalGate(estimate.x,z)) out.reason="PHYSICAL_GATE";
+  auto full_z=z; full_z.horizontal_yaw_only=false;
+  out.full_physical_gate_pass=model.physicalGate(estimate.x,full_z);
+  if (!model.physicalGate(estimate.x,z,d.projection)) out.reason="PHYSICAL_GATE";
   if (!out.reason.empty()) {
     s.phase=Phase::PendingRecovery; s.confirmations=0; s.awaiting_good_recovery=true;
     if(d.quality==Quality::Good && ++s.rejected_good >= config_.rejected_good_request)
@@ -255,12 +263,15 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   out.inflation_multiplier=d.inflation_multiplier; out.robust_applied=d.robust_applied;
   out.measurement_covariance=projected.R;
   const double reference_nis=out.raw_nis;
+  const double full_reference_nis=out.full_reference_nis;
+  const bool full_physical_gate_pass=out.full_physical_gate_pass;
   const auto reference_R=out.gate_measurement_covariance;
   const double raw_model_nis=out.raw_model_nis;
   const double inflation_multiplier=out.inflation_multiplier;
   const bool robust_applied=out.robust_applied;
   out=josephUpdate(estimate,projected);
   out.raw_nis=reference_nis; out.gate_measurement_covariance=reference_R;
+  out.full_reference_nis=full_reference_nis; out.full_physical_gate_pass=full_physical_gate_pass;
   out.raw_model_nis=raw_model_nis;
   out.inflation_multiplier=inflation_multiplier; out.robust_applied=robust_applied;
   if(out.accepted) {

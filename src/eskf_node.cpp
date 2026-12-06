@@ -242,8 +242,8 @@ void EskfNode::configureCore()
   static_lidar_start_ns_ = get_parameter("research.static_lidar_start_ns").as_int();
   static_lidar_end_ns_ = get_parameter("research.static_lidar_end_ns").as_int();
   if (static_lidar_ablation_ != "off" && static_lidar_ablation_ != "attitude_only" &&
-      static_lidar_ablation_ != "no_update")
-    throw std::invalid_argument("research.static_lidar_ablation must be off, attitude_only or no_update");
+      static_lidar_ablation_ != "no_update" && static_lidar_ablation_ != "xyz_yaw")
+    throw std::invalid_argument("research.static_lidar_ablation must be off, attitude_only, xyz_yaw or no_update");
   if (static_lidar_ablation_ != "off" &&
       (static_lidar_start_ns_ <= 0 || static_lidar_end_ns_ <= static_lidar_start_ns_))
     throw std::invalid_argument("research static LiDAR ablation requires a finite Header window");
@@ -257,7 +257,8 @@ void EskfNode::configureCore()
         << "before_x,before_y,before_z,after_x,after_y,after_z,dx,dy,dz,forward,lateral,dyaw,"
         << "before_vx,before_vy,before_vz,after_vx,after_vy,after_vz,nis,"
         << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
-        << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised\n";
+        << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised,"
+        << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions\n";
     estimator_->setEventTraceEnabled(true);
   }
   const auto state_trace_path = get_parameter("research.state_trace_path").as_string();
@@ -850,7 +851,20 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
     for (const auto value : innovation) event_trace_file_ << ',' << value;
     for (const auto value : covariance) event_trace_file_ << ',' << value;
     for (const auto value : measurement) event_trace_file_ << ',' << value;
-    event_trace_file_ << ',' << result.revised_decisions.size() << '\n';
+    event_trace_file_ << ',' << result.revised_decisions.size() << ',' << event.id << ',';
+    if (const auto* match=std::get_if<LidarPoseMeasurement>(&event.data))
+      event_trace_file_ << match->observation_id;
+    else event_trace_file_ << "-1";
+    event_trace_file_ << ',' << (completed.fused ? 1 : 0) << ','
+        << (source=="LIDAR" ? update.reason : result.reason) << ',';
+    for (size_t i=0;i<result.revised_decisions.size();++i) {
+      const auto& revision=result.revised_decisions[i];
+      if (i) event_trace_file_ << ';';
+      event_trace_file_ << revision.id << '@' << revision.stamp_ns << '@'
+          << (revision.measurement_accepted ? 1 : 0) << '@' << revision.reason << '@'
+          << revision.nis;
+    }
+    event_trace_file_ << '\n';
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
@@ -883,12 +897,15 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("nis",std::to_string(u.nis)); put("raw_nis",std::to_string(u.raw_model_nis));
       put("reference_statistic",std::to_string(u.raw_nis));
       put("reference_gate_statistic",std::to_string(u.raw_nis));
+      put("counterfactual_full6d_reference_nis",std::to_string(u.full_reference_nis));
+      put("counterfactual_full6d_physical_gate",u.full_physical_gate_pass ? "pass":"reject");
       put("downweighted_nis",std::to_string(u.nis));
       put("inflation_multiplier",std::to_string(u.inflation_multiplier));
       put("robust_applied",u.robust_applied ? "true":"false");
       put("acceptance_reason",u.accepted && u.robust_applied ? "ACCEPT_ROBUST_INFLATION" : u.reason);
-      put("reference_semantics","fixed_6d_reference_not_actual_model_NIS");
-      put("residual_axes","map_position_m,prior_body_right_attitude_rad");
+      put("reference_semantics",u.observation_dimension==6 ? "fixed_6d_reference" : "projected_subspace_reference");
+      put("residual_axes",z.horizontal_yaw_only ? "map_position_m,map_horizontal_yaw_rad" :
+          "map_position_m,prior_body_right_attitude_rad");
       matrix("input_covariance",u.input_measurement_covariance);
       matrix("base_R",u.base_measurement_covariance); matrix("update_R",u.measurement_covariance);
       matrix("reference_R",u.gate_measurement_covariance); matrix("projection",u.reliable_projection);
@@ -1370,6 +1387,10 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
       Eigen::Matrix<double, 3, 6> attitude = Eigen::Matrix<double, 3, 6>::Zero();
       attitude.rightCols<3>().setIdentity();
       z.reliable_projection = attitude;
+    } else if (static_lidar_ablation_ == "xyz_yaw") {
+      Eigen::Matrix<double,4,6> xyz_yaw=Eigen::Matrix<double,4,6>::Zero();
+      xyz_yaw(0,0)=1.; xyz_yaw(1,1)=1.; xyz_yaw(2,2)=1.; xyz_yaw(3,5)=1.;
+      z.horizontal_yaw_only=true; z.reliable_projection=xyz_yaw;
     } else {
       // Keep the physical event and diagnostic, but forbid a measurement correction.
       z.matcher_valid = false;

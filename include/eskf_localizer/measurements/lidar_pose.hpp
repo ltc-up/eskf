@@ -25,6 +25,8 @@ struct LidarPoseMeasurement
   // Explicit trusted geometry contract: rows in [map dp, prior-body right dtheta].
   // No Hessian-to-subspace inference is enabled in this phase.
   std::optional<Eigen::MatrixXd> reliable_projection;
+  // Research-only exact map-horizontal yaw residual; requires projection row [0,1,2,5].
+  bool horizontal_yaw_only = false;
   std::optional<Eigen::Matrix<double, 6, 1>> direction_inflation;
 };
 
@@ -41,7 +43,8 @@ public:
   LinearizedObservation linearize(const EskfState& x, const LidarPoseMeasurement& z) const;
 
   /** @brief Apply fixed physical translation/rotation bounds before NIS update. */
-  bool physicalGate(const EskfState& x, const LidarPoseMeasurement& z) const;
+  bool physicalGate(const EskfState& x, const LidarPoseMeasurement& z,
+                    const Eigen::MatrixXd& projection = Eigen::Matrix<double, 6, 6>::Identity()) const;
 
 private:
   Eigen::Vector3d lever_;

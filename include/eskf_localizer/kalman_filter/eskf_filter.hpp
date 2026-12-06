@@ -51,6 +51,8 @@ struct UpdateResult
   // I8-P2 lidar diagnostics at original Header state, never frontier deltas.
   std::string quality, quality_reason, fusion_state;
   bool recovery_requested = false;
+  double full_reference_nis = std::numeric_limits<double>::quiet_NaN();
+  bool full_physical_gate_pass = false;
   int observation_dimension = 0;
   Eigen::MatrixXd base_measurement_covariance, input_measurement_covariance;
   Eigen::MatrixXd reliable_projection;

@@ -97,6 +97,37 @@ TEST(LidarManager, AttitudeOnlyStaticAblationPreservesPositionInformation) {
   EXPECT_TRUE((e.P.topLeftCorner<3,3>().isApprox(prior.topLeftCorner<3,3>(),1e-15)));
   EXPECT_EQ(u.kalman_gain.cols(),3);
 }
+TEST(LidarManager, ExactMapYawJacobianAndProjectedGateAtNonzeroTilt) {
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.enable_subspace=true;
+  auto z=good(); z.horizontal_yaw_only=true;
+  z.reliable_projection=Eigen::MatrixXd::Zero(4,6);
+  (*z.reliable_projection)(0,0)=(*z.reliable_projection)(1,1)=(*z.reliable_projection)(2,2)=1.;
+  (*z.reliable_projection)(3,5)=1.;
+  auto e=estimate(); e.x.R=so3Exp(Eigen::Vector3d(.13,-.21,.42));
+  const auto model=LidarPoseObservation(Eigen::Vector3d(.3,-.1,.2));
+  const auto lin=model.linearize(e.x,z);
+  constexpr double eps=1e-6;
+  auto yaw=[](const Eigen::Matrix3d& R){ return std::atan2(R(1,0),R(0,0)); };
+  for(int j=0;j<3;++j) {
+    Eigen::Vector3d d=Eigen::Vector3d::Zero(); d[j]=eps;
+    const double fd=std::atan2(std::sin(yaw(e.x.R*so3Exp(d))-yaw(e.x.R*so3Exp(-d))),
+                               std::cos(yaw(e.x.R*so3Exp(d))-yaw(e.x.R*so3Exp(-d))))/(2.*eps);
+    EXPECT_NEAR(lin.H(5,6+j),fd,1e-7);
+  }
+  // Large excluded tilt must not veto retained position/yaw when their own gates pass.
+  z.R_base=e.x.R*so3Exp(Eigen::Vector3d(0.,0.,.01));
+  z.p_base.x()=.1;
+  auto tilt_excess=z; tilt_excess.R_base=e.x.R*so3Exp(Eigen::Vector3d(.2,0.,.01));
+  auto projected=model.linearize(e.x,tilt_excess);
+  ASSERT_GT(projected.residual.head<3>().norm(),0.);
+  EXPECT_TRUE(model.physicalGate(e.x,tilt_excess,*tilt_excess.reliable_projection));
+  EXPECT_FALSE(model.physicalGate(e.x,tilt_excess));
+  Manager::State state; auto u=Manager(c).update(e,tilt_excess,model,state);
+  EXPECT_TRUE(u.accepted); EXPECT_EQ(u.observation_dimension,4);
+  EXPECT_EQ(u.measurement_covariance.rows(),4);
+  EXPECT_TRUE(std::isfinite(u.full_reference_nis));
+  EXPECT_FALSE(u.full_physical_gate_pass);
+}
 TEST(LidarManager, ArbitraryOrthonormalProjection) {
   auto c=config(); c.enable_subspace=true; auto z=good();
   Eigen::MatrixXd A=Eigen::MatrixXd::Zero(2,6); A(0,0)=A(0,1)=std::sqrt(.5); A(1,5)=1.;
@@ -106,15 +137,18 @@ TEST(LidarManager, ArbitraryOrthonormalProjection) {
   A.row(1)=A.row(0); z.reliable_projection=A; EXPECT_FALSE(Manager(c).evaluate(e.x,z).usable);
   z.reliable_projection=Eigen::MatrixXd::Zero(0,6); EXPECT_FALSE(Manager(c).evaluate(e.x,z).usable);
 }
-TEST(LidarManager, InflationAndProjectionCannotBypassRawGate) {
+TEST(LidarManager, ProjectedObservationUsesItsOwnReferenceAndPhysicalGate) {
   auto c=config(); c.enable_subspace=true; Manager m(c); auto z=good();
-  z.p_base.y()=3.; z.fitness=5.;
+  z.p_base.x()=3.; z.fitness=5.;
   Eigen::MatrixXd A=Eigen::MatrixXd::Zero(1,6); A(0,0)=1.; z.reliable_projection=A;
   auto e=estimate(); const auto before=e; Manager::State s;
   auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
-  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"REFERENCE_GATE"); EXPECT_GT(u.raw_nis,22.457744);
-  EXPECT_DOUBLE_EQ(u.nis,0.); EXPECT_TRUE(e.P.isApprox(before.P,0.));
-  z.p_base.y()=6.; u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_FALSE(u.accepted); EXPECT_EQ(u.reason,"REFERENCE_GATE"); EXPECT_GT(u.raw_nis,10.827566);
+  EXPECT_GT(u.nis,10.827566); EXPECT_TRUE(e.P.isApprox(before.P,0.));
+  z.p_base.x()=0.; z.p_base.y()=6.;
+  u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_TRUE(u.accepted); // y was excluded by this one-dimensional selector
+  z.p_base.x()=6.; u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
   EXPECT_EQ(u.reason,"PHYSICAL_GATE");
 }
 TEST(LidarManager, LargeInnovationRequestsRecoveryWithoutInvalidatingMatcher) {
