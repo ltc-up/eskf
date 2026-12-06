@@ -58,6 +58,7 @@ ament_auto_add_library(${PROJECT_NAME} SHARED
   src/ndt_component_node.cpp
   src/local_map_manager.cpp
   src/runtime_profiling.cpp
+  src/research_snapshot_capture.cpp
 )
 
 target_compile_options(${PROJECT_NAME}

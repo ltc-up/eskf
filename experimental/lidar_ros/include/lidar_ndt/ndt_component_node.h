@@ -34,6 +34,7 @@
 
 #include "lidar_ndt/ndt_process.h"
 #include "lidar_ndt/runtime_profiling.h"
+#include "lidar_ndt/research_snapshot_capture.h"
 
 namespace a2rl_lidar_ndt
 {
@@ -157,6 +158,7 @@ private:
   {
     bool preprocessing_ok = false;
     bool registration_called = false;
+    bool measurement_valid = false;
     std::size_t raw_points = 0, source_points = 0;
     double preprocess_ms = 0.0, matching_ms = 0.0;
     Eigen::Isometry3f ndt_pose = Eigen::Isometry3f::Identity();
@@ -169,7 +171,7 @@ private:
   void matchThreadFunc();
   bool prepareFrameContext(FrameContext & context);
   FrameComputeResult executeFrame(const FrameContext & context);
-  void finalizeFrame(const FrameContext & context, const FrameComputeResult & result);
+  void finalizeFrame(const FrameContext & context, FrameComputeResult & result);
 
   // Dispatcher-only history; never reset by frame-worker destruction.
   std::int64_t previous_stamp_ns_ = 0;
@@ -281,6 +283,7 @@ private:
 
   LatestLidarMailbox lidar_mailbox_;
   RuntimeProfilingWriter runtime_profiling_;
+  ResearchSnapshotCapture research_snapshot_capture_;
   bool enable_profiling_ = false;
   bool pcl_fit_fallback_warning_emitted_ = false;
 

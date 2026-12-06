@@ -62,6 +62,13 @@ NDTComponent::NDTComponent(const rclcpp::NodeOptions & options)
   if (yaml_config["enable_profiling"]) {
     enable_profiling_ = yaml_config["enable_profiling"].as<bool>();
   }
+  const bool capture_enabled = declare_parameter<bool>("research_capture_enabled", false);
+  const auto capture_directory = declare_parameter<std::string>("research_capture_directory", "");
+  const auto capture_translation_m = declare_parameter<double>("research_capture_translation_m", 1.0);
+  const auto capture_rotation_rad = declare_parameter<double>(
+    "research_capture_rotation_rad", 0.05235987755982989);
+  const auto capture_pretrigger_s = declare_parameter<double>("research_capture_pretrigger_s", 10.0);
+  const auto capture_posttrigger_s = declare_parameter<double>("research_capture_posttrigger_s", 5.0);
 
   // --- NDT line-search configuration ---
   try {
@@ -262,6 +269,9 @@ NDTComponent::NDTComponent(const rclcpp::NodeOptions & options)
   }
   offline_map_manager_->start();
   runtime_profiling_.start(env_log_path, enable_profiling_);
+  research_snapshot_capture_.start(
+    capture_enabled, capture_directory, capture_translation_m, capture_rotation_rad,
+    capture_pretrigger_s, capture_posttrigger_s);
   printColor(GREEN, "LocalMapManager started.", log_path);
 
   // 启动双线程
@@ -580,6 +590,7 @@ NDTComponent::~NDTComponent()
     offline_map_manager_->stop();
   }
   runtime_profiling_.stop();
+  research_snapshot_capture_.stop();
   printColor(WHITE, "NDTComponent destroyed.", log_path);
 }
 
@@ -886,7 +897,7 @@ NDTComponent::FrameComputeResult NDTComponent::executeFrame(const FrameContext &
 }
 
 void NDTComponent::finalizeFrame(
-  const FrameContext & context, const FrameComputeResult & result)
+  const FrameContext & context, FrameComputeResult & result)
 {
   if (!result.preprocessing_ok) {
     if (result.preprocess_error) {printColor(RED, result.preprocess_error, log_path);}
@@ -947,6 +958,7 @@ void NDTComponent::finalizeFrame(
       output_covariance = policy.output_covariance;
     }
   }
+  result.measurement_valid = measurement_valid;
 
   const float ndt_fitness_score = result.fitness;
   const float ndt_probability = result.probability;
@@ -1190,6 +1202,23 @@ void NDTComponent::matchThreadFunc()
       continue;
     }
     finalizeFrame(context, result);
+    if (research_snapshot_capture_.enabled()) {
+      ResearchSnapshotCapture::Frame capture_frame;
+      capture_frame.scan = std::move(context.lidar_msg);
+      capture_frame.map = context.snapshot;
+      capture_frame.active_region = context.active_region;
+      capture_frame.seed = context.seed_transform;
+      capture_frame.matched_pose = result.ndt_pose;
+      capture_frame.frame_id = context.frame_id;
+      capture_frame.stamp_ns = context.stamp.nanoseconds();
+      capture_frame.seed_stamp_ns = static_cast<std::int64_t>(context.seed.sensor_time * 1.0e9);
+      capture_frame.valid = result.measurement_valid;
+      capture_frame.converged = result.registration.converged;
+      const auto correction = context.seed_transform.inverse() * result.ndt_pose;
+      capture_frame.translation_correction_m = correction.translation().norm();
+      capture_frame.rotation_correction_rad = Eigen::AngleAxisf(correction.rotation()).angle();
+      research_snapshot_capture_.offer(std::move(capture_frame));
+    }
   }
 }
 
