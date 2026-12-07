@@ -116,6 +116,7 @@ void EskfNode::declareParameters()
   declare_parameter("output.mode", std::string("A"));
   declare_parameter("output.formal_100hz", false);
   declare_parameter("research.event_trace_path", std::string(""));
+  declare_parameter("research.export_lidar_matrices", false);
   declare_parameter("research.state_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
   declare_parameter("research.event_trace_end_ns", int64_t{0});
@@ -215,6 +216,7 @@ void EskfNode::configureCore()
   lc.position_in_body=get_parameter("lidar.position_in_body").as_bool();
   lc.enable_subspace=get_parameter("lidar.enable_subspace").as_bool();
   lc.enable_direction_weights=get_parameter("lidar.enable_direction_weights").as_bool();
+  lc.capture_update_matrices=get_parameter("research.export_lidar_matrices").as_bool();
   lc.fixed_reference_gate=get_parameter("lidar.fixed_reference_gate").as_bool();
   lc.fitness_backend=get_parameter("lidar.fitness_backend").as_string();
   lc.fitness_good_max=get_parameter("lidar.fitness_good_max_m2").as_double();
@@ -910,6 +912,11 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       matrix("base_R",u.base_measurement_covariance); matrix("update_R",u.measurement_covariance);
       matrix("reference_R",u.gate_measurement_covariance); matrix("projection",u.reliable_projection);
       matrix("raw_innovation",u.raw_innovation); matrix("kalman_gain",u.kalman_gain);
+      if (u.prior_state_covariance.size()!=0) {
+        matrix("prior_state_covariance",u.prior_state_covariance);
+        matrix("observation_jacobian",u.observation_jacobian);
+        matrix("innovation_covariance",u.innovation_covariance);
+      }
       matrix("header_joseph_dp_map",u.position_correction);
       matrix("header_joseph_dp_body",u.body_position_correction);
       put("frontier_before_ns",std::to_string(completed.frontier_before_ns));

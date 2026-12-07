@@ -37,6 +37,10 @@ UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
   // Factor once, then reuse the solve for the NIS gate and Kalman gain.
   out.innovation = o.residual;
   out.nis_limit = o.nis_limit;
+  if (o.capture_update_matrices) {
+    out.prior_state_covariance = e.P;
+    out.observation_jacobian = o.H;
+  }
   out.measurement_covariance = o.R;
   out.projected_state_covariance = o.H * e.P * o.H.transpose();
   const Eigen::MatrixXd S = out.projected_state_covariance + o.R;

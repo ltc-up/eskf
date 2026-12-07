@@ -22,6 +22,8 @@ struct LinearizedObservation
   std::string source;
   /// Maximum normalized innovation squared; zero disables this gate.
   double nis_limit = 0.;
+  /// Enable expensive prior/H/S capture for offline research diagnostics only.
+  bool capture_update_matrices = false;
 };
 
 /** @brief Joseph update outcome, including NIS when its solve is valid. */
@@ -43,6 +45,8 @@ struct UpdateResult
   double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;
+  /// Populated only when LinearizedObservation::capture_update_matrices is true.
+  Eigen::MatrixXd prior_state_covariance, observation_jacobian;
   /// R used for raw physical NIS where candidate gate and update R differ.
   Eigen::MatrixXd gate_measurement_covariance;
   Eigen::MatrixXd innovation_covariance;

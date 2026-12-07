@@ -76,6 +76,15 @@ if(BUILD_GICP_EXPERIMENTS)
   target_sources(${PROJECT_NAME} PRIVATE src/experimental_registration.cpp)
   target_link_libraries(${PROJECT_NAME} eskf_lidar::eskf_lidar_experimental)
   target_compile_definitions(${PROJECT_NAME} PUBLIC LIDAR_GICP_EXPERIMENTS)
+
+  # Offline fixed Scan/ROI/Seed research harness. Kept out of normal builds.
+  ament_auto_add_executable(fixed_frontend_compare
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../research/i10p5/fixed_frontend_compare.cpp
+  )
+  target_link_libraries(fixed_frontend_compare ${PROJECT_NAME})
+  find_package(fmt REQUIRED)
+  find_package(param_management_cpp REQUIRED)
+  target_link_libraries(fixed_frontend_compare fmt::fmt param_management_cpp::param_management_cpp)
 endif()
 
 # ============================================================

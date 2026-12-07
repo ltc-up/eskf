@@ -23,6 +23,7 @@ public:
     double soft_nis_threshold = 22.457744;
     double maximum_xy_variance = 0.25;
     bool position_in_body = false, enable_subspace = false, enable_direction_weights = false;
+    bool capture_update_matrices = false; // offline diagnostics only; disabled by default
     bool fixed_reference_gate = true;
     // Fitness MSE m^2 (lower better), disabled until a backend is selected.
     std::string fitness_backend;

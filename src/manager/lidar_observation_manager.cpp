@@ -141,6 +141,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   auto full = model.linearize(estimate.x,z);
   full.R = d.R;
   full.nis_limit = gates[6];
+  full.capture_update_matrices = config_.capture_update_matrices;
   auto finish = [&]() {
     out.quality=name(d.quality); out.quality_reason=d.reason; out.fusion_state=name(s.phase);
     out.recovery_requested=s.recovery_requested; out.raw_innovation=full.residual;

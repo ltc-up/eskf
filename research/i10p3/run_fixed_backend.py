@@ -35,12 +35,16 @@ def main():
     parser.add_argument('--static-start-s', type=float, default=280.)
     parser.add_argument('--static-end-s', type=float, default=450.)
     parser.add_argument('--no-event-trace', action='store_true')
+    parser.add_argument('--export-lidar-matrices', action='store_true',
+                        help='export prior P, H and S in each LiDAR observation diagnostic')
     parser.add_argument('--archive', type=Path, default=DEFAULT_ARCHIVE)
     parser.add_argument('--overlay', type=Path)
+    parser.add_argument('--source', type=Path, help='override the default recorded MCAP input directory')
     parser.add_argument('--attitude-stddev-deg', type=float, nargs=3, metavar=('ROLL','PITCH','YAW'))
     parser.add_argument('--config', type=Path, default=ROOT / 'research/i10p2/config/eskf_calibrated_fixed.yaml')
     args = parser.parse_args()
-    source = SOURCE / RUNS[args.group] / 'ros_outputs/loop8_first_lap'
+    source = (args.source.resolve() if args.source else
+              SOURCE / RUNS[args.group] / 'ros_outputs/loop8_first_lap')
     archive = args.archive.resolve()
     overlay = args.overlay.resolve() if args.overlay else archive / 'install/eskf_localizer'
     if not (source / 'metadata.yaml').is_file() or not overlay.is_dir():
@@ -66,6 +70,7 @@ def main():
     params['research.static_lidar_start_ns'] = 1791995938856317251 + int(args.static_start_s * 1e9)
     params['research.static_lidar_end_ns'] = 1791995938856317251 + int(args.static_end_s * 1e9)
     params['research.state_trace_path'] = str(run / 'state_trace.csv')
+    params['research.export_lidar_matrices'] = args.export_lidar_matrices
     if args.ablation in ('attitude_only', 'xyz_yaw'):
         params['lidar']['enable_subspace'] = True
     (run / 'eskf_config.yaml').write_text(yaml.safe_dump(cfg, sort_keys=False))
@@ -75,7 +80,8 @@ def main():
     manifest = {'group': args.group, 'source_mcap': str(source),
                 'source_git_head': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
                 'overlay': str(overlay), 'config': str(args.config),
-                'rate': args.rate, 'event_trace': not args.no_event_trace, 'ablation': args.ablation,
+                'rate': args.rate, 'event_trace': not args.no_event_trace,
+                'export_lidar_matrices': args.export_lidar_matrices, 'ablation': args.ablation,
                 'static_window_s': [args.static_start_s, args.static_end_s],
                 'source_log_start_ns': start_ns, 'source_log_end_ns': end_ns,
                 'input_topics': INPUTS, 'output_topics': OUTPUTS,

@@ -403,6 +403,24 @@ TEST(LidarManager, MissingQualityCannotBypassConfiguredGoodRecoveryConfirmation)
   EXPECT_FALSE(s.awaiting_good_recovery);
 }
 
+
+TEST(LidarManager, OptionalPriorJacobianAndInnovationCovarianceCaptureIsExact)
+{
+  auto c=config(); c.mode=Manager::Mode::CalibratedFixed; c.capture_update_matrices=true;
+  Manager m(c); auto e=estimate(); const auto prior=e; auto z=good(); Manager::State state;
+  const auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),state);
+  ASSERT_TRUE(u.accepted);
+  ASSERT_EQ(u.prior_state_covariance.rows(),15); ASSERT_EQ(u.prior_state_covariance.cols(),15);
+  ASSERT_EQ(u.observation_jacobian.rows(),6); ASSERT_EQ(u.observation_jacobian.cols(),15);
+  EXPECT_TRUE(u.prior_state_covariance.isApprox(prior.P,0.));
+  EXPECT_TRUE(u.innovation_covariance.isApprox(
+      u.observation_jacobian*prior.P*u.observation_jacobian.transpose()+u.measurement_covariance,1e-12));
+  c.capture_update_matrices=false; Manager default_manager(c); auto default_e=prior; Manager::State default_state;
+  const auto default_u=default_manager.update(default_e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),default_state);
+  ASSERT_TRUE(default_u.accepted); EXPECT_EQ(default_u.prior_state_covariance.size(),0);
+  EXPECT_EQ(default_u.observation_jacobian.size(),0);
+}
+
 TEST(LidarManager, LegacyPhysicalRejectionStillReportsUnmodifiedInnovation)
 {
   auto initial=estimate(); ImuSample held; held.stamp_ns=initial.x.stamp_ns; held.force.z()=9.81;

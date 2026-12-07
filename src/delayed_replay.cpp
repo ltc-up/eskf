@@ -136,6 +136,7 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       return true;
     }
     o = lidar_.linearize(s.estimate.x, *p);
+    o.capture_update_matrices = lidar_manager_.config().capture_update_matrices;
     if (!lidar_.physicalGate(s.estimate.x, *p)) {
       if (update) {
         UpdateResult raw;
@@ -146,6 +147,9 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
         raw.gate_measurement_covariance=o.R; raw.nis_limit=o.nis_limit;
         raw.projected_state_covariance=o.H*s.estimate.P*o.H.transpose();
         raw.innovation_covariance=raw.projected_state_covariance+o.R;
+        if (o.capture_update_matrices) {
+          raw.prior_state_covariance=s.estimate.P; raw.observation_jacobian=o.H;
+        }
         raw.nis=raw.raw_nis=o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
         raw.reliable_projection=Eigen::Matrix<double,6,6>::Identity();
         raw.observation_dimension=6;
