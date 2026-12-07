@@ -3,6 +3,7 @@
 
 #include <Eigen/Geometry>
 #include <pcl/io/pcd_io.h>
+#include <pcl/filters/voxel_grid.h>
 
 #include <cmath>
 #include <fstream>
@@ -69,6 +70,35 @@ int main(int argc, char ** argv)
     std::cerr << "stage: construct matcher\n";
     a2rl_lidar_ndt::NDTProcess process;
     std::cerr << "constructed NDTProcess backend=" << process.selectedBackendName() << '\n';
+    // CUDA-NDT owns one persistent *global* target. The ROI PCD in each row is
+    // only a snapshot for provenance/point-count checks; passing it to
+    // initializeGlobalTarget() rebuilds the persistent CUDA map and is not the
+    // online component's contract. Match the production initialization path:
+    // load the configured global map, voxelize it once, then select each row's
+    // active region through ndtMatchWithTarget().
+    const std::string map_path = a2rl_lidar_ndt::yaml_config["pcd_path"].as<std::string>();
+    const double leaf_size = a2rl_lidar_ndt::yaml_config["leaf_size"].as<double>();
+    auto global_map = std::make_shared<a2rl_lidar_ndt::RegistrationPointCloud>();
+    std::cerr << "stage: load global map " << map_path << '\n';
+    if (pcl::io::loadPCDFile<a2rl_lidar_ndt::LidarPointType>(map_path, *global_map) < 0 ||
+      global_map->empty())
+    {
+      throw std::runtime_error("failed to load configured global map");
+    }
+    std::cerr << "loaded global points=" << global_map->size() << '\n';
+    if (leaf_size > 1e-6) {
+      pcl::VoxelGrid<a2rl_lidar_ndt::LidarPointType> voxel_filter;
+      voxel_filter.setLeafSize(leaf_size, leaf_size, leaf_size);
+      voxel_filter.setInputCloud(global_map);
+      auto downsampled = std::make_shared<a2rl_lidar_ndt::RegistrationPointCloud>();
+      voxel_filter.filter(*downsampled);
+      global_map = std::move(downsampled);
+    }
+    std::cerr << "global target points after production voxel filter=" << global_map->size() << '\n';
+    if (!process.initializeGlobalTarget(global_map)) {
+      throw std::runtime_error("failed to initialize persistent global target");
+    }
+    std::cerr << "initialized persistent global target once\n";
     std::ifstream in(argv[1]);
     std::string line;
     if (!std::getline(in, line)) {throw std::runtime_error("empty inputs CSV");}
@@ -102,8 +132,9 @@ int main(int argc, char ** argv)
       auto source = process.preprocessPointCloud(raw);
       std::cerr << "preprocessed points=" << (source ? source->size() : 0) << '\n';
       if (!source || source->empty()) {throw std::runtime_error("preprocessing failed for frame " + r.at("physical_frame_id"));}
-      process.initializeGlobalTarget(target);
-      std::cerr << "initialized target points=" << target->size() << '\n';
+      // The row target is the exact captured ROI and is passed for the same
+      // minimum-size checks as production; CUDA matching itself uses the
+      // persistent global target plus this row's active-region metadata.
       const float qx=d(r,"seed_qx"), qy=d(r,"seed_qy"), qz=d(r,"seed_qz"), qw=d(r,"seed_qw");
       Eigen::Quaternionf q(qw,qx,qy,qz);
       if (!q.coeffs().allFinite() || q.norm() < 1e-6F) {
