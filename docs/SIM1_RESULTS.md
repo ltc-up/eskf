@@ -43,7 +43,7 @@ The ESKF run recorded 4,597 NDT-OMP frames; all were marked valid, successful, c
 | P50 / P95 / P99 (ms) | 7.46 / 37.33 / 53.83 | 5.75 / 26.61 / 39.52 |
 | Maximum (ms) | 84.04 | 53.14 |
 
-The 50 ms limit is the nominal 20 Hz period; these alignment-time tails exceed it at P99 in both runs (and EKF maximum), although no input queue drops were recorded. The recorded processing interval has a roughly 100 ms median, as expected for this 10 Hz simulator LiDAR. This does not establish timing for real-car 20 Hz operation. Both runs were single trials and share a host; runtime differences are descriptive.
+The nominal 20 Hz period is 50 ms. ESKF alignment P99 (39.52 ms) is below that period; production EKF alignment P99 (53.83 ms) is above it. Both maximum alignment times exceed 50 ms (53.14 ms ESKF; 84.04 ms EKF), although no input queue drops were recorded. These are alignment calculations under the 10 Hz simulator input, not complete localization end-to-end latency and not evidence of real-car 20 Hz timing. The recorded processing interval has a roughly 100 ms median, as expected for this simulator LiDAR. Both runs were single trials and share a host; runtime differences are descriptive and cannot be attributed to the back end alone.
 
 ## Conclusion and evidence limits
 
