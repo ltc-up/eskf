@@ -255,7 +255,8 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
   if (!init_.ready()) return report;
   const FrontierSnapshot trace_before = event_trace_enabled_ ? captureTraceBefore() : FrontierSnapshot{};
   const auto started = std::chrono::steady_clock::now();
-  const auto result = replay_.ingest(event);
+  ObservationUpdateTrace header_update;
+  const auto result = replay_.ingest(event, source == "LIDAR" ? &header_update : nullptr);
   report.max_replay_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - started).count();
   if (source != "IMU" &&
@@ -287,7 +288,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
   }
   report.accepted = result.accepted;
   complete(report, event, source, result,
-           event_trace_enabled_ ? &trace_before : nullptr);
+           event_trace_enabled_ ? &trace_before : nullptr, &header_update);
   report.pending_count = pending_observations_.size();
   return report;
 }
@@ -490,7 +491,9 @@ void StateEstimator::retryPending(Submission& report)
                               kPendingRetryBudget)) break;
     const FrontierSnapshot trace_before = event_trace_enabled_ ? captureTraceBefore() : FrontierSnapshot{};
     const auto started = std::chrono::steady_clock::now();
-    const auto result = replay_.ingest(it->event);
+    ObservationUpdateTrace header_update;
+    const auto result = replay_.ingest(it->event,
+        it->source == "LIDAR" ? &header_update : nullptr);
     ++retry_count;
     report.max_replay_ms = std::max(report.max_replay_ms,
         std::chrono::duration<double, std::milli>(
@@ -501,7 +504,7 @@ void StateEstimator::retryPending(Submission& report)
       continue;
     }
     complete(report, it->event, it->source, result,
-             event_trace_enabled_ ? &trace_before : nullptr);
+             event_trace_enabled_ ? &trace_before : nullptr, &header_update);
     it = pending_observations_.erase(it);
   }
 }
@@ -605,10 +608,12 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
 
 void StateEstimator::complete(Submission& report, const SensorEvent& event,
                               const std::string& source, const ReplayResult& result,
-                              const FrontierSnapshot* frontier_before)
+                              const FrontierSnapshot* frontier_before,
+                              const ObservationUpdateTrace* header_update)
 {
   if (!result.revised_decisions.empty()) reconcileRevisions(result.revised_decisions);
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
+  if (header_update && header_update->available) completed.header_update = *header_update;
   if (frontier_before) {
     completed.has_trace_before = true;
     completed.frontier_before_ns = frontier_before->stamp_ns;

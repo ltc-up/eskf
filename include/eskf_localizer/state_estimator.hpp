@@ -75,6 +75,7 @@ public:
     Eigen::Vector3d p_before = Eigen::Vector3d::Zero();
     Eigen::Vector3d v_before = Eigen::Vector3d::Zero();
     Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
+    std::optional<ObservationUpdateTrace> header_update;
   };
   struct Submission {
     bool accepted = false;
@@ -150,6 +151,9 @@ public:
   };
   double wheelSpeedAt(int64_t stamp_ns) const {
     return velocity_input_.wheelSpeedAt(stamp_ns);
+  }
+  void setReliabilityFirstLowSpeed(bool enabled) {
+    velocity_input_.setReliabilityFirstLowSpeed(enabled);
   }
   VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
   VelocityReports processWheel(const WheelVelocityMeasurement& sample, bool native_wheel);
@@ -276,7 +280,8 @@ private:
       int64_t active_elapsed_ns, double planner_traj, double planner_s) const;
   void complete(Submission& report, const SensorEvent& event,
                 const std::string& source, const ReplayResult& result,
-                const FrontierSnapshot* frontier_before = nullptr);
+                const FrontierSnapshot* frontier_before = nullptr,
+                const ObservationUpdateTrace* header_update = nullptr);
   FrontierSnapshot captureTraceBefore() const;
   bool event_trace_enabled_ = false;
 };

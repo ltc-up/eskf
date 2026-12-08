@@ -163,6 +163,7 @@ private:
 
   /// Latest EAV26 steering value used by wheel conversion, radians.
   double steering_rad_ = 0.0;
+  std::array<double, 2> kistler_axis_variance_m2s2_{{0.26, 0.26}};
   /// Selects the legacy EAV25-derived Twist input instead of the native EAV26 subscription.
   std::atomic_bool use_legacy_wheel_twist_{false};
 
@@ -188,6 +189,8 @@ private:
   /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
   int64_t last_candidate_pose_epoch_ns_ = 0;
   std::ofstream event_trace_file_;
+  std::ofstream kistler_gain_file_;
+  std::ofstream lidar_header_yaw_file_;
   int64_t event_trace_start_ns_ = 0;
   int64_t event_trace_end_ns_ = 0;
   /// I10-P3 research-only full-state snapshot trace; empty disables it.

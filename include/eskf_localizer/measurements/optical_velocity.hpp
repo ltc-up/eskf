@@ -1,5 +1,7 @@
 #pragma once
 
+#include <limits>
+
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
 
 namespace eskf_localizer {
@@ -10,6 +12,9 @@ struct OpticalVelocityMeasurement
   Eigen::Vector2d xy = Eigen::Vector2d::Zero();
   /// Frozen G2 per-axis variance, (m/s)^2.
   double variance = 0.26;
+  /// Optional independent axis variances; defaults preserve the historical R.
+  double variance_x = std::numeric_limits<double>::quiet_NaN();
+  double variance_y = std::numeric_limits<double>::quiet_NaN();
   /// Set only after adapter status, timestamp and field checks pass.
   bool status_good = false;
   /// Allows distinct x-only and y-only events at the same Header stamp.

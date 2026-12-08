@@ -11,6 +11,25 @@
 #include "../research/i6_9c_loop10/i8a_periodic_fusion/converter_speed_filter.hpp"
 
 using namespace eskf_localizer;
+TEST(OpticalVelocity, IndependentAxisVariancePreservesAxisOnYOnlyEvent)
+{
+  OpticalVelocityObservation model(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  EskfState x;
+  OpticalVelocityMeasurement z;
+  z.status_good = true;
+  z.variance = .26;
+  z.variance_x = .13;
+  z.variance_y = .52;
+  auto both = model.linearize(x, Eigen::Vector3d::Zero(), z);
+  ASSERT_EQ(both.R.rows(), 2);
+  EXPECT_DOUBLE_EQ(both.R(0, 0), .13);
+  EXPECT_DOUBLE_EQ(both.R(1, 1), .52);
+  z.use_x = false;
+  auto lateral = model.linearize(x, Eigen::Vector3d::Zero(), z);
+  ASSERT_EQ(lateral.R.rows(), 1);
+  EXPECT_DOUBLE_EQ(lateral.R(0, 0), .52);
+}
+
 TEST(Replay, RejectedVelocityDoesNotRollbackExternalPrefilter)
 {
   Estimate e;
@@ -621,6 +640,25 @@ TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
   manager.reset();
   EXPECT_EQ(manager.lastWheelStamp(), 0LL);
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 200000000LL, true, true).events.empty());
+}
+TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
+{
+  VelocityInputManager manager;
+  manager.setReliabilityFirstLowSpeed(true);
+  OpticalVelocityMeasurement optical;
+  optical.stamp_ns = 1000000000LL;
+  optical.xy = Eigen::Vector2d(0.4, 0.1);
+  const auto selected = manager.ingestOptical(optical);
+  ASSERT_EQ(selected.events.size(), 1U);
+  const auto& both = std::get<OpticalVelocityMeasurement>(selected.events.front());
+  EXPECT_TRUE(both.use_x);
+  EXPECT_TRUE(both.use_y);
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = optical.stamp_ns + 10000000LL;
+  wheel.speed_m_s = 0.5;
+  const auto fallback = manager.ingestWheel(wheel, true, true);
+  EXPECT_TRUE(fallback.wheel_suppressed_by_kistler);
+  EXPECT_TRUE(fallback.events.empty());
 }
 TEST(Measurements, IndependentJacobians)
 {

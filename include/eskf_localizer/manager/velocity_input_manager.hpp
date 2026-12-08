@@ -26,6 +26,8 @@ class VelocityInputManager
 public:
   static constexpr int64_t kWindowNs = 100000000LL;
   static constexpr double kKistlerLowSpeedMps = 1.0;
+  /// Research option: a checked, actually fused Kistler sample may supply vx below 1 m/s.
+  void setReliabilityFirstLowSpeed(bool enabled) { reliability_first_low_speed_ = enabled; }
 
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
@@ -41,6 +43,7 @@ public:
   double lastWheelSpeed() const { return last_wheel_speed_m_s_; }
 
 private:
+  bool reliability_first_low_speed_ = false;
   int64_t last_kistler_ns_ = 0;
   int64_t last_wheel_ns_ = 0;
   int64_t last_wheel_selected_ns_ = 0;

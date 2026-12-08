@@ -63,6 +63,10 @@ void EskfNode::declareParameters()
   declare_parameter("topics.vectornav_imu", std::string("/vectornav/raw/imu"));
   declare_parameter("topics.kistler", std::string("/sensor/kistler/measurement"));
   declare_parameter("topics.kistler_status", std::string("/sensor/kistler/status"));
+  declare_parameter("kistler.axis_variance_m2s2", std::vector<double>{0.26, 0.26});
+  declare_parameter("kistler.reliability_first_low_speed", false);
+  declare_parameter("research.kistler_gain_path", std::string(""));
+  declare_parameter("research.lidar_header_yaw_path", std::string(""));
   declare_parameter("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_parameter("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_parameter("topics.legacy_wheel_source",
@@ -189,6 +193,15 @@ void EskfNode::configureCore()
   estimator_ = std::make_unique<StateEstimator>(
       imu_config, ImuNoise{}, imu_in_base_, antenna.translation() - imu.translation(),
       optical.translation() - imu.translation(), optical.rotation());
+  estimator_->setReliabilityFirstLowSpeed(
+      get_parameter("kistler.reliability_first_low_speed").as_bool());
+  const auto kistler_variance = get_parameter("kistler.axis_variance_m2s2").as_double_array();
+  if (kistler_variance.size() != 2 || !std::isfinite(kistler_variance[0]) ||
+      !std::isfinite(kistler_variance[1]) || kistler_variance[0] <= 0. ||
+      kistler_variance[1] <= 0.) {
+    throw std::invalid_argument("kistler.axis_variance_m2s2 requires two positive finite values");
+  }
+  kistler_axis_variance_m2s2_ = {kistler_variance[0], kistler_variance[1]};
   LidarObservationManager::Config lc;
   const auto lidar_mode = get_parameter("lidar.mode").as_string();
   if (lidar_mode == "calibrated_fixed") lc.mode = LidarObservationManager::Mode::CalibratedFixed;
@@ -262,6 +275,18 @@ void EskfNode::configureCore()
         << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised,"
         << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions\n";
     estimator_->setEventTraceEnabled(true);
+  }
+  const auto gain_path = get_parameter("research.kistler_gain_path").as_string();
+  if (!gain_path.empty()) {
+    kistler_gain_file_.open(gain_path, std::ios::out | std::ios::trunc);
+    if (!kistler_gain_file_) throw std::runtime_error("cannot open research.kistler_gain_path");
+    kistler_gain_file_ << "stamp_ns,axis,accepted,innovation,R,K_px,K_py,K_vx,K_vy,K_yaw,K_bgz,nis\n";
+  }
+  const auto yaw_path = get_parameter("research.lidar_header_yaw_path").as_string();
+  if (!yaw_path.empty()) {
+    lidar_header_yaw_file_.open(yaw_path, std::ios::out | std::ios::trunc);
+    if (!lidar_header_yaw_file_) throw std::runtime_error("cannot open research.lidar_header_yaw_path");
+    lidar_header_yaw_file_ << "stamp_ns,observation_id,accepted,prior_yaw_rad,match_yaw_rad,posterior_yaw_rad,prior_bgz,posterior_bgz,innovation_yaw_rad,K_yaw_yaw,R_yaw_rad2,prior_x,prior_y,posterior_x,posterior_y\n";
   }
   const auto state_trace_path = get_parameter("research.state_trace_path").as_string();
   if (!state_trace_path.empty()) {
@@ -792,6 +817,43 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   const auto& event = completed.event;
   const auto& source = completed.source;
   const auto& result = completed.result;
+  if (lidar_header_yaw_file_ && source == "LIDAR" && completed.header_update) {
+    const auto& trace = *completed.header_update;
+    const auto* match = std::get_if<LidarPoseMeasurement>(&event.data);
+    const auto yaw_of = [](const Eigen::Matrix3d& R) {
+      return std::atan2(R(1, 0), R(0, 0));
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto& u = result.update;
+    lidar_header_yaw_file_ << std::setprecision(17) << event.stamp_ns << ','
+        << (match ? match->observation_id : 0) << ',' << (completed.fused ? 1 : 0) << ','
+        << yaw_of(trace.before.x.R) << ',' << (match ? yaw_of(match->R_base) : nan) << ','
+        << yaw_of(trace.after.x.R) << ',' << trace.before.x.bg.z() << ','
+        << trace.after.x.bg.z() << ','
+        << (u.innovation.size() > 5 ? u.innovation[5] : nan) << ','
+        << (u.kalman_gain.rows() > 8 && u.kalman_gain.cols() > 5 ? u.kalman_gain(8, 5) : nan)
+        << ',' << (u.measurement_covariance.rows() > 5 ? u.measurement_covariance(5, 5) : nan)
+        << ',' << trace.before.x.p.x() << ',' << trace.before.x.p.y() << ','
+        << trace.after.x.p.x() << ',' << trace.after.x.p.y() << '\n';
+  }
+  if (kistler_gain_file_) {
+    if (const auto* optical = std::get_if<OpticalVelocityMeasurement>(&event.data)) {
+      const auto& u = result.update;
+      const bool valid_gain = u.kalman_gain.rows() == 15;
+      for (int col = 0; col < static_cast<int>(optical->use_x) + static_cast<int>(optical->use_y); ++col) {
+        const int axis = optical->use_x ? col : 1;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        auto gain = [&](int row) { return valid_gain && col < u.kalman_gain.cols()
+            ? u.kalman_gain(row, col) : nan; };
+        kistler_gain_file_ << std::setprecision(17) << event.stamp_ns << ',' << axis << ','
+            << (completed.fused ? 1 : 0) << ','
+            << (col < u.innovation.size() ? u.innovation[col] : nan) << ','
+            << (col < u.measurement_covariance.rows() ? u.measurement_covariance(col, col) : nan)
+            << ',' << gain(0) << ',' << gain(1) << ',' << gain(3) << ',' << gain(4)
+            << ',' << gain(8) << ',' << gain(11) << ',' << u.nis << '\n';
+      }
+    }
+  }
   if (event_trace_file_ && completed.has_trace_before &&
       (event_trace_start_ns_ == 0 || event.stamp_ns >= event_trace_start_ns_) &&
       (event_trace_end_ns_ == 0 || event.stamp_ns <= event_trace_end_ns_)) {
@@ -1436,6 +1498,8 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
   const double wheel_speed = estimator_->wheelSpeedAt(stampNs(m->header.stamp));
   auto checked = velocity_adapter_.checkedOptical(*m, wheel_speed);
   auto z = checked.measurement;
+  z.variance_x = kistler_axis_variance_m2s2_[0];
+  z.variance_y = kistler_axis_variance_m2s2_[1];
   if (!z.status_good) {
     estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
     return;
