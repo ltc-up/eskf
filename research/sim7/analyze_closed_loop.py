@@ -68,8 +68,8 @@ def main():
     ap.add_argument("--end-s", type=float, default=None)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
-    if not (a.run / "COMPLETE").is_file():
-        raise SystemExit("run must have COMPLETE marker")
+    if not (a.run / "COMPLETE").is_file() or (a.run / "INVALID.txt").exists():
+        raise SystemExit("run must be complete and have no INVALID marker")
     gt = C.load_gt()
     state = C.load_state(a.run / "output")
     match = pose_rows(a.run, "/localization/ndt_pose",

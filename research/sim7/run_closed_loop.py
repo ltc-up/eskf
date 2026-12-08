@@ -65,7 +65,10 @@ def main():
     ap.add_argument("--tag", required=True)
     ap.add_argument("--duration", type=float, default=110.)
     ap.add_argument("--quality-reject", nargs=2, type=float, metavar=("START_S", "END_S"))
+    ap.add_argument("--bag", type=Path, default=DATA,
+                    help="raw input MCAP; defaults to the SIM-0 source bag")
     a = ap.parse_args()
+    bag = a.bag.resolve()
     run = OUT / a.tag
     if run.exists():
         raise RuntimeError(f"refuse overwrite {run}")
@@ -97,10 +100,13 @@ def main():
             for chunk in iter(lambda: stream.read(1 << 20), b""):
                 h.update(chunk)
         hashes[str(fp)] = h.hexdigest()
-    manifest = dict(matcher="ndt_omp", bag=str(DATA), map=str(MAP), hashes=hashes,
+    manifest = dict(matcher="ndt_omp", bag=str(bag), map=str(MAP), hashes=hashes,
                     init=init, raw_topics=RAW, record_topics=RECORD, duration=a.duration,
                     gt_online=False, quality_reject_window=a.quality_reject,
                     scan_inputs_recorded=True, roi_topic="not exposed by current frontend")
+    input_manifest = bag / "sim7_closed_loop_input.json"
+    if input_manifest.is_file():
+        manifest["input_fault_manifest"] = json.loads(input_manifest.read_text())
     (run / "manifest.json").write_text(json.dumps(manifest, indent=2))
     env = os.environ.copy()
     ndt_prefix = "/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp"
@@ -114,7 +120,7 @@ def main():
                   "/home/ltc/flyagle/auto-eagle/install/eskf_localizer/lib"]
     env["AMENT_PREFIX_PATH"] = ndt_prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
     env["LD_LIBRARY_PATH"] = ":".join(extra_libs + [env.get("LD_LIBRARY_PATH", "")])
-    domain = str(190 if a.quality_reject else 191)
+    domain = str(190 if a.quality_reject or bag != DATA.resolve() else 191)
     env.update(ROS_DOMAIN_ID=domain, ROS_AUTOMATIC_DISCOVERY_RANGE="LOCALHOST",
                RMW_IMPLEMENTATION="rmw_cyclonedds_cpp", ROS_HOME=str(run / "ros_home"),
                ROS_LOG_DIR=str(run / "ros_log"), GOMP_SPINCOUNT="100", OMP_NUM_THREADS="4")
@@ -162,7 +168,7 @@ def main():
         recorder = start("record", ["ros2", "bag", "record", "-s", "mcap", "-o", str(run / "output"),
                                      "--topics", *RECORD])
         time.sleep(3)
-        player = start("player", ["ros2", "bag", "play", str(DATA), "--rate", "1",
+        player = start("player", ["ros2", "bag", "play", str(bag), "--rate", "1",
                                    "--disable-keyboard-controls", "--playback-duration", str(a.duration),
                                    "--topics", *RAW])
         deadline = time.time() + 60
@@ -222,17 +228,21 @@ def main():
         if "/localization/lidar_match" not in topic_types:
             raise RuntimeError("invalid closed loop: no atomic LiDAR Match topic")
         reader.set_filter(rosbag2_py.StorageFilter(topics=["/localization/lidar_match"]))
-        match_types, match_valid = {}, 0
+        match_types, match_valid, first_match_header_ns = {}, 0, None
         while reader.has_next():
             _, raw, _ = reader.read_next()
             msg = deserialize_message(raw, get_message(topic_types["/localization/lidar_match"]))
             match_types[msg.backend] = match_types.get(msg.backend, 0) + 1
             match_valid += bool(msg.matcher_valid and msg.converged)
+            if first_match_header_ns is None:
+                h = msg.pose.header.stamp
+                first_match_header_ns = h.sec * 1_000_000_000 + h.nanosec
         if not match_types or set(match_types) != {"ndt_omp"} or match_valid == 0:
             raise RuntimeError(f"invalid NDT-OMP closure: backends={match_types}, "
                                f"matcher_valid_and_converged={match_valid}")
         (run / "match_backend_counts.json").write_text(json.dumps(
-            {"backend_counts": match_types, "matcher_valid_and_converged": match_valid}, indent=2))
+            {"backend_counts": match_types, "matcher_valid_and_converged": match_valid,
+             "first_match_header_ns": first_match_header_ns}, indent=2))
         (run / "COMPLETE").write_text("one player EOF; one initialization; NDT-OMP seed feedback\n")
     except Exception as exc:
         (run / "FAILED").write_text(f"{type(exc).__name__}: {exc}\n")
