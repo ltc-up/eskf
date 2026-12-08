@@ -15,3 +15,12 @@ These rules apply to every research phase in this repository.
 - Archive phase-specific experiment outputs under `/media/ltc/新加卷/autoeagle/<phase>/`; keep reusable source, configuration, tests, scripts, and concise phase conclusions in this repository.
 - Preserve existing user changes. Make local Git commits when requested by the phase; do not push automatically.
 - Record recurring environment, permission, and build issues together with reusable fixes in this file or the appropriate engineering document. Keep `AGENTS.md` limited to durable execution rules; put phase-specific methods, results, and decisions in the matching `RESULTS` document.
+
+## Build and test
+
+- After sourcing `/home/ltc/flyagle/auto-eagle/install/setup.bash`, the production
+  `install/eskf_localizer/lib/libeskf_core.so` precedes the local build on
+  `LD_LIBRARY_PATH` and shadows it at runtime. Export the active build directory
+  first, e.g. `export LD_LIBRARY_PATH="<build-dir>:$LD_LIBRARY_PATH"`, before running
+  any test or replay binary. Otherwise gtest binaries may report undefined symbols
+  or crash at random from an ABI-mismatched library, which is not a code defect.
