@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "eskf_localizer/measurements/lidar_pose.hpp"
 
 namespace eskf_localizer {
@@ -31,6 +32,26 @@ public:
     int64_t interruption_ns = 500000000;
     unsigned recovery_confirmations = 0; // no smoothing/delay in normal tracking
     unsigned rejected_good_request = 3;
+    // Multi-frame signed innovation consistency monitor (SIM-6B). Disabled by
+    // default; enabling it must be an explicit configuration decision.
+    struct InnovationMonitorConfig {
+      bool enable = false;
+      // Per-channel empirical normalisation (whitened innovation std from a
+      // normal calibration replay), body x,y,z,roll,pitch,yaw.
+      std::array<double, 6> normal_scale =
+          {0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870};
+      // Trigger: |z_i - z_{i-1}| > delta_threshold_i, or |z_i| > level_threshold_i.
+      // Thresholds are normalised z-score units calibrated on normal replay.
+      std::array<double, 6> delta_threshold = {8.0, 3.5, 10.5, 10.5, 9.0, 3.0};
+      std::array<double, 6> level_threshold = {8.0, 6.0, 14.0, 13.0, 9.5, 8.0};
+      double release_ratio = 0.5;   // release when statistic < release_ratio
+      unsigned release_frames = 3;
+      unsigned max_isolation_frames = 50;
+      unsigned settle_frames = 1;   // untested frames after a LiDAR gap
+      double action_scale = 25.;    // R multiplier while faulted (downweight)
+      bool isolate = false;         // true: reject instead of downweight
+    };
+    InnovationMonitorConfig monitor;
     void validate() const;
   };
   struct State {
@@ -39,6 +60,13 @@ public:
     Phase phase = Phase::Interrupted;
     bool recovery_requested = false;
     bool awaiting_good_recovery = true;
+    // Snapshotted with the estimate so DelayedReplay revisions reproduce the
+    // same monitor decisions.
+    std::array<double, 6> monitor_last{};
+    bool monitor_has_last = false;
+    bool monitor_faulted = false;
+    unsigned monitor_settle = 0, monitor_release = 0, monitor_isolated = 0;
+    int64_t monitor_stamp_ns = 0;
   };
   struct Decision {
     Quality quality = Quality::Degraded;

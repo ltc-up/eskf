@@ -28,7 +28,16 @@ void LidarObservationManager::Config::validate() const {
       !positive(fitness_good_max) || !positive(fitness_suspect_min) ||
       fitness_good_max >= fitness_suspect_min ||
       (!fitness_backend.empty() && fitness_backend != "cpu_ndt_omp" &&
-       fitness_backend != "cuda_ndt_pcl_fit" && fitness_backend != "gicp_mse"))
+       fitness_backend != "cuda_ndt_pcl_fit" && fitness_backend != "gicp_mse") ||
+      !(monitor.release_ratio > 0. && monitor.release_ratio < 1.) ||
+      monitor.release_frames == 0 || monitor.max_isolation_frames == 0 ||
+      !positive(monitor.action_scale) || monitor.action_scale < 1. ||
+      (std::any_of(monitor.normal_scale.begin(), monitor.normal_scale.end(),
+                   [](double s) { return !positive(s); })) ||
+      (std::any_of(monitor.delta_threshold.begin(), monitor.delta_threshold.end(),
+                   [](double s) { return !positive(s); })) ||
+      (std::any_of(monitor.level_threshold.begin(), monitor.level_threshold.end(),
+                   [](double s) { return !positive(s); })))
     throw std::invalid_argument("invalid lidar observation configuration");
 }
 LidarObservationManager::LidarObservationManager() : LidarObservationManager(Config{}) {}
@@ -142,6 +151,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   full.R = d.R;
   full.nis_limit = gates[6];
   full.capture_update_matrices = config_.capture_update_matrices;
+  bool monitor_isolate = false;
   auto finish = [&]() {
     out.quality=name(d.quality); out.quality_reason=d.reason; out.fusion_state=name(s.phase);
     out.recovery_requested=s.recovery_requested; out.raw_innovation=full.residual;
@@ -157,6 +167,97 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     s.phase=Phase::PendingRecovery; s.confirmations=0; s.awaiting_good_recovery=true;
     s.recovery_requested = d.quality==Quality::Suspect || s.recovery_requested;
     out.reason=d.reason; return finish();
+  }
+  // Per-channel whitened-innovation consistency test. A frame is anomalous
+  // when the innovation level |z| exceeds level_threshold, or when the frame
+  // increment |z_k - z_{k-1}| exceeds delta_threshold. Increments suppress the
+  // condition-dependent innovation means that made a CUSUM unusable here;
+  // levels hold a latch while a sustained bias keeps the innovation large.
+  // Gap boundaries and the frames right after them are untested.
+  if (config_.monitor.enable) {
+    const auto& mc = config_.monitor;
+    if (s.monitor_stamp_ns > 0 &&
+        z.stamp_ns - s.monitor_stamp_ns > config_.interruption_ns) {
+      s.monitor_has_last = false;
+      s.monitor_faulted = false;
+      s.monitor_settle = s.monitor_release = s.monitor_isolated = 0;
+    }
+    s.monitor_stamp_ns = z.stamp_ns;
+    if (full.residual.size() == 6 && full.H.rows() == 6) {
+      Eigen::Matrix<double,6,6> S =
+          full.H*estimate.P*full.H.transpose()+full.R;
+      Eigen::Matrix<double,6,6> B = Eigen::Matrix<double,6,6>::Identity();
+      B.topLeftCorner<3,3>() = estimate.x.R.transpose();
+      const Eigen::Matrix<double,6,6> Sb = B*S*B.transpose();
+      Eigen::LLT<Eigen::Matrix<double,6,6>> llt(Sb);
+      if (llt.info() == Eigen::Success) {
+        const Eigen::Matrix<double,6,1> nu =
+            llt.matrixL().solve(B*full.residual);
+        std::array<double, 6> zc{};
+        double stat = 0.;
+        for (int i=0;i<6;++i) {
+          zc[i] = nu[i]/mc.normal_scale[i];
+          stat = std::max(stat, std::abs(zc[i])/mc.level_threshold[i]);
+        }
+        // The first frame after start/gap and the settling frames are untested:
+        // a legitimate post-outage correction must never be isolated.
+        const bool tested = s.monitor_has_last && s.monitor_settle == 0;
+        if (tested) {
+          bool trigger = stat > 1.;
+          for (int i=0;i<6;++i) {
+            const double step = std::abs(zc[i] - s.monitor_last[i]);
+            stat = std::max(stat, step/mc.delta_threshold[i]);
+            trigger = trigger || step > mc.delta_threshold[i];
+          }
+          if (!s.monitor_faulted && trigger) {
+            s.monitor_faulted = true;
+            s.monitor_isolated = 0;
+            s.monitor_release = 0;
+          }
+          if (s.monitor_faulted) {
+            ++s.monitor_isolated;
+            if (stat < mc.release_ratio) ++s.monitor_release;
+            else s.monitor_release = 0;
+            if (s.monitor_release >= mc.release_frames ||
+                s.monitor_isolated >= mc.max_isolation_frames) {
+              s.monitor_faulted = false;
+              s.monitor_release = s.monitor_isolated = 0;
+            }
+          }
+        } else if (!s.monitor_has_last) {
+          s.monitor_settle = mc.settle_frames;
+        } else {
+          --s.monitor_settle;
+        }
+        s.monitor_last = zc;
+        s.monitor_has_last = true;
+        out.monitor_statistic = stat;
+      }
+    }
+    out.monitor_faulted = s.monitor_faulted;
+    if (s.monitor_faulted) {
+      d.quality = Quality::Degraded;
+      d.reason += "_INNOVATION_FAULT";
+      if (mc.isolate) {
+        monitor_isolate = true;
+      } else {
+        d.R *= mc.action_scale;
+        full.R = d.R;
+      }
+    }
+  }
+  if (monitor_isolate) {
+    s.phase = Phase::Degraded;
+    out.reason = "INNOVATION_MONITOR_ISOLATION";
+    out.raw_innovation = full.residual;
+    out.measurement_covariance = d.projection*d.R*d.projection.transpose();
+    out.nis = std::numeric_limits<double>::quiet_NaN();
+    finish();
+    out.observation_dimension = 0;
+    out.quality = name(Quality::Degraded);
+    out.quality_reason = d.reason;
+    out.fusion_state = name(Phase::Degraded);
+    return out;
   }
   if (config_.fixed_reference_gate) {
     auto reference=full;
@@ -270,7 +371,10 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   const double raw_model_nis=out.raw_model_nis;
   const double inflation_multiplier=out.inflation_multiplier;
   const bool robust_applied=out.robust_applied;
+  const double monitor_statistic=out.monitor_statistic;
+  const bool monitor_faulted=out.monitor_faulted;
   out=josephUpdate(estimate,projected);
+  out.monitor_statistic=monitor_statistic; out.monitor_faulted=monitor_faulted;
   out.raw_nis=reference_nis; out.gate_measurement_covariance=reference_R;
   out.full_reference_nis=full_reference_nis; out.full_physical_gate_pass=full_physical_gate_pass;
   out.raw_model_nis=raw_model_nis;

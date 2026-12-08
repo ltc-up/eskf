@@ -61,6 +61,9 @@ struct UpdateResult
   Eigen::MatrixXd base_measurement_covariance, input_measurement_covariance;
   Eigen::MatrixXd reliable_projection;
   Eigen::Vector3d body_position_correction = Eigen::Vector3d::Zero();
+  /// Multi-frame innovation monitor diagnostics (NaN/0 when disabled).
+  double monitor_statistic = std::numeric_limits<double>::quiet_NaN();
+  bool monitor_faulted = false;
 };
 
 /**

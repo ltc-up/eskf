@@ -433,3 +433,73 @@ TEST(LidarManager, LegacyPhysicalRejectionStillReportsUnmodifiedInnovation)
   EXPECT_TRUE(std::isfinite(result.update.nis)); EXPECT_DOUBLE_EQ(result.update.measurement_covariance(0,0),.25);
   EXPECT_DOUBLE_EQ(replay.current().x.p.x(),0.);
 }
+
+TEST(LidarManager, InnovationMonitorDisabledByDefaultAndReportsNoStatistic)
+{
+  Manager m(config()); Manager::State s; auto e=estimate(); auto z=good();
+  z.p_base.x()=.2;
+  const auto u=m.update(e,z,LidarPoseObservation(Eigen::Vector3d::Zero()),s);
+  EXPECT_FALSE(m.config().monitor.enable);
+  EXPECT_TRUE(u.accepted); EXPECT_FALSE(u.monitor_faulted);
+  EXPECT_TRUE(std::isnan(u.monitor_statistic));
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(0,0),.25);
+}
+
+TEST(LidarManager, InnovationMonitorLatchesOnSustainedBiasAndDownweightsR)
+{
+  auto c=config(); c.monitor.enable=true; c.monitor.settle_frames=0;
+  c.monitor.delta_threshold={.5,.5,.5,.5,.5,.5};
+  c.monitor.level_threshold={.1,.1,.1,.1,.1,.1};
+  c.monitor.release_frames=1; c.monitor.max_isolation_frames=3;
+  c.monitor.normal_scale={1.,1.,1.,1.,1.,1.};
+  Manager m(c); Manager::State s; auto e=estimate();
+  LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto z=good(); z.p_base.x()=.4;
+  const auto first=m.update(e,z,model,s); // first frame is untested
+  EXPECT_FALSE(first.monitor_faulted);
+  z.stamp_ns+=100000000;
+  auto u=m.update(e,z,model,s);
+  EXPECT_TRUE(u.monitor_faulted);
+  EXPECT_NE(u.quality_reason.find("INNOVATION_FAULT"),std::string::npos);
+  EXPECT_TRUE(u.accepted); EXPECT_GT(u.monitor_statistic,1.);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(0,0),.25*c.monitor.action_scale);
+  // Forced release after max_isolation_frames keeps the estimate finite.
+  for (int i=0;i<2;++i) { z.stamp_ns+=100000000; m.update(e,z,model,s); }
+  EXPECT_FALSE(s.monitor_faulted);
+  EXPECT_TRUE(e.x.p.allFinite());
+}
+
+TEST(LidarManager, InnovationMonitorIsolationSkipsUpdateWithoutCorruptingRecoveryState)
+{
+  auto c=config(); c.monitor.enable=true; c.monitor.settle_frames=0;
+  c.monitor.delta_threshold={.5,.5,.5,.5,.5,.5};
+  c.monitor.level_threshold={.1,.1,.1,.1,.1,.1};
+  c.monitor.release_frames=1; c.monitor.max_isolation_frames=2; c.monitor.isolate=true;
+  c.monitor.normal_scale={1.,1.,1.,1.,1.,1.};
+  Manager m(c); Manager::State s; auto e=estimate();
+  LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto z=good(); z.p_base.x()=.4;
+  m.update(e,z,model,s); // first frame is untested
+  const auto prior=e;
+  z.stamp_ns+=100000000;
+  auto u=m.update(e,z,model,s);
+  EXPECT_EQ(u.reason,"INNOVATION_MONITOR_ISOLATION");
+  EXPECT_EQ(u.observation_dimension,0); EXPECT_TRUE(u.monitor_faulted);
+  EXPECT_TRUE(e.x.p.isApprox(prior.x.p,0.)); EXPECT_TRUE(e.P.isApprox(prior.P,0.));
+  // The monitor resets across a configured interruption instead of staying latched.
+  z.stamp_ns+=c.interruption_ns*2; z.p_base.x()=0.;
+  u=m.update(e,z,model,s);
+  EXPECT_FALSE(u.monitor_faulted); EXPECT_TRUE(u.accepted);
+}
+
+TEST(LidarManager, InnovationMonitorRejectsInvalidConfiguration)
+{
+  auto c=config(); c.monitor.enable=true; c.monitor.level_threshold[2]=0.;
+  EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.monitor.enable=true; c.monitor.delta_threshold[1]=0.;
+  EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.monitor.enable=true; c.monitor.release_ratio=1.;
+  EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.monitor.normal_scale[2]=0.; EXPECT_THROW(Manager{c},std::invalid_argument);
+  c=config(); c.monitor.action_scale=.5; EXPECT_THROW(Manager{c},std::invalid_argument);
+}

@@ -99,6 +99,19 @@ void EskfNode::declareParameters()
   declare_parameter("lidar.interruption_ms", 500.);
   declare_parameter("lidar.recovery_confirmations", 0);
   declare_parameter("lidar.rejected_good_request", 3);
+  declare_parameter("lidar.innovation_monitor", false);
+  declare_parameter("lidar.monitor_delta_thresholds",
+                    std::vector<double>{8.0, 3.5, 10.5, 10.5, 9.0, 3.0});
+  declare_parameter("lidar.monitor_level_thresholds",
+                    std::vector<double>{8.0, 6.0, 14.0, 13.0, 9.5, 8.0});
+  declare_parameter("lidar.monitor_release_ratio", 0.5);
+  declare_parameter("lidar.monitor_release_frames", 3);
+  declare_parameter("lidar.monitor_max_isolation_frames", 50);
+  declare_parameter("lidar.monitor_settle_frames", 1);
+  declare_parameter("lidar.monitor_action_scale", 25.);
+  declare_parameter("lidar.monitor_action", std::string("downweight"));
+  declare_parameter("lidar.monitor_normal_scale",
+                    std::vector<double>{0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870});
   declare_parameter("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_parameter("topics.initial_pose", std::string("/initialpose3d"));
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -243,6 +256,40 @@ void EskfNode::configureCore()
   lc.interruption_ns=static_cast<int64_t>(interruption_ms*1e6);
   lc.recovery_confirmations=static_cast<unsigned>(confirmations);
   lc.rejected_good_request=static_cast<unsigned>(requests);
+  lc.monitor.enable=get_parameter("lidar.innovation_monitor").as_bool();
+  lc.monitor.release_ratio=get_parameter("lidar.monitor_release_ratio").as_double();
+  lc.monitor.action_scale=get_parameter("lidar.monitor_action_scale").as_double();
+  const auto release_frames=get_parameter("lidar.monitor_release_frames").as_int();
+  const auto isolation_frames=get_parameter("lidar.monitor_max_isolation_frames").as_int();
+  const auto settle_frames=get_parameter("lidar.monitor_settle_frames").as_int();
+  if (release_frames<1 || release_frames>10000 || isolation_frames<1 || isolation_frames>100000 ||
+      settle_frames<0 || settle_frames>1000)
+    throw std::invalid_argument("invalid lidar monitor frame bounds");
+  lc.monitor.release_frames=static_cast<unsigned>(release_frames);
+  lc.monitor.max_isolation_frames=static_cast<unsigned>(isolation_frames);
+  lc.monitor.settle_frames=static_cast<unsigned>(settle_frames);
+  const auto delta_thresholds=get_parameter("lidar.monitor_delta_thresholds").as_double_array();
+  const auto level_thresholds=get_parameter("lidar.monitor_level_thresholds").as_double_array();
+  if (delta_thresholds.size()!=6 || level_thresholds.size()!=6)
+    throw std::invalid_argument("lidar.monitor thresholds need 6 entries");
+  for (int i=0;i<6;++i) {
+    if (!std::isfinite(delta_thresholds[i]) || delta_thresholds[i]<=0. ||
+        !std::isfinite(level_thresholds[i]) || level_thresholds[i]<=0.)
+      throw std::invalid_argument("invalid lidar.monitor thresholds");
+    lc.monitor.delta_threshold[i]=delta_thresholds[i];
+    lc.monitor.level_threshold[i]=level_thresholds[i];
+  }
+  const auto monitor_action=get_parameter("lidar.monitor_action").as_string();
+  if (monitor_action == "isolate") lc.monitor.isolate=true;
+  else if (monitor_action != "downweight")
+    throw std::invalid_argument("unknown lidar.monitor_action");
+  const auto normal_scale=get_parameter("lidar.monitor_normal_scale").as_double_array();
+  if (normal_scale.size()!=6) throw std::invalid_argument("lidar.monitor_normal_scale needs 6 entries");
+  for (int i=0;i<6;++i) {
+    if (!std::isfinite(normal_scale[i]) || normal_scale[i]<=0.)
+      throw std::invalid_argument("invalid lidar.monitor_normal_scale");
+    lc.monitor.normal_scale[i]=normal_scale[i];
+  }
   estimator_->configureLidar(lc);
   lidar_preserve_invalid_=lc.mode!=LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
@@ -273,7 +320,8 @@ void EskfNode::configureCore()
         << "before_vx,before_vy,before_vz,after_vx,after_vy,after_vz,nis,"
         << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
         << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised,"
-        << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions\n";
+        << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions,"
+        << "monitor_statistic,monitor_faulted\n";
     estimator_->setEventTraceEnabled(true);
   }
   const auto gain_path = get_parameter("research.kistler_gain_path").as_string();
@@ -928,7 +976,8 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
           << (revision.measurement_accepted ? 1 : 0) << '@' << revision.reason << '@'
           << revision.nis;
     }
-    event_trace_file_ << '\n';
+    event_trace_file_ << ',' << update.monitor_statistic << ','
+        << (update.monitor_faulted ? 1 : 0) << '\n';
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
@@ -966,6 +1015,8 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("downweighted_nis",std::to_string(u.nis));
       put("inflation_multiplier",std::to_string(u.inflation_multiplier));
       put("robust_applied",u.robust_applied ? "true":"false");
+      put("monitor_statistic",std::to_string(u.monitor_statistic));
+      put("monitor_faulted",u.monitor_faulted ? "true":"false");
       put("acceptance_reason",u.accepted && u.robust_applied ? "ACCEPT_ROBUST_INFLATION" : u.reason);
       put("reference_semantics",u.observation_dimension==6 ? "fixed_6d_reference" : "projected_subspace_reference");
       put("residual_axes",z.horizontal_yaw_only ? "map_position_m,map_horizontal_yaw_rad" :
