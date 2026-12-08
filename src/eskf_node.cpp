@@ -112,6 +112,9 @@ void EskfNode::declareParameters()
   declare_parameter("lidar.monitor_action", std::string("downweight"));
   declare_parameter("lidar.monitor_normal_scale",
                     std::vector<double>{0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870});
+  declare_parameter("research.sim7_quality_reject.enabled", false);
+  declare_parameter("research.sim7_quality_reject.start_s", 0.);
+  declare_parameter("research.sim7_quality_reject.end_s", 0.);
   declare_parameter("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_parameter("topics.initial_pose", std::string("/initialpose3d"));
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -256,6 +259,9 @@ void EskfNode::configureCore()
   lc.interruption_ns=static_cast<int64_t>(interruption_ms*1e6);
   lc.recovery_confirmations=static_cast<unsigned>(confirmations);
   lc.rejected_good_request=static_cast<unsigned>(requests);
+  lc.sim7_quality_reject.enable=get_parameter("research.sim7_quality_reject.enabled").as_bool();
+  lc.sim7_quality_reject.start_s=get_parameter("research.sim7_quality_reject.start_s").as_double();
+  lc.sim7_quality_reject.end_s=get_parameter("research.sim7_quality_reject.end_s").as_double();
   lc.monitor.enable=get_parameter("lidar.innovation_monitor").as_bool();
   lc.monitor.release_ratio=get_parameter("lidar.monitor_release_ratio").as_double();
   lc.monitor.action_scale=get_parameter("lidar.monitor_action_scale").as_double();

@@ -37,6 +37,53 @@ TEST(LidarManager, MissingAndBackendSpecificQuality) {
   auto c=config(); c.fitness_backend="gicp_mse"; z.backend="gicp_mse";
   EXPECT_EQ(Manager(c).evaluate(estimate().x,z).quality,Manager::Quality::Good);
 }
+TEST(LidarManager, RecordedNdtOmpBackendCanUseItsOwnFitnessContract) {
+  auto c=config(); c.fitness_backend="ndt_omp";
+  Manager m(c); auto z=good(); z.backend="ndt_omp"; z.fitness=.2;
+  EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Good);
+  z.fitness=12.;
+  const auto rejected=m.evaluate(estimate().x,z);
+  EXPECT_EQ(rejected.quality,Manager::Quality::Suspect);
+  EXPECT_FALSE(rejected.usable);
+  z.backend="cpu_ndt_omp";
+  EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Degraded);
+}
+TEST(LidarManager, Sim7QualityRejectInjectionIsDefaultOffAndZeroActionInTracking) {
+  auto c=config(); c.sim7_quality_reject.start_s=1.; c.sim7_quality_reject.end_s=5.;
+  Manager candidate(c), baseline(config());
+  auto a=estimate(), b=estimate(); Manager::State sa, sb;
+  auto z=good(); z.p_base<<.1,-.05,.02;
+  const auto ua=candidate.update(a,z,LidarPoseObservation(Eigen::Vector3d::Zero()),sa);
+  const auto ub=baseline.update(b,z,LidarPoseObservation(Eigen::Vector3d::Zero()),sb);
+  EXPECT_TRUE(ua.accepted); EXPECT_TRUE(ub.accepted);
+  EXPECT_EQ(ua.reason,ub.reason); EXPECT_TRUE(a.x.p.isApprox(b.x.p,0.));
+  EXPECT_TRUE(a.P.isApprox(b.P,0.)); EXPECT_EQ(sa.phase,Manager::Phase::Tracking);
+}
+TEST(LidarManager, Sim7QualityRejectInjectionQuarantinesOnlyConfiguredHeaderWindow) {
+  auto c=config(); c.sim7_quality_reject.enable=true;
+  c.sim7_quality_reject.start_s=.1; c.sim7_quality_reject.end_s=.3;
+  Manager m(c); auto e=estimate(); Manager::State s;
+  auto z=good(1000000000); const auto model=LidarPoseObservation(Eigen::Vector3d::Zero());
+  ASSERT_TRUE(m.update(e,z,model,s).accepted); const auto anchor=e;
+  z.stamp_ns+=100000000;
+  auto rejected=m.update(e,z,model,s);
+  EXPECT_FALSE(rejected.accepted); EXPECT_EQ(rejected.reason,"SIM7_QUALITY_REJECT_INJECTION");
+  EXPECT_EQ(rejected.quality,"SUSPECT"); EXPECT_TRUE(e.x.p.isApprox(anchor.x.p,0.));
+  EXPECT_TRUE(e.P.isApprox(anchor.P,0.));
+  z.stamp_ns+=100000000;
+  rejected=m.update(e,z,model,s);
+  EXPECT_FALSE(rejected.accepted); EXPECT_EQ(rejected.reason,"SIM7_QUALITY_REJECT_INJECTION");
+  z.stamp_ns+=100000000; // exclusive end boundary
+  auto recovered=m.update(e,z,model,s);
+  EXPECT_TRUE(recovered.accepted); EXPECT_EQ(s.phase,Manager::Phase::Tracking);
+}
+TEST(LidarManager, Sim7QualityRejectInjectionRequiresFinitePositiveWindow) {
+  auto c=config(); c.sim7_quality_reject.enable=true;
+  c.sim7_quality_reject.start_s=1.; c.sim7_quality_reject.end_s=1.;
+  EXPECT_THROW(Manager{c},std::invalid_argument);
+  c.sim7_quality_reject.end_s=2.; c.sim7_quality_reject.start_s=NAN;
+  EXPECT_THROW(Manager{c},std::invalid_argument);
+}
 TEST(LidarManager, QualityTiers) {
   Manager m(config()); auto z=good();
   EXPECT_EQ(m.evaluate(estimate().x,z).quality,Manager::Quality::Good);

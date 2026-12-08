@@ -28,10 +28,16 @@ void LidarObservationManager::Config::validate() const {
       !positive(fitness_good_max) || !positive(fitness_suspect_min) ||
       fitness_good_max >= fitness_suspect_min ||
       (!fitness_backend.empty() && fitness_backend != "cpu_ndt_omp" &&
+       fitness_backend != "ndt_omp" &&
        fitness_backend != "cuda_ndt_pcl_fit" && fitness_backend != "gicp_mse") ||
       !(monitor.release_ratio > 0. && monitor.release_ratio < 1.) ||
       monitor.release_frames == 0 || monitor.max_isolation_frames == 0 ||
       !positive(monitor.action_scale) || monitor.action_scale < 1. ||
+      (sim7_quality_reject.enable &&
+       (!std::isfinite(sim7_quality_reject.start_s) ||
+        !std::isfinite(sim7_quality_reject.end_s) ||
+        sim7_quality_reject.start_s < 0. ||
+        sim7_quality_reject.end_s <= sim7_quality_reject.start_s)) ||
       (std::any_of(monitor.normal_scale.begin(), monitor.normal_scale.end(),
                    [](double s) { return !positive(s); })) ||
       (std::any_of(monitor.delta_threshold.begin(), monitor.delta_threshold.end(),
@@ -138,6 +144,17 @@ LidarObservationManager::Decision LidarObservationManager::evaluate(
 UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPoseMeasurement& z,
     const LidarPoseObservation& model, State& s) const {
   auto d = evaluate(estimate.x,z);
+  if (s.first_lidar_stamp_ns == 0 && z.stamp_ns > 0)
+    s.first_lidar_stamp_ns = z.stamp_ns;
+  if (config_.sim7_quality_reject.enable && d.usable && s.first_lidar_stamp_ns > 0) {
+    const double relative_s = static_cast<double>(z.stamp_ns-s.first_lidar_stamp_ns)*1e-9;
+    if (relative_s >= config_.sim7_quality_reject.start_s &&
+        relative_s < config_.sim7_quality_reject.end_s) {
+      d.quality = Quality::Suspect;
+      d.reason = "SIM7_QUALITY_REJECT_INJECTION";
+      d.usable = false;
+    }
+  }
   UpdateResult out;
   out.nis=out.raw_nis=out.raw_model_nis=std::numeric_limits<double>::quiet_NaN();
   const auto previous = phaseAt(s,z.stamp_ns);

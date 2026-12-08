@@ -137,6 +137,44 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     }
     o = lidar_.linearize(s.estimate.x, *p);
     o.capture_update_matrices = lidar_manager_.config().capture_update_matrices;
+    // SIM-7 mechanism-only quality rejection must also exercise the active
+    // LegacyFixed path used by the SIM-1 baseline. It is deliberately gated
+    // on valid, converged matcher output and leaves the default path untouched.
+    const auto& injection = lidar_manager_.config().sim7_quality_reject;
+    if (injection.enable && p->matcher_valid.value_or(false) &&
+        p->converged.value_or(false) && p->stamp_ns > 0) {
+      if (s.lidar_state.first_lidar_stamp_ns == 0)
+        s.lidar_state.first_lidar_stamp_ns = p->stamp_ns;
+      const double relative_s = static_cast<double>(
+          p->stamp_ns - s.lidar_state.first_lidar_stamp_ns) * 1e-9;
+      if (relative_s >= injection.start_s && relative_s < injection.end_s) {
+        if (update) {
+          UpdateResult raw;
+          raw.reason = "SIM7_QUALITY_REJECT_INJECTION";
+          raw.quality = "SUSPECT";
+          raw.quality_reason = raw.reason;
+          raw.fusion_state = "LEGACY";
+          raw.raw_innovation = raw.innovation = o.residual;
+          raw.base_measurement_covariance = raw.measurement_covariance = o.R;
+          raw.gate_measurement_covariance = o.R;
+          raw.nis_limit = o.nis_limit;
+          raw.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
+          raw.innovation_covariance = raw.projected_state_covariance + o.R;
+          raw.nis = raw.raw_nis = o.residual.dot(
+              raw.innovation_covariance.ldlt().solve(o.residual));
+          raw.reliable_projection = Eigen::Matrix<double,6,6>::Identity();
+          raw.observation_dimension = 6;
+          if (o.capture_update_matrices) {
+            raw.prior_state_covariance = s.estimate.P;
+            raw.observation_jacobian = o.H;
+          }
+          if (p->input_covariance) raw.input_measurement_covariance = *p->input_covariance;
+          *update = std::move(raw);
+        }
+        reason = "LIDAR_SIM7_QUALITY_REJECT_INJECTION";
+        return true;
+      }
+    }
     if (!lidar_.physicalGate(s.estimate.x, *p)) {
       if (update) {
         UpdateResult raw;

@@ -52,10 +52,18 @@ public:
       bool isolate = false;         // true: reject instead of downweight
     };
     InnovationMonitorConfig monitor;
+    // SIM-7-only mechanism injection. Times are relative to the first LiDAR
+    // Header seen in the replay epoch; disabled by default and never reads GT.
+    struct QualityRejectInjection {
+      bool enable = false;
+      double start_s = 0.;
+      double end_s = 0.;
+    } sim7_quality_reject;
     void validate() const;
   };
   struct State {
     int64_t last_stamp_ns = 0;
+    int64_t first_lidar_stamp_ns = 0;
     unsigned confirmations = 0, rejected_good = 0;
     Phase phase = Phase::Interrupted;
     bool recovery_requested = false;
