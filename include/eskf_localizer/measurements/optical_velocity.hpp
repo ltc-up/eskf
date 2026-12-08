@@ -20,6 +20,8 @@ struct OpticalVelocityMeasurement
   /// Allows distinct x-only and y-only events at the same Header stamp.
   bool use_x = true;
   bool use_y = true;
+  /// True for the raw SIM-8 supervisor tap: replay must not fuse this event.
+  bool supervisor_only = false;
   /// Original Kistler sample time, nanoseconds.
   int64_t stamp_ns = 0;
 };

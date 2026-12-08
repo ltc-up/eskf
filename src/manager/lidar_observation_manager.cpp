@@ -142,8 +142,9 @@ LidarObservationManager::Decision LidarObservationManager::evaluate(
   return d;
 }
 UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPoseMeasurement& z,
-    const LidarPoseObservation& model, State& s) const {
-  auto d = evaluate(estimate.x,z);
+    const LidarPoseObservation& model, State& s, bool bypass_monitor_scaling,
+    bool force_usable, const Decision* preview) const {
+  auto d = preview ? *preview : evaluate(estimate.x,z);
   if (s.first_lidar_stamp_ns == 0 && z.stamp_ns > 0)
     s.first_lidar_stamp_ns = z.stamp_ns;
   if (config_.sim7_quality_reject.enable && d.usable && s.first_lidar_stamp_ns > 0) {
@@ -155,8 +156,30 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
       d.usable = false;
     }
   }
+  // SIM-8 may admit only a Suspect that is caused by the backend fitness MSE.
+  // Every other rejection path keeps its baseline semantics.
+  if (force_usable && !d.usable && d.quality == Quality::Suspect &&
+      d.reason == "BACKEND_FITNESS_SUSPECT") {
+    d.quality = Quality::Good;
+    d.reason += "_SIM8_FORCED";
+    d.usable = true;
+  }
   UpdateResult out;
   out.nis=out.raw_nis=out.raw_model_nis=std::numeric_limits<double>::quiet_NaN();
+  {
+    // Full 6D base-R NIS before the monitor state machine, isolation or any
+    // bounded inflation. This is the supervisor's monitor-bypass predicate and
+    // is reported even for frames the manager later rejects.
+    auto base_full = model.linearize(estimate.x, z);
+    base_full.R = d.base_R;
+    const Eigen::MatrixXd S = base_full.H*estimate.P*base_full.H.transpose()+base_full.R;
+    Eigen::LDLT<Eigen::MatrixXd> ldlt(S);
+    out.base_nis = (ldlt.info()==Eigen::Success &&
+                    (ldlt.vectorD().array()>0.).all())
+        ? base_full.residual.dot(ldlt.solve(base_full.residual))
+        : std::numeric_limits<double>::infinity();
+  }
+  const bool quality_suspect = d.quality == Quality::Suspect;
   const auto previous = phaseAt(s,z.stamp_ns);
   if (previous==Phase::Interrupted) {
     s.awaiting_good_recovery=true; s.confirmations=0; s.rejected_good=0;
@@ -252,10 +275,17 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
       }
     }
     out.monitor_faulted = s.monitor_faulted;
+    // SIM-8 bypass: the supervisor already established that the base-R NIS is
+    // within the hard 6.0 release gate and the quality is not Suspect. Skip
+    // this frame's scaling/isolation only; counters and latch advanced above.
+    const bool skip_monitor_action = bypass_monitor_scaling && s.monitor_faulted &&
+        !quality_suspect && std::isfinite(out.base_nis) && out.base_nis <= 6.0;
     if (s.monitor_faulted) {
       d.quality = Quality::Degraded;
       d.reason += "_INNOVATION_FAULT";
-      if (mc.isolate) {
+      if (skip_monitor_action) {
+        d.reason += "_SIM8_BYPASS";
+      } else if (mc.isolate) {
         monitor_isolate = true;
       } else {
         d.R *= mc.action_scale;
@@ -390,8 +420,10 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
   const bool robust_applied=out.robust_applied;
   const double monitor_statistic=out.monitor_statistic;
   const bool monitor_faulted=out.monitor_faulted;
+  const double base_nis=out.base_nis;
   out=josephUpdate(estimate,projected);
   out.monitor_statistic=monitor_statistic; out.monitor_faulted=monitor_faulted;
+  out.base_nis=base_nis;
   out.raw_nis=reference_nis; out.gate_measurement_covariance=reference_R;
   out.full_reference_nis=full_reference_nis; out.full_physical_gate_pass=full_physical_gate_pass;
   out.raw_model_nis=raw_model_nis;

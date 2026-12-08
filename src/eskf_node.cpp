@@ -400,6 +400,17 @@ void EskfNode::configureCore()
   if (sc.enable && lc.mode == LidarObservationManager::Mode::LegacyFixed) {
     throw std::invalid_argument("SIM8_REQUIRES_MANAGED_LIDAR_MODE");
   }
+  // SIM-7 mechanism injection and SIM-8 share the managed rejection path and
+  // must never be enabled together.
+  if (sc.enable && lc.sim7_quality_reject.enable) {
+    throw std::invalid_argument("SIM8_CONFLICTS_SIM7_QUALITY_REJECT");
+  }
+  // Sentinel substitution is enabled only when the policy and the explicit
+  // substitution switch agree; any other combination keeps the baseline reject.
+  lidar_adapter_.setSentinelPolicy(
+      (sc.sentinel_policy == "substitute_calibrated_r" && sc.sentinel_substitute)
+          ? LidarPoseAdapter::SentinelPolicy::SubstituteCalibratedR
+          : LidarPoseAdapter::SentinelPolicy::Reject);
   estimator_->sim8Config() = sc;
   lidar_preserve_invalid_=lc.mode!=LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {

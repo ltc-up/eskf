@@ -118,6 +118,45 @@ TEST(Adapters, LidarRejectedSentinel)
   EXPECT_EQ(out.stamp_ns, 1000000000LL);
 }
 
+TEST(Adapters, LidarSentinelSubstitutionPolicy)
+{
+  geometry_msgs::msg::PoseWithCovarianceStamped m;
+  m.header.frame_id = "map";
+  m.header.stamp.sec = 2;
+  m.pose.pose.orientation.w = 1.;
+  for (int i = 0; i < 6; ++i) m.pose.covariance[i * 7] = .25;
+  LidarPoseMeasurement z;
+  std::string reason;
+
+  LidarPoseAdapter reject;  // default policy rejects the sentinel
+  m.pose.covariance[0] = 100.;
+  EXPECT_FALSE(reject.convert(m, z, reason));
+
+  LidarPoseAdapter substitute(LidarPoseAdapter::SentinelPolicy::SubstituteCalibratedR);
+  ASSERT_TRUE(substitute.convert(m, z, reason));
+  EXPECT_EQ(reason, "VALID_SENTINEL_SUBSTITUTED");
+  EXPECT_TRUE(z.covariance_sentinel);
+  EXPECT_DOUBLE_EQ(z.p_base.squaredNorm(), 0.);
+
+  // Angle-block sentinel is substituted the same way.
+  m.pose.covariance[0] = .25;
+  m.pose.covariance[3 * 7] = 50.;
+  ASSERT_TRUE(substitute.convert(m, z, reason));
+  EXPECT_TRUE(z.covariance_sentinel);
+
+  // Non-finite and non-positive diagonals are still rejected.
+  m.pose.covariance[3 * 7] = 0.;
+  EXPECT_FALSE(substitute.convert(m, z, reason));
+  m.pose.covariance[3 * 7] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(substitute.convert(m, z, reason));
+
+  // The Reject policy never flags a substitution on valid covariance.
+  m.pose.covariance[3 * 7] = .25;
+  ASSERT_TRUE(reject.convert(m, z, reason));
+  EXPECT_FALSE(z.covariance_sentinel);
+  EXPECT_EQ(reason, "VALID");
+}
+
 TEST(Adapters, ImuPrimaryBackupRecoveryAndMissingSources)
 {
   ImuInputManager::Config config;

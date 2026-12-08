@@ -169,10 +169,17 @@ public:
   const Sim8CredibilitySupervisor& sim8() const { return sim8_; }
   /** @brief Mutable SIM-8 configuration entry, set once before any events. */
   Sim8CredibilitySupervisor::Config& sim8Config() { return sim8_.config(); }
-  /// Optical (Kistler) velocity veto; later V1/C2 phases populate the state.
-  bool sim8OpticalVeto() const { return sim8_.opticalVeto(); }
-  /// Any active velocity-source veto.
-  bool sim8Veto() const { return sim8_.opticalVeto() || sim8_.wheelVeto(); }
+  /** @brief Newest committed supervisor state (same convention as lidarState()). */
+  Sim8CredibilitySupervisor::State sim8State() const {
+    return snapshots_.empty() ? base_.sim8_state : snapshots_.back().sim8_state;
+  }
+  /// Optical (Kistler) velocity veto from the committed snapshot; V1/C2 populate it.
+  bool sim8OpticalVeto() const { return sim8_.opticalVeto(sim8State()); }
+  /// Any active velocity-source veto from the committed snapshot.
+  bool sim8Veto() const {
+    const auto s = sim8State();
+    return sim8_.opticalVeto(s) || sim8_.wheelVeto(s);
+  }
 
 private:
   /// Nominal estimate and held IMU value immediately before retained events.
@@ -196,6 +203,9 @@ private:
   /// IDs for committed events only; discarded when their events leave the horizon.
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
+  /// IMU origin in base_link, used to express supervisor pose-ring positions in
+  /// the same base frame as the raw NDT pose.
+  Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   LidarPoseObservation lidar_;
   LidarObservationManager lidar_manager_;
   GnssPositionObservation gnss_;

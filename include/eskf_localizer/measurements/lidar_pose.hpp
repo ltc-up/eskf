@@ -28,6 +28,9 @@ struct LidarPoseMeasurement
   // Research-only exact map-horizontal yaw residual; requires projection row [0,1,2,5].
   bool horizontal_yaw_only = false;
   std::optional<Eigen::Matrix<double, 6, 1>> direction_inflation;
+  /// True when a sentinel covariance diagonal was replaced by the calibrated R
+  /// under SIM-8 SubstituteCalibratedR; provenance only, never an observation R.
+  bool covariance_sentinel = false;
 };
 
 /** @brief Fixed-R full pose observation with IMU/base lever-arm correction. */

@@ -332,6 +332,13 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 StateEstimator::VelocityReports StateEstimator::processOptical(
     const OpticalVelocityMeasurement& sample)
 {
+  if (replay_.sim8().enabled()) {
+    // Raw SIM-8 tap: fused normal dispatch still runs below; the shadow event
+    // only advances the supervisor window and never fuses or re-seeds.
+    OpticalVelocityMeasurement shadow = sample;
+    shadow.supervisor_only = true;
+    submit({shadow.stamp_ns, nextEventId(), shadow}, "KISTLER_SHADOW");
+  }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   VelocityReports reports;
   const auto selected = velocity_input_.ingestOptical(sample);
@@ -344,6 +351,13 @@ StateEstimator::VelocityReports StateEstimator::processOptical(
 StateEstimator::VelocityReports StateEstimator::processWheel(
     const WheelVelocityMeasurement& sample, bool native_wheel)
 {
+  if (replay_.sim8().enabled()) {
+    // Submit before the Kistler suppression early return so a suppressed Wheel
+    // sample still feeds the supervisor window and never fuses.
+    WheelVelocityMeasurement shadow = sample;
+    shadow.supervisor_only = true;
+    submit({shadow.stamp_ns, nextEventId(), shadow}, "WHEEL_SHADOW");
+  }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   // Suppression follows the velocity observation that the filter actually
   // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.

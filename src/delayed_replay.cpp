@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+#include <Eigen/Cholesky>
 
 #include "eskf_localizer/delayed_replay.hpp"
 
@@ -8,6 +11,13 @@ namespace eskf_localizer {
 namespace {
 constexpr size_t kMaxBufferedEvents = 10000;
 constexpr double kMaxKistlerResidualMps = 5.0;
+
+double horizontalYaw(const Eigen::Matrix3d& R)
+{
+  return std::atan2(R(1, 0), R(0, 0));
+}
+
+double wrapRad(double a) { return std::atan2(std::sin(a), std::cos(a)); }
 
 double directionalDistance(const Eigen::VectorXd& residual,
                            const std::vector<double>& bound_diagonal)
@@ -70,7 +80,8 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& gnss_in_imu,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
-    : base_{e, held, {}, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
+    : base_{e, held, {}, {}}, noise_(noise), imu_in_base_(imu_in_base),
+      lidar_(imu_in_base), gnss_(gnss_in_imu),
       optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
 {
 }
@@ -107,6 +118,23 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     reason = "LATE";
     return false;
   }
+  // Raw SIM-8 taps never drive the estimate clock, linearize or touch manager
+  // state. They only feed the supervisor's velocity window, even when the
+  // corresponding fused measurement is later suppressed.
+  if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+    if (p->supervisor_only) {
+      if (sim8_.enabled())
+        sim8_.onOptical(p->stamp_ns, p->xy.x(), p->xy.y(), s.sim8_state);
+      reason = "SIM8_SHADOW_ONLY";
+      return true;
+    }
+  } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (p->supervisor_only) {
+      if (sim8_.enabled()) sim8_.onWheel(p->stamp_ns, p->speed_m_s, s.sim8_state);
+      reason = "SIM8_SHADOW_ONLY";
+      return true;
+    }
+  }
   if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
     return false;
   }
@@ -119,7 +147,75 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
       // Production policy ignores all virtual/robust research event controls.
       const auto before = s.estimate;
-      auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
+      if (!sim8_.enabled()) {
+        auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
+        if (update) *update = r;
+        if (update_trace) {
+          update_trace->available = true; update_trace->before = before;
+          update_trace->after = s.estimate;
+          update_trace->observation = lidar_.linearize(before.x, *p);
+          update_trace->observation.R = r.measurement_covariance;
+          if (r.reliable_projection.rows() > 0) {
+            const auto A = r.reliable_projection;
+            update_trace->observation.residual = A*update_trace->observation.residual.eval();
+            update_trace->observation.H = A*update_trace->observation.H.eval();
+          }
+        }
+        reason = "LIDAR:" + r.reason;
+        return true;
+      }
+      // --- SIM-8 C1: observation-side audit/admission, no suppression. ---
+      const auto decision = lidar_manager_.evaluate(before.x, *p);
+      Sim8CredibilitySupervisor::LidarEvidence ev;
+      {
+        // Full 6D residual/Jacobian under the configured base R, matching the
+        // manager's base_nis. This is evidence only; update() recomputes it.
+        auto full = lidar_.linearize(before.x, *p);
+        full.R = decision.base_R;
+        const Eigen::MatrixXd S = full.H * before.P * full.H.transpose() + full.R;
+        Eigen::LDLT<Eigen::MatrixXd> ldlt(S);
+        ev.base_nis = (ldlt.info() == Eigen::Success &&
+                       (ldlt.vectorD().array() > 0.).all())
+            ? full.residual.dot(ldlt.solve(full.residual))
+            : std::numeric_limits<double>::infinity();
+        ev.r_xy = full.residual.head<3>();
+        ev.residual_norm = ev.r_xy.norm();
+        ev.residual_valid = full.residual.allFinite();
+        ev.prior_base = before.x.p - before.x.R * imu_in_base_;
+        ev.prior_yaw = horizontalYaw(before.x.R);
+        ev.r_yaw = wrapRad(horizontalYaw(p->R_base) - ev.prior_yaw);
+      }
+      const bool held = sim8_.residualHold(before, *p, decision, ev,
+                                           s.lidar_state, s.sim8_state);
+      if (held) {
+        // Keep the prediction: do not update the accepted NDT pose, the manager
+        // state or d_P_window. Only append the propagated/raw poses.
+        sim8_.onLidarHeld(*p, s.estimate, ev.prior_base, ev.residual_norm,
+                          s.sim8_state);
+        if (update) {
+          UpdateResult held_result;
+          held_result.reason = "SIM8_UNEXPLAINED_RESIDUAL";
+          *update = std::move(held_result);
+        }
+        reason = "LIDAR:SIM8_UNEXPLAINED_RESIDUAL";
+        return true;
+      }
+      sim8_.onLidarPreview(before, *p, decision, ev, s.lidar_state, s.sim8_state);
+      if (s.sim8_state.frame_reject_sentinel_unverified) {
+        // A substituted sentinel that failed evidence admission is rejected
+        // without touching the manager or the estimate (§7.2/§7.7).
+        UpdateResult rejected;
+        rejected.reason = "SIM8_SENTINEL_UNVERIFIED";
+        const Eigen::Vector3d post_base = s.estimate.x.p - s.estimate.x.R * imu_in_base_;
+        sim8_.onLidarApplied(rejected, s.estimate, post_base, s.sim8_state);
+        if (update) *update = std::move(rejected);
+        reason = "LIDAR:SIM8_SENTINEL_UNVERIFIED";
+        return true;
+      }
+      const bool bypass = s.sim8_state.frame_bypass_monitor;
+      const bool force = s.sim8_state.frame_force_usable;
+      auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state, bypass,
+                                     force, &decision);
       if (update) *update = r;
       if (update_trace) {
         update_trace->available = true; update_trace->before = before;
@@ -132,6 +228,8 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
           update_trace->observation.H = A*update_trace->observation.H.eval();
         }
       }
+      const Eigen::Vector3d post_base = s.estimate.x.p - s.estimate.x.R * imu_in_base_;
+      sim8_.onLidarApplied(r, s.estimate, post_base, s.sim8_state);
       reason = "LIDAR:" + r.reason;
       return true;
     }
@@ -387,9 +485,24 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
     }
     const auto* a = std::get_if<OpticalVelocityMeasurement>(&prior.data);
     const auto* b = std::get_if<OpticalVelocityMeasurement>(&e.data);
-    if (!a || (a->use_x == b->use_x && a->use_y == b->use_y)) {
-      return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
+    if (a && b) {
+      // A normal tap and its shadow share a Header but are distinct identities;
+      // two shadows (or two normal events) of the same split are duplicates.
+      if (a->use_x == b->use_x && a->use_y == b->use_y &&
+          a->supervisor_only == b->supervisor_only) {
+        return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
+      }
+      continue;
     }
+    const auto* wa = std::get_if<WheelVelocityMeasurement>(&prior.data);
+    const auto* wb = std::get_if<WheelVelocityMeasurement>(&e.data);
+    if (wa && wb) {
+      if (wa->supervisor_only == wb->supervisor_only) {
+        return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
+      }
+      continue;
+    }
+    return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
   }
   if (e.stamp_ns - current().x.stamp_ns > horizon_ns_) {
     return {false, "FORWARD_HORIZON", 0, {}};

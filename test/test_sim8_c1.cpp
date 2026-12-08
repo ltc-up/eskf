@@ -1,0 +1,614 @@
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <string>
+
+#include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/manager/lidar_observation_manager.hpp"
+#include "eskf_localizer/measurements/lidar_pose.hpp"
+#include "eskf_localizer/sim8_credibility_supervisor.hpp"
+
+using namespace eskf_localizer;
+
+namespace {
+using Sup = Sim8CredibilitySupervisor;
+using Manager = LidarObservationManager;
+
+std::string text(const std::array<char, 48>& r) { return std::string(r.data()); }
+
+Sup::Config enabledConfig()
+{
+  Sup::Config c;
+  c.enable = true;
+  return c;
+}
+
+Estimate estimateAt(int64_t t)
+{
+  Estimate e;
+  e.x.stamp_ns = t;
+  e.P = Matrix15::Identity() * 0.01;
+  return e;
+}
+
+LidarPoseMeasurement goodLidar(int64_t t, const Eigen::Vector3d& p = Eigen::Vector3d::Zero())
+{
+  LidarPoseMeasurement z;
+  z.stamp_ns = t;
+  z.p_base = p;
+  z.R_base = Eigen::Matrix3d::Identity();
+  z.matcher_valid = true;
+  z.converged = true;
+  z.fitness = 1.0;
+  z.backend = "cpu_ndt_omp";
+  return z;
+}
+
+Manager::Config adaptiveConfig()
+{
+  Manager::Config c;
+  c.mode = Manager::Mode::QualityAdaptive;
+  c.fitness_backend = "cpu_ndt_omp";
+  return c;
+}
+
+DelayedReplay makeReplay()
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000LL;
+  e.P = initialCovariance();
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  return DelayedReplay(e, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+}
+
+OpticalVelocityMeasurement opticalAt(int64_t t, double x, double y)
+{
+  OpticalVelocityMeasurement m;
+  m.stamp_ns = t;
+  m.xy = Eigen::Vector2d(x, y);
+  m.status_good = true;
+  m.variance = 0.26;
+  return m;
+}
+
+WheelVelocityMeasurement wheelAt(int64_t t, double v)
+{
+  WheelVelocityMeasurement m;
+  m.stamp_ns = t;
+  m.speed_m_s = v;
+  m.valid = true;
+  return m;
+}
+
+/// Drive one consistent 10 Hz frame: optical=wheel=0.5 m/s, raw NDT advancing
+/// 0.05 m per frame. Reaches 2/3 motion persistence by frame index 2.
+void driveFrame(Sup& sup, Sup::State& st, Manager::State& ls, int i,
+                const Manager::Decision& d, bool sentinel = false,
+                bool matcher_valid = true)
+{
+  const int64_t t = 1000000000LL + static_cast<int64_t>(i) * 100000000LL;
+  sup.onOptical(t, 0.5, 0.0, st);
+  sup.onWheel(t, 0.5, st);
+  auto z = goodLidar(t, Eigen::Vector3d(0.05 * i, 0.0, 0.0));
+  z.covariance_sentinel = sentinel;
+  z.matcher_valid = matcher_valid;
+  Sup::LidarEvidence ev;
+  ev.prior_base = z.p_base;
+  ev.prior_yaw = 0.0;
+  ev.residual_valid = true;
+  ev.residual_norm = 0.0;
+  ev.base_nis = 0.5;
+  sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+}
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Manager: base_nis is the full 6D NIS under the configured base R, before the
+// monitor scaling/isolation and for frames the manager later rejects.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Manager, BaseNisIsBaseRNotScaled)
+{
+  auto c = adaptiveConfig();
+  c.monitor.enable = true;
+  Manager m(c);
+  const LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto e = estimateAt(1000000000LL);
+  Manager::State s;
+  auto z = goodLidar(1000000000LL, Eigen::Vector3d(1.0, 0.0, 0.0));
+  const Manager::Decision d = m.evaluate(e.x, z);
+  auto full = model.linearize(e.x, z);
+  full.R = d.base_R;
+  const Eigen::MatrixXd S = full.H * e.P * full.H.transpose() + full.R;
+  const double expected = full.residual.dot(S.ldlt().solve(full.residual));
+
+  const auto out = m.update(e, z, model, s);
+  EXPECT_TRUE(std::isfinite(out.base_nis));
+  EXPECT_NEAR(out.base_nis, expected, 1e-9);
+
+  // A later-rejected frame still reports the pre-monitor base-R statistic.
+  auto e2 = estimateAt(1000000000LL);
+  Manager::State s2;
+  auto bad = goodLidar(1000000000LL, Eigen::Vector3d(4.0, 0.0, 0.0));
+  const auto bad_decision = m.evaluate(e2.x, bad);
+  auto bad_full = model.linearize(e2.x, bad);
+  bad_full.R = bad_decision.base_R;
+  const Eigen::MatrixXd Sbad = bad_full.H * e2.P * bad_full.H.transpose() + bad_full.R;
+  const double bad_expected = bad_full.residual.dot(Sbad.ldlt().solve(bad_full.residual));
+  const auto rejected = m.update(e2, bad, model, s2);
+  EXPECT_FALSE(rejected.accepted);
+  EXPECT_NEAR(rejected.base_nis, bad_expected, 1e-9);
+  EXPECT_GT(rejected.base_nis, 6.0);
+}
+
+// ---------------------------------------------------------------------------
+// Manager: monitor bypass skips only the action scaling and only when the
+// monitor is faulted and base_nis <= 6.0 with non-Suspect quality.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Manager, MonitorBypassGatesOnFaultAndBaseNis)
+{
+  auto c = adaptiveConfig();
+  c.monitor.enable = true;
+  c.monitor.isolate = false;
+  Manager m(c);
+  const LidarPoseObservation model(Eigen::Vector3d::Zero());
+
+  // Small residual: base_nis <= 6. Bypass suppresses the x25 scaling.
+  {
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    s.monitor_faulted = true;
+    s.monitor_has_last = false;
+    const auto z = goodLidar(1000000000LL);
+    const auto out = m.update(e, z, model, s, true);
+    EXPECT_NEAR(out.base_nis, 0.0, 1e-6);
+    EXPECT_NEAR(out.measurement_covariance(0, 0), 0.25, 1e-9);
+    EXPECT_NE(out.quality_reason.find("_SIM8_BYPASS"), std::string::npos);
+  }
+  // Same state without bypass: x25 downweight sees the scaled R.
+  {
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    s.monitor_faulted = true;
+    s.monitor_has_last = false;
+    const auto z = goodLidar(1000000000LL);
+    const auto out = m.update(e, z, model, s, false);
+    EXPECT_NEAR(out.measurement_covariance(0, 0), 6.25, 1e-9);
+  }
+  // Large residual: base_nis > 6, so bypass must not engage.
+  {
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    s.monitor_faulted = true;
+    s.monitor_has_last = false;
+    const auto z = goodLidar(1000000000LL, Eigen::Vector3d(1.5, 0.0, 0.0));
+    const auto out = m.update(e, z, model, s, true);
+    EXPECT_GT(out.base_nis, 6.0);
+    EXPECT_NEAR(out.measurement_covariance(0, 0), 6.25, 1e-9);
+    EXPECT_EQ(out.quality_reason.find("_SIM8_BYPASS"), std::string::npos);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Manager: force_usable only converts a Suspect caused by the backend fitness.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Manager, ForceUsableOnlyForBackendFitnessSuspect)
+{
+  Manager m(adaptiveConfig());
+  const LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto z = goodLidar(1000000000LL);
+  z.fitness = 12.0;  // >= fitness_suspect_min => Suspect
+  {
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    const auto out = m.update(e, z, model, s, false, false);
+    EXPECT_FALSE(out.accepted);
+    EXPECT_EQ(out.reason, "BACKEND_FITNESS_SUSPECT");
+  }
+  {
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    const auto out = m.update(e, z, model, s, false, true);
+    EXPECT_TRUE(out.accepted);
+    EXPECT_NE(out.quality_reason.find("_SIM8_FORCED"), std::string::npos);
+  }
+  // A different Suspect path (SIM-7 injection) must never be forced.
+  {
+    auto c = adaptiveConfig();
+    c.sim7_quality_reject.enable = true;
+    c.sim7_quality_reject.start_s = 0.0;
+    c.sim7_quality_reject.end_s = 100.0;
+    Manager injected(c);
+    auto e = estimateAt(1000000000LL);
+    Manager::State s;
+    const auto good = goodLidar(1000000000LL);
+    const auto out = injected.update(e, good, model, s, false, true);
+    EXPECT_FALSE(out.accepted);
+    EXPECT_EQ(out.reason, "SIM7_QUALITY_REJECT_INJECTION");
+  }
+}
+
+TEST(Sim8C1Manager, PreviewReusesDecision)
+{
+  Manager m(adaptiveConfig());
+  const LidarPoseObservation model(Eigen::Vector3d::Zero());
+  const auto z = goodLidar(1000000000LL, Eigen::Vector3d(0.1, -0.05, 0.02));
+
+  auto e_preview = estimateAt(1000000000LL);
+  Manager::State s_preview;
+  const auto d = m.evaluate(e_preview.x, z);
+  const auto a = m.update(e_preview, z, model, s_preview, false, false, &d);
+
+  auto e_plain = estimateAt(1000000000LL);
+  Manager::State s_plain;
+  const auto b = m.update(e_plain, z, model, s_plain);
+
+  EXPECT_EQ(a.accepted, b.accepted);
+  EXPECT_EQ(a.reason, b.reason);
+  EXPECT_TRUE(e_preview.P.isApprox(e_plain.P, 0.0));
+  EXPECT_TRUE(e_preview.x.p.isApprox(e_plain.x.p, 0.0));
+}
+
+// ---------------------------------------------------------------------------
+// Replay: normal + shadow share a Header; duplicate shadows are rejected;
+// shadows never propagate, linearize or update the estimate/manager state.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Replay, ShadowAndNormalShareStampButDuplicateShadowRejected)
+{
+  auto replay = makeReplay();
+  const auto normal = opticalAt(1030000000LL, 1.0, 0.1);
+  OpticalVelocityMeasurement shadow = normal;
+  shadow.supervisor_only = true;
+
+  ASSERT_TRUE(replay.ingest({normal.stamp_ns, 1, normal}).accepted);
+  const Estimate after_normal = replay.current();
+  const auto lidar_after_normal = replay.lidarState();
+
+  auto r = replay.ingest({shadow.stamp_ns, 2, shadow});
+  EXPECT_TRUE(r.accepted);
+  EXPECT_EQ(r.reason, "SIM8_SHADOW_ONLY");
+  const Estimate after_shadow = replay.current();
+  EXPECT_EQ((after_shadow.x.p - after_normal.x.p).squaredNorm(), 0.0);
+  EXPECT_EQ((after_shadow.x.v - after_normal.x.v).squaredNorm(), 0.0);
+  EXPECT_EQ((after_shadow.P - after_normal.P).squaredNorm(), 0.0);
+  EXPECT_EQ(after_shadow.x.stamp_ns, after_normal.x.stamp_ns);
+  const auto lidar_after_shadow = replay.lidarState();
+  EXPECT_EQ(lidar_after_shadow.last_stamp_ns, lidar_after_normal.last_stamp_ns);
+
+  OpticalVelocityMeasurement duplicate = shadow;
+  const auto dup = replay.ingest({duplicate.stamp_ns, 3, duplicate});
+  EXPECT_FALSE(dup.accepted);
+  EXPECT_EQ(dup.reason, "DUPLICATE_HEADER_STAMP");
+}
+
+TEST(Sim8C1Replay, ShadowBeforeNormalSameStampBothAccepted)
+{
+  auto replay = makeReplay();
+  replay.sim8Config().enable = true;
+  const auto normal = opticalAt(1030000000LL, 1.0, 0.1);
+  auto shadow = normal;
+  shadow.supervisor_only = true;
+
+  // Production order: StateEstimator submits the shadow tap before dispatch.
+  const auto sr = replay.ingest({shadow.stamp_ns, 1, shadow});
+  ASSERT_TRUE(sr.accepted);
+  EXPECT_EQ(sr.reason, "SIM8_SHADOW_ONLY");
+  const auto nr = replay.ingest({normal.stamp_ns, 2, normal});
+  ASSERT_TRUE(nr.accepted);
+  EXPECT_EQ(nr.reason.rfind("KISTLER:", 0), 0u);
+
+  const auto st = replay.sim8State();
+  ASSERT_EQ(st.optical_velocity_count, 1u);
+  const size_t idx = (st.optical_velocity_head + 63u) % 64u;
+  EXPECT_NEAR(st.optical_velocity[idx].vx, 1.0, 1e-12);
+  EXPECT_NEAR(st.optical_velocity[idx].vy, 0.1, 1e-12);
+  EXPECT_EQ(replay.current().x.stamp_ns, normal.stamp_ns);
+}
+
+TEST(Sim8C1Replay, DisabledShadowDoesNotPopulateSupervisor)
+{
+  auto replay = makeReplay();
+  OpticalVelocityMeasurement shadow = opticalAt(1010000000LL, 0.5, 0.0);
+  shadow.supervisor_only = true;
+  ASSERT_TRUE(replay.ingest({shadow.stamp_ns, 1, shadow}).accepted);
+  EXPECT_EQ(replay.sim8State().optical_velocity_count, 0u);
+}
+
+TEST(Sim8C1Replay, EnabledShadowFeedsVelocityRingsDeterministically)
+{
+  auto configure = [](DelayedReplay& r) {
+    auto& c = r.sim8Config();
+    c.enable = true;
+  };
+
+  auto a = makeReplay();
+  auto b = makeReplay();
+  configure(a);
+  configure(b);
+  OpticalVelocityMeasurement o = opticalAt(1010000000LL, 0.5, -0.1);
+  o.supervisor_only = true;
+  WheelVelocityMeasurement w = wheelAt(1010000000LL, 0.5);
+  w.supervisor_only = true;
+  for (auto* replay : {&a, &b}) {
+    ASSERT_TRUE(replay->ingest({o.stamp_ns, 1, o}).accepted);
+    ASSERT_TRUE(replay->ingest({w.stamp_ns, 2, w}).accepted);
+  }
+  const auto sa = a.sim8State();
+  const auto sb = b.sim8State();
+  EXPECT_EQ(sa.optical_velocity_count, 1u);
+  EXPECT_EQ(sa.wheel_velocity_count, 1u);
+  EXPECT_EQ(sa.optical_velocity[0].vx, 0.5);
+  EXPECT_EQ(sa.optical_velocity[0].vy, -0.1);
+  EXPECT_EQ(std::memcmp(&sa, &sb, sizeof(sa)), 0);
+  EXPECT_EQ((a.current().x.p - b.current().x.p).squaredNorm(), 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// Supervisor evidence: 2-of-3 motion persistence.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Supervisor, MotionOkRequiresTwoOfThreeFrames)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  for (int i = 0; i < 3; ++i) {
+    const int64_t t = 1000000000LL + static_cast<int64_t>(i) * 100000000LL;
+    sup.onOptical(t, 0.5, 0.0, st);
+    sup.onWheel(t, 0.5, st);
+    auto z = goodLidar(t, Eigen::Vector3d(0.05 * i, 0.0, 0.0));
+    Sup::LidarEvidence ev;
+    ev.prior_base = z.p_base;
+    ev.prior_yaw = 0.0;
+    ev.residual_valid = true;
+    ev.residual_norm = 0.0;
+    ev.base_nis = 0.5;
+    sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+    if (i == 0) {
+      EXPECT_FALSE(st.motion_ok);
+    }
+    if (i == 2) {
+      // Frames 1 and 2 matched the motion model (frame 0 had no prior).
+      EXPECT_TRUE(st.motion_ok);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Supervisor evidence: +1 m/s Kistler fault with NDT matching Wheel.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Supervisor, KistlerFaultClassifiedOpticalFault)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  constexpr double v_true = 0.5;
+  for (int i = 0; i <= 8; ++i) {
+    const int64_t t = 1000000000LL + static_cast<int64_t>(i) * 100000000LL;
+    sup.onOptical(t, v_true + 1.0, 0.0, st);  // +1 m/s fault
+    sup.onWheel(t, v_true, st);
+    auto z = goodLidar(t, Eigen::Vector3d(v_true * 0.1 * i, 0.0, 0.0));
+    Sup::LidarEvidence ev;
+    ev.prior_base = z.p_base;
+    ev.prior_yaw = 0.0;
+    ev.residual_valid = true;
+    ev.residual_norm = 0.0;
+    ev.base_nis = 0.5;
+    sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+  }
+  EXPECT_EQ(st.trust_source, Sup::TrustSource::OpticalFault);
+  EXPECT_TRUE(st.trust_valid);
+  EXPECT_NEAR(st.trust_vx, v_true, 1e-6);
+  EXPECT_NEAR(st.vel_mu_x, 1.0, 1e-6);
+  EXPECT_TRUE(st.match_wheel);
+  EXPECT_FALSE(st.match_kistler);
+}
+
+// ---------------------------------------------------------------------------
+// Supervisor admission flags.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Supervisor, SentinelAdmissionNeedsVerifiedFrame)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  for (int i = 0; i < 3; ++i) driveFrame(sup, st, ls, i, d);
+  ASSERT_TRUE(st.motion_ok);
+
+  driveFrame(sup, st, ls, 3, d, /*sentinel=*/true);
+  EXPECT_EQ(text(st.reject_reason), "SIM8_SENTINEL_ADMITTED");
+  EXPECT_FALSE(st.frame_reject_sentinel_unverified);
+
+  // An unverified matcher cannot admit a substitutable sentinel frame; the
+  // replay must reject it rather than fusing the substituted fixed R (§7.7).
+  driveFrame(sup, st, ls, 4, d, /*sentinel=*/true, /*matcher_valid=*/false);
+  EXPECT_EQ(text(st.reject_reason), "SIM8_SENTINEL_UNVERIFIED");
+  EXPECT_TRUE(st.frame_reject_sentinel_unverified);
+  EXPECT_FALSE(st.frame_force_usable);
+}
+
+TEST(Sim8C1Supervisor, FitnessForceRequiresKnownRhoP)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Suspect;
+  d.usable = false;
+  d.reason = "BACKEND_FITNESS_SUSPECT";
+
+  {
+    Sup sup(c);
+    auto& st = sup.state();
+    for (int i = 0; i < 3; ++i) driveFrame(sup, st, ls, i, d);
+    EXPECT_TRUE(st.motion_ok);
+    EXPECT_NE(st.rho_p, Sup::Credibility::Unknown);
+    EXPECT_TRUE(st.frame_force_usable);
+
+    // Even a fitness Suspect with a known rho_p must not be forced when the
+    // matcher is invalid (§7.4).
+    driveFrame(sup, st, ls, 3, d, /*sentinel=*/false, /*matcher_valid=*/false);
+    EXPECT_FALSE(st.frame_matcher_ok);
+    EXPECT_FALSE(st.frame_force_usable);
+  }
+  {
+    Sup sup(c);  // no velocity history => rho_p Unknown
+    auto& st = sup.state();
+    const int64_t t = 1000000000LL;
+    auto z = goodLidar(t);
+    Sup::LidarEvidence ev;
+    ev.prior_base = z.p_base;
+    ev.residual_valid = true;
+    ev.residual_norm = 0.0;
+    sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+    EXPECT_EQ(st.rho_p, Sup::Credibility::Unknown);
+    EXPECT_FALSE(st.frame_force_usable);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// C1c residual watch: unexplained residual holds; a prediction drift that
+// explains the residual releases the hold.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Enabled managed-LiDAR replay: normal frames populate the supervisor and an
+// unexplained 1.5 m NDT jump is held (not fused) by the C1c residual gate.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Replay, EnabledC1cHoldsUnexplainedJump)
+{
+  auto replay = makeReplay();
+  Manager::Config lc;
+  lc.mode = Manager::Mode::CalibratedFixed;
+  replay.configureLidar(lc);
+  auto& sc = replay.sim8Config();
+  sc.enable = true;
+  sc.motion.enable = true;
+
+  uint64_t id = 1;
+  int64_t imu_t = 1000000000LL;
+  auto ingestImu = [&](int64_t t) {
+    ImuSample s;
+    s.stamp_ns = t;
+    s.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    ASSERT_TRUE(replay.ingest({t, id++, s}).accepted);
+  };
+  auto ingestFrame = [&](int64_t t, double x) -> ReplayResult {
+    OpticalVelocityMeasurement o = opticalAt(t, 0.5, 0.0);
+    o.supervisor_only = true;
+    EXPECT_TRUE(replay.ingest({t, id++, o}).accepted);
+    WheelVelocityMeasurement w = wheelAt(t, 0.5);
+    w.supervisor_only = true;
+    EXPECT_TRUE(replay.ingest({t, id++, w}).accepted);
+    auto z = goodLidar(t, Eigen::Vector3d(x, 0.0, 0.0));
+    return replay.ingest({t, id++, z});
+  };
+
+  ReplayResult last;
+  for (int i = 1; i <= 6; ++i) {
+    imu_t += 50000000LL;
+    ingestImu(imu_t);
+    if (i % 2 == 0) {
+      last = ingestFrame(imu_t, 0.05 * (i / 2));
+      ASSERT_TRUE(last.accepted);
+      ASSERT_TRUE(last.update.accepted);
+    }
+  }
+  ASSERT_EQ(replay.sim8State().optical_velocity_count, 3u);
+  ASSERT_GT(replay.sim8State().raw_ndt_count, 0u);
+  ASSERT_TRUE(replay.sim8State().motion_ok);
+  ASSERT_GT(replay.sim8State().last_accepted_stamp_ns, 0);
+
+  // A 1.5 m jump from the last accepted pose is inside the baseline NIS gate
+  // but has no prediction-drift explanation, so C1c holds it.
+  imu_t += 50000000LL;
+  ingestImu(imu_t);
+  imu_t += 50000000LL;
+  ingestImu(imu_t);
+  const auto held = ingestFrame(imu_t, 1.70);
+  EXPECT_TRUE(held.accepted);
+  EXPECT_EQ(held.reason, "LIDAR:SIM8_UNEXPLAINED_RESIDUAL");
+  EXPECT_FALSE(held.update.accepted);
+  EXPECT_TRUE(replay.sim8State().residual_hold);
+  // The estimate was not dragged to the 1.7 m jump.
+  EXPECT_LT(replay.current().x.p.x(), 1.0);
+}
+
+TEST(Sim8C1Supervisor, ResidualHoldOnlyWhenUnexplained)
+{
+  auto c = enabledConfig();
+  c.motion.enable = false;
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  // Unexplained: a residual step with no valid d_P candidate holds the frame.
+  {
+    Sup sup(c);
+    auto& st = sup.state();
+    const int64_t t1 = 1200000000LL;
+    Sup::LidarEvidence calm;
+    calm.prior_base = Eigen::Vector3d::Zero();
+    calm.residual_valid = true;
+    calm.residual_norm = 0.2;
+    EXPECT_FALSE(sup.residualHold(estimateAt(t1), goodLidar(t1), d, calm, ls, st));
+
+    const int64_t t2 = t1 + 100000000LL;
+    Sup::LidarEvidence jump;
+    jump.prior_base = Eigen::Vector3d::Zero();
+    jump.residual_valid = true;
+    jump.residual_norm = 1.5;
+    EXPECT_TRUE(sup.residualHold(estimateAt(t2), goodLidar(t2), d, jump, ls, st));
+    EXPECT_TRUE(st.residual_hold);
+    EXPECT_EQ(text(st.reject_reason), "SIM8_UNEXPLAINED_RESIDUAL");
+  }
+
+  // Explained: prediction drift magnitude matches the residual.
+  {
+    Sup sup(c);
+    auto& st = sup.state();
+    const int64_t t_now = 2000000000LL;
+    const int64_t t_ref = t_now - 500000000LL;
+    st.pose_ring[0] = {t_ref, {0.0, 0.0, 0.0}, 0.0};
+    st.pose_ring_head = 1;
+    st.pose_ring_count = 1;
+    sup.onOptical(t_ref, 0.0, 0.0, st);
+    sup.onOptical(t_now, 0.0, 0.0, st);
+    sup.onWheel(t_ref, 0.0, st);
+    sup.onWheel(t_now, 0.0, st);
+    st.residual_watch = true;
+    st.residual_watch_since_ns = t_now - 100000000LL;
+
+    Sup::LidarEvidence ev;
+    ev.prior_base = Eigen::Vector3d(1.5, 0.0, 0.0);
+    ev.residual_valid = true;
+    ev.residual_norm = 1.5;
+    EXPECT_FALSE(sup.residualHold(estimateAt(t_now), goodLidar(t_now), d, ev, ls, st));
+    EXPECT_TRUE(st.d_P_candidate_valid);
+    EXPECT_FALSE(st.residual_hold);
+  }
+}

@@ -14,6 +14,8 @@ struct WheelVelocityMeasurement
   int64_t stamp_ns = 0;
   /// False means no observation is available; zero speed remains a valid value.
   bool valid = false;
+  /// True for the raw SIM-8 supervisor tap: replay must not fuse this event.
+  bool supervisor_only = false;
 };
 
 /** @brief Wheel vx observation with IMU-to-base angular-rate compensation. */

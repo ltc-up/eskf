@@ -64,6 +64,9 @@ struct UpdateResult
   /// Multi-frame innovation monitor diagnostics (NaN/0 when disabled).
   double monitor_statistic = std::numeric_limits<double>::quiet_NaN();
   bool monitor_faulted = false;
+  /// SIM-8: full 6D NIS under the configured base R, before monitor scaling,
+  /// isolation or bounded inflation. NaN when not evaluated.
+  double base_nis = std::numeric_limits<double>::quiet_NaN();
 };
 
 /**

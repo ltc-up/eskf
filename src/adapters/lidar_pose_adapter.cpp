@@ -1,6 +1,7 @@
 #include "eskf_localizer/adapters/lidar_pose_adapter.hpp"
 #include "eskf_localizer/adapters/sensor_adapter.hpp"
 
+#include <cmath>
 #include <sstream>
 
 namespace eskf_localizer {
@@ -28,11 +29,25 @@ bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceS
     reason = "INVALID_HEADER_STAMP";
     return false;
   }
+  bool residual_sentinel = false;
   for (int i = 0; check_sentinel && i < 6; ++i) {
     const double c = m.pose.covariance[i * 7];
     const double invalid_sentinel =
         i < 3 ? kMaximumPositionCovarianceSentinel : kMaximumAngleCovarianceSentinel;
-    if (!std::isfinite(c) || c <= 0. || c >= invalid_sentinel) {
+    if (!std::isfinite(c) || c <= 0.) {
+      std::ostringstream message;
+      message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c
+              << " sentinel=" << invalid_sentinel;
+      reason = message.str();
+      return false;
+    }
+    if (c >= invalid_sentinel) {
+      // C1 may substitute the calibrated observation R for the sentinel
+      // threshold only. Non-finite/non-positive entries were rejected above.
+      if (sentinel_policy_ == SentinelPolicy::SubstituteCalibratedR) {
+        residual_sentinel = true;
+        continue;
+      }
       std::ostringstream message;
       message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c
               << " sentinel=" << invalid_sentinel;
@@ -56,7 +71,8 @@ bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceS
       reason = "NONFINITE_POSITION";
       return false;
     }
-    reason = "VALID";
+    z.covariance_sentinel = residual_sentinel;
+    reason = residual_sentinel ? "VALID_SENTINEL_SUBSTITUTED" : "VALID";
     return true;
   } catch (const std::invalid_argument&) {
     reason = "INVALID_QUATERNION";

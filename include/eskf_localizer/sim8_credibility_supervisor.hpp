@@ -2,8 +2,15 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <type_traits>
+
+#include <Eigen/Core>
+
+#include "eskf_localizer/kalman_filter/eskf_filter.hpp"
+#include "eskf_localizer/manager/lidar_observation_manager.hpp"
+#include "eskf_localizer/measurements/lidar_pose.hpp"
 
 namespace eskf_localizer {
 
@@ -140,7 +147,79 @@ public:
     uint32_t wheel_velocity_head = 0;
     uint32_t wheel_velocity_count = 0;
 
+    /// 16-entry raw NDT map pose ring, updated on every LiDAR frame regardless
+    /// of acceptance (§4.3 endpoint window and C1c evidence).
+    struct RawPoseEntry {
+      int64_t stamp_ns = 0;
+      std::array<double, 3> p{};  // raw NDT map position, metres
+      double yaw = 0.0;
+    };
+    std::array<RawPoseEntry, 16> raw_ndt_ring{};
+    uint32_t raw_ndt_head = 0;
+    uint32_t raw_ndt_count = 0;
+
+    /// Current-frame evidence pinned by residualHold(). All stay fixed-size.
+    std::array<double, 3> frame_prior_p{};
+    double frame_prior_yaw = 0.0;
+    int64_t frame_prior_stamp_ns = 0;
+    bool frame_prior_valid = false;
+    double frame_r_yaw = 0.0;
+    bool frame_motion_valid = false;
+    bool frame_motion_k_ok = false, frame_motion_w_ok = false;
+    bool frame_motion_cons_ok = false, frame_motion_trust_ok = false;
+    bool frame_matcher_ok = true;
+    bool frame_cov_ok = true;
+    bool frame_bypass_monitor = false, frame_force_usable = false;
+    /// A substitutable sentinel frame that failed admission must not fuse (§7.2).
+    bool frame_reject_sentinel_unverified = false;
+    int64_t evidence_stamp_ns = 0;
+
+    /// Per-NDT-frame persistence histories, newest at head-1 (§4.3, §4.4).
+    std::array<uint8_t, 16> motion_hist{};
+    uint32_t motion_hist_head = 0;
+    std::array<uint8_t, 16> disagree_hist{};
+    uint32_t disagree_hist_head = 0;
+    struct TrustStampEntry {
+      int64_t stamp_ns = 0;
+      uint8_t trust = 0;  // static_cast of TrustSource
+    };
+    std::array<TrustStampEntry, 16> trust_hist{};
+    uint32_t trust_hist_head = 0;
+
+    /// Current velocity-window classification evidence (§4.4, §6.2).
+    bool vel_mu_valid = false;
+    double vel_mu_x = 0.0;
+    bool window_k_ok = false, window_w_ok = false, window_cons_ok = false;
+    double window_k = 0.0, window_w = 0.0, window_cons = 0.0;
+    bool match_kistler = false, match_wheel = false;
+    bool optical_window_valid = false, wheel_window_valid = false;
+
+    /// d_P_window candidate pinned on the current frame (§4.5). C1 stores it;
+    /// entry freezing / d_P_rem belong to C2.
+    std::array<double, 2> d_P_candidate{};
+    bool d_P_candidate_valid = false;
+    int64_t d_P_ref_stamp_ns = 0;
+
+    /// Previous-frame inputs for the C1c residual-step trigger (§7.5).
+    std::array<double, 3> prev_prior_p{};
+    int64_t prev_prior_stamp_ns = 0;
+    bool prev_prior_valid = false;
+    double prev_residual_norm = 0.0;
+    bool prev_residual_valid = false;
+    double short_cons_residual_norm = 0.0;
+    bool short_cons_valid = false;
+    bool short_cons_motion_ok = false;
+
+    /// Continuous zero/stuck dwell trackers (§4.4).
+    int64_t optical_zero_since_ns = 0;
+    int64_t wheel_zero_since_ns = 0;
+
     TrustSource trust_source = TrustSource::None;
+    /// Admitted trusted-velocity source value for this frame (§6.2). Valid only
+    /// when trust_valid; never used for suppression in C1.
+    bool trust_valid = false;
+    double trust_vx = 0.0;
+    double trust_vy = 0.0;
     Credibility rho_l = Credibility::Unknown;
     Credibility rho_p = Credibility::Unknown;
     bool motion_ok = false;
@@ -185,6 +264,54 @@ public:
     if (!config_.enable) return false;
     return state_.veto_source == Source::Wheel || state_.suppress_wheel;
   }
+  /// @brief Committed-snapshot veto predicates used by DelayedReplay.
+  bool opticalVeto(const State& s) const {
+    return config_.enable && s.veto_source == Source::Kistler;
+  }
+  bool wheelVeto(const State& s) const {
+    return config_.enable && (s.veto_source == Source::Wheel || s.suppress_wheel);
+  }
+
+  /// Inputs computed by DelayedReplay::step for one managed LiDAR frame.
+  struct LidarEvidence {
+    double base_nis = std::numeric_limits<double>::quiet_NaN();
+    Eigen::Vector3d r_xy = Eigen::Vector3d::Zero();  // map ENU position residual
+    double r_yaw = 0.0;                              // horizontal yaw residual, rad
+    double residual_norm = 0.0;                      // ||r_xy||
+    bool residual_valid = false;
+    /// ESKF-predicted base_link map position at this frame (prior).
+    Eigen::Vector3d prior_base = Eigen::Vector3d::Zero();
+    /// Prior map yaw (estimate R), radians, for body-to-map velocity rotation.
+    double prior_yaw = 0.0;
+  };
+
+  /// Raw velocity tap: finite samples enter a per-source 64-entry window.
+  void onOptical(int64_t stamp_ns, double vx, double vy, State& state) const;
+  void onWheel(int64_t stamp_ns, double vx, State& state) const;
+
+  /// C1c residual watch. Must be called before onLidarPreview() each frame; it
+  /// also refreshes the per-frame evidence used by the preview admissions.
+  bool residualHold(const Estimate& estimate, const LidarPoseMeasurement& z,
+                    const LidarObservationManager::Decision& decision,
+                    const LidarEvidence& evidence,
+                    const LidarObservationManager::State& lidar_state,
+                    State& state) const;
+
+  /// Admission flags (sentinel, monitor bypass, fitness force) and ring append.
+  void onLidarPreview(const Estimate& estimate, const LidarPoseMeasurement& z,
+                      const LidarObservationManager::Decision& decision,
+                      const LidarEvidence& evidence,
+                      const LidarObservationManager::State& lidar_state,
+                      State& state) const;
+
+  /// Post-update bookkeeping: accepted pose, rho_l, d_P_window, post pose ring.
+  void onLidarApplied(const UpdateResult& update, const Estimate& post,
+                      const Eigen::Vector3d& post_base, State& state) const;
+
+  /// C1c hold: append propagated ESKF pose and raw NDT pose, no acceptance.
+  void onLidarHeld(const LidarPoseMeasurement& z, const Estimate& propagated,
+                   const Eigen::Vector3d& propagated_base,
+                   double residual_norm, State& state) const;
 
 private:
   Config config_;
