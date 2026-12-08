@@ -1,0 +1,10 @@
+--- a/src/lidar_fusion_undis_node.cpp
++++ b/src/lidar_fusion_undis_node.cpp
+@@ -195,6 +195,6 @@
+   options.callback_group = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+   uint32_t queue = 10;
+-  rclcpp::QoS qos = rclcpp::QoS(queue);
++  rclcpp::QoS qos = rclcpp::SensorDataQoS();
+   front_sub_.subscribe(this, lidar_topic_names[0], qos.get_rmw_qos_profile(), options);
+   left_sub_.subscribe(this, lidar_topic_names[1], qos.get_rmw_qos_profile(), options);
+   right_sub_.subscribe(this, lidar_topic_names[2], qos.get_rmw_qos_profile(), options);

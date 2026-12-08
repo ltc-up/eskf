@@ -1,0 +1,126 @@
+/**:
+  ros__parameters:
+    use_lidar_pose: true
+    use_gnss: 0
+    use_kistler: true
+    use_wheel_fallback: true
+    use_legacy_wheel_twist: false
+    use_vectornav_fallback: true
+    output:
+      mode: A
+      formal_100hz: true
+    lidar:
+      mode: calibrated_fixed
+      atomic_input: true
+      atomic_topic: /localization/lidar_match
+      diagnostics: true
+      position_variance_m2:
+      - 0.25
+      - 0.25
+      - 0.25
+      attitude_stddev_deg:
+      - 1.0
+      - 1.0
+      - 1.0
+      position_floor_m2: 0.0001
+      position_ceiling_m2: 25.0
+      attitude_floor_rad2: 1.0e-08
+      attitude_ceiling_rad2: 0.1
+      degraded_scale: 3.0
+      maximum_scale: 5.0
+      recovery_scale: 1.0
+      position_in_body: false
+      enable_subspace: false
+      enable_direction_weights: false
+      fixed_reference_gate: true
+      fitness_backend: ''
+      fitness_good_max_m2: 4.0
+      fitness_suspect_min_m2: 10.0
+      interruption_ms: 500.0
+      recovery_confirmations: 0
+      rejected_good_request: 3
+      robust_update_mode: hard_gate
+    imu:
+      bosch_timeout_ms: 50.0
+      pair_window_ms: 10.0
+      calibration_min_pairs: 20
+      bosch_fir:
+      - 1.0
+      vectornav_fir:
+      - 1.0
+    topics:
+      bosch_imu: /sensor/bosch/imu
+      vectornav_imu: /flyeagle/vectornav/raw/imu
+      kistler: /sensor/kistler/measurement
+      kistler_status: /sensor/kistler/status
+      wheel: /vehicle/eav26_bsu/wheels_speed
+      legacy_wheel_twist: /localization/wheel_velocity
+      legacy_wheel_source: /flyeagle/a2rl/eav25_bsu/wheels_speed_01
+      steering: /vehicle/eav26_bsu/psa_status
+      gnss: /flyeagle/vectornav/raw/gps
+      lidar_pose: /localization/ndt_pose
+      initial_pose: /initialpose3d
+      output_candidate: /localization/eskf/output_candidate
+      seed_odom: /localization/eskf/seed_odom
+      planner_s: /flyeagle/a2rl/planner/reference_s_distance
+      odom: /localization/pose_twist_fusion_filter/kinematic_state
+      pose_prediction: /localization/eskf/prediction
+      twist_compat: /localization/twist_estimator/twist_from_ins
+      acc_compat: /localization/acc_lowpass
+    extrinsics:
+      imu_bosch:
+      - 1.465
+      - -0.172
+      - 0.353
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      kistler:
+      - 3.157
+      - 0.0
+      - 0.497
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      vectornav_ant1:
+      - 1.4
+      - 0.0
+      - 1.37
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      vectornav:
+      - 1.863
+      - 0.0
+      - 0.31175
+      - 1.0
+      - 0.0
+      - 0.0
+      - 0.0
+      lidar_front:
+      - 2.123
+      - 0.0
+      - 0.976
+      - -7.312301077184837e-14
+      - 0.7071067811865841
+      - 7.312301077185594e-14
+      - 0.7071067811865109
+      lidar_left:
+      - 1.56
+      - 0.13
+      - 1.03
+      - 0.6123724356958737
+      - -0.3535533905931999
+      - -0.6123724356958372
+      - -0.35355339059313656
+      lidar_right:
+      - 1.56
+      - -0.13
+      - 1.03
+      - 0.612372435695764
+      - 0.35355339059326324
+      - -0.6123724356958007
+      - 0.3535533905933266

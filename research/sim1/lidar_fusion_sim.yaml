@@ -1,0 +1,71 @@
+# SIM-1 only; copied from the production C++ fusion package and overridden from recorded /tf_static.
+# Instantaneous simulator frames: no scan-internal deskew or synthetic point time.
+lidar_log_open: false
+debug_output: false
+cuda_transform: false
+use_undistortion: false
+use_velocity_sensor: false
+lidar_topic_name:
+- /flyeagle/lidar_front/points
+- /flyeagle/lidar_left/points
+- /flyeagle/lidar_right/points
+lidar_external:
+- - 2.123
+  - 0
+  - 0.976
+  - 180
+  - -90
+  - 0
+- - 1.56
+  - 0.13
+  - 1.03
+  - -60
+  - -90
+  - 0
+- - 1.56
+  - -0.13
+  - 1.03
+  - 60
+  - -90
+  - 0
+undistort_to_frame_end: false
+publish_lidar_fusion_topic: /sensor/lidar_fusion/points
+ahrs_topic_name: /a2rl_localization/ahrs
+common_topic_name: /vectornav/raw/common
+vec_imu_external:
+- 1.863
+- 0
+- 0.31175
+- 0
+- 0
+- 0
+attitude_external:
+- 1.677
+- 0
+- 0.056
+- 0.0
+- -90.0
+- 180.0
+kistler_imu_topic_name: /sensor/kistler/imu
+kistler_topic_name: /sensor/kistler/measurement
+kistler_external:
+- 3.157
+- 0
+- 0.497
+- 0
+- 0
+- 0
+bosch_imu_topic_name: /sensor/bosch/imu
+bosch_imu_external:
+- 1.465
+- -0.172
+- 0.353
+- 0
+- 0
+- 0
+x_offset: 4
+y_offset: 8
+z_offset: 12
+timestamp_offset: -1
+intensity_offset: 0
+point_step: 24
