@@ -248,7 +248,7 @@ cd /media/ltc/新加卷/autoeagle/SIM-8/colcon_build/eskf_localizer && ctest --o
 ## 12. 归档与哈希
 
 - 归档目录：`/media/ltc/新加卷/autoeagle/SIM-8/archive/SIM8_final_2026-12-09/`，含 `docs/`、`scripts/`、`provenance/`、14 个闭环与 8 个 Loop8 运行的小产物（events/states/score/日志，不含 52 GiB 回放 MCAP）、输入哈希、`MANIFEST.sha256`（768 个文件）与 `ARCHIVE.md`。
-- 整包：`SIM8_final_2026-12-09.tar.gz`（132 MB），sha256 `2e3bda0917f955dc7a030aa80f6ebf2eab3dd1f0f54fddc603f290a6f90b15fa`。
+- 整包：`SIM8_final_2026-12-09.tar.gz`（约 132 MB），sha256 见同目录 `SIM8_final_2026-12-09.tar.gz.sha256`。
 - 结果目录：`/media/ltc/新加卷/autoeagle/SIM-8/closed_loop/{N,K,K2}_{base,sim8c}`、`.../loop8/{L8_sim8_r2,L8K_sim8_r2}`、历史臂与失败臂保留原名。
 - 构建溯源：`SIM-8/build_provenance/validated_0427/`。
 - 诊断实验保留：`SIM-8/closed_loop/N_diag`（含 `[SIM8_EV]/[SIM8_DEC]/[SIM8_SKIP]` stderr，用于解释唯一 hold 帧；二进制已还原为验证版本）。
