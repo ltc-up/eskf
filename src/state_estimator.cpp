@@ -340,6 +340,16 @@ StateEstimator::VelocityReports StateEstimator::processOptical(
     submit({shadow.stamp_ns, nextEventId(), shadow}, "KISTLER_SHADOW");
   }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
+  if (replay_.sim8().enabled() && replay_.sim8().config().velocity.fallback &&
+      replay_.sim8OpticalVeto()) {
+    // OPTICAL_FAULT fallback (§6.3): Kistler x is not submitted while vetoed;
+    // the shadow tap above keeps detection alive and Wheel becomes the source.
+    // Drop the pre-veto deferred queue so stale low-speed Kistler x cannot be
+    // replayed into the filter after the veto clears.
+    velocity_input_.drain(sample.stamp_ns, false, false);
+    VelocityReports reports;
+    return reports;
+  }
   VelocityReports reports;
   const auto selected = velocity_input_.ingestOptical(sample);
   updateStationaryEvidence();
@@ -361,6 +371,9 @@ StateEstimator::VelocityReports StateEstimator::processWheel(
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   // Suppression follows the velocity observation that the filter actually
   // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.
+  const bool optical_veto = replay_.sim8().enabled() &&
+      replay_.sim8().config().velocity.fallback && replay_.sim8OpticalVeto();
+  velocity_input_.setOpticalVeto(optical_veto);
   const bool kistler_x_fused = fusion_.have_velocity && !fusion_.velocity_from_wheel &&
       fusion_.velocity_stamp_ns > 0 &&
       std::abs(sample.stamp_ns - fusion_.velocity_stamp_ns) <=

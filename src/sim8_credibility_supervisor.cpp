@@ -374,6 +374,58 @@ void computePredictionDrift(const Config& cfg, State& s, const Eigen::Vector3d& 
 }
 
 // Refresh once-per-frame evidence. Raw rings are appended by the caller.
+/// §6.3 suppression/fallback state. Runs on every NDT frame after attribution:
+/// a fault vetoes the faulty source for at most suppress_max_s, AGREE releases
+/// early, and a fault that outlasts the cap is no longer suppressed.
+void applyVelocityVeto(const Config& cfg, State& s, Sim8CredibilitySupervisor::TrustSource trust,
+                       int64_t stamp_ns)
+{
+  using TS = Sim8CredibilitySupervisor::TrustSource;
+  using Source = Sim8CredibilitySupervisor::Source;
+  if (cfg.diagnostics_only) return;
+  const int64_t suppress_ns = static_cast<int64_t>(cfg.recovery.suppress_s * 1e9);
+  const int64_t cap_ns = static_cast<int64_t>(cfg.recovery.suppress_max_s * 1e9);
+  const auto release = [&s]() {
+    s.veto_source = Source::None;
+    s.suppress_wheel = false;
+    s.suppress_until_ns = 0;
+    s.veto_since_ns = 0;
+  };
+  const bool optical_fault = trust == TS::OpticalFault;
+  const bool wheel_fault = trust == TS::WheelFault;
+  if (optical_fault || wheel_fault) {
+    if (s.veto_capped) return;
+    const Source want = optical_fault ? Source::Kistler : Source::Wheel;
+    if (s.veto_source != want || s.veto_since_ns == 0) {
+      s.veto_source = want;
+      s.veto_since_ns = stamp_ns;
+    }
+    if (stamp_ns - s.veto_since_ns >= cap_ns) {
+      release();
+      s.veto_capped = true;
+      s.phase = Sim8CredibilitySupervisor::Phase::Ambiguous;
+      return;
+    }
+    s.suppress_until_ns = stamp_ns + suppress_ns;
+    // OPTICAL_FAULT with fallback=false leaves pure IMU: Wheel is vetoed too.
+    s.suppress_wheel = optical_fault && !cfg.velocity.fallback;
+    return;
+  }
+  if (trust == TS::Agree) {
+    release();
+    s.veto_capped = false;
+    if (s.phase == Sim8CredibilitySupervisor::Phase::Ambiguous)
+      s.phase = Sim8CredibilitySupervisor::Phase::Tracking;
+    return;
+  }
+  // Attribution unclear or single-source: a renewable window expires on its
+  // own rather than flapping off and on.
+  if (s.veto_source != Source::None && stamp_ns > s.suppress_until_ns) {
+    release();
+    s.veto_capped = false;
+  }
+}
+
 void updateEvidence(const Config& cfg, const LidarPoseMeasurement& z,
                     const Sim8CredibilitySupervisor::LidarEvidence& ev, State& s)
 {
@@ -561,6 +613,7 @@ void updateEvidence(const Config& cfg, const LidarPoseMeasurement& z,
   }
 
   appendTrust(s, z.stamp_ns, trust);
+  applyVelocityVeto(cfg, s, trust, z.stamp_ns);
 }
 
 bool explanationOk(double residual_norm, const std::array<double, 2>& d_p, const Config& cfg)

@@ -302,6 +302,11 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     }
     o = gnss_.linearize(s.estimate.x, *p);
   } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+    if (sim8_.enabled() && sim8_.opticalVeto(s.sim8_state)) {
+      // §6.3 pre-fusion suppression; the shadow tap above still feeds detection.
+      reason = "SIM8_SUPPRESSED";
+      return true;
+    }
     if (!optical_.valid(*p)) {
       reason = "KISTLER_INVALID";
       return true;
@@ -313,6 +318,11 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       return true;
     }
   } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (sim8_.enabled() && sim8_.wheelVeto(s.sim8_state)) {
+      // §6.3 WHEEL_FAULT, or OPTICAL_FAULT with fallback=false (pure IMU).
+      reason = "SIM8_SUPPRESSED_WHEEL";
+      return true;
+    }
     if (!wheel_.valid(s.estimate.x, s.held.omega, *p)) {
       reason = "WHEEL_INVALID";
       return true;

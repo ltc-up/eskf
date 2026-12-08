@@ -5,10 +5,12 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <variant>
 
 #include "eskf_localizer/delayed_replay.hpp"
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/manager/lidar_observation_manager.hpp"
+#include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/measurements/lidar_pose.hpp"
 #include "eskf_localizer/sim8_credibility_supervisor.hpp"
 
@@ -611,4 +613,196 @@ TEST(Sim8C1Supervisor, ResidualHoldOnlyWhenUnexplained)
     EXPECT_TRUE(st.d_P_candidate_valid);
     EXPECT_FALSE(st.residual_hold);
   }
+}
+
+// ---------------------------------------------------------------------------
+// V1: zero/stuck attribution, suppression, cap, release, and Wheel fallback.
+// ---------------------------------------------------------------------------
+namespace {
+void v1Frame(Sup& sup, Sup::State& st, Manager::State& ls, const Manager::Decision& d,
+             int i, double v_opt, double v_wheel)
+{
+  const int64_t t = 1000000000LL + static_cast<int64_t>(i) * 100000000LL;
+  sup.onOptical(t, v_opt, 0.0, st);
+  sup.onWheel(t, v_wheel, st);
+  auto z = goodLidar(t, Eigen::Vector3d(v_wheel * 0.1 * i, 0.0, 0.0));
+  Sup::LidarEvidence ev;
+  ev.prior_base = z.p_base;
+  ev.prior_yaw = 0.0;
+  ev.residual_valid = true;
+  ev.residual_norm = 0.0;
+  ev.base_nis = 0.5;
+  sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+}
+} // namespace
+
+TEST(Sim8V1Supervisor, OpticalStuckVetoesKistlerAndWheelWhenNoFallback)
+{
+  for (bool fallback : {false, true}) {
+    auto c = enabledConfig();
+    c.motion.enable = true;
+    c.velocity.fallback = fallback;
+    Sup sup(c);
+    auto& st = sup.state();
+    Manager::State ls;
+    Manager::Decision d;
+    d.quality = Manager::Quality::Good;
+    d.reason = "CALIBRATED_FIXED";
+
+    // Kistler stuck at zero while Wheel and NDT move at 0.8 m/s: dwell 0.5 s.
+    for (int i = 0; i <= 7; ++i) v1Frame(sup, st, ls, d, i, 0.0, 0.8);
+    EXPECT_EQ(st.trust_source, Sup::TrustSource::OpticalFault);
+    EXPECT_EQ(st.veto_source, Sup::Source::Kistler);
+    // fallback=false keeps pure IMU by also vetoing Wheel (§6.3, B4-2).
+    EXPECT_EQ(st.suppress_wheel, !fallback);
+    EXPECT_GT(st.suppress_until_ns, 1700000000LL);
+  }
+}
+
+TEST(Sim8V1Supervisor, AgreeReleasesVetoEarly)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  c.velocity.fallback = false;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  for (int i = 0; i <= 7; ++i) v1Frame(sup, st, ls, d, i, 0.0, 0.8);
+  ASSERT_EQ(st.veto_source, Sup::Source::Kistler);
+  // The 0.5 s velocity window must drain the zero-speed samples before AGREE.
+  for (int i = 8; i <= 14; ++i) v1Frame(sup, st, ls, d, i, 0.8, 0.8);
+  EXPECT_EQ(st.trust_source, Sup::TrustSource::Agree);
+  EXPECT_EQ(st.veto_source, Sup::Source::None);
+  EXPECT_FALSE(st.suppress_wheel);
+}
+
+TEST(Sim8V1Supervisor, PersistentFaultIsCappedAndLatched)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  // Fault starts at t=0.5 s (dwell) and is held past suppress_max_s=2.0 s.
+  for (int i = 0; i <= 30; ++i) v1Frame(sup, st, ls, d, i, 0.0, 0.8);
+  EXPECT_TRUE(st.veto_capped);
+  EXPECT_EQ(st.veto_source, Sup::Source::None);
+  EXPECT_FALSE(st.suppress_wheel);
+  EXPECT_EQ(st.phase, Sup::Phase::Ambiguous);
+}
+
+TEST(Sim8V1VelocityManager, OpticalVetoReleasesWheel)
+{
+  VelocityInputManager m;
+  const auto w = wheelAt(1000000000LL, 0.8);
+  m.ingestOptical(opticalAt(1000000000LL, 1.2, 0.0));
+  auto suppressed = m.ingestWheel(w, /*kistler_x_fused=*/true, true);
+  EXPECT_TRUE(suppressed.wheel_suppressed_by_kistler);
+  EXPECT_TRUE(suppressed.events.empty());
+
+  m.setOpticalVeto(true);
+  auto released = m.ingestWheel(w, /*kistler_x_fused=*/true, true);
+  EXPECT_FALSE(released.wheel_suppressed_by_kistler);
+  ASSERT_EQ(released.events.size(), 1u);
+  EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(released.events.front()));
+}
+
+namespace {
+DelayedReplay v1Replay(bool fallback)
+{
+  DelayedReplay r = makeReplay();
+  LidarObservationManager::Config lc;
+  lc.mode = LidarObservationManager::Mode::CalibratedFixed;
+  r.configureLidar(lc);
+  auto& c = r.sim8Config();
+  c.enable = true;
+  c.motion.enable = true;
+  c.velocity.fallback = fallback;
+  return r;
+}
+
+void v1ReplayFault(DelayedReplay& r, int frames)
+{
+  int64_t id = 1;
+  for (int i = 0; i < frames; ++i) {
+    // First event must be strictly after the initial snapshot stamp (1.0 s).
+    const int64_t t = 1100000000LL + static_cast<int64_t>(i) * 100000000LL;
+    // Keep the zero-order-held IMU within 2*max_interval_s (0.05 s) for
+    // propagation across each 0.1 s frame.
+    for (int64_t off : {84000000LL, 56000000LL, 28000000LL, 0LL}) {
+      ImuSample imu;
+      imu.stamp_ns = t - off;
+      imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+      const auto ri = r.ingest({imu.stamp_ns, id++, imu});
+      ASSERT_TRUE(ri.accepted) << off << " " << ri.reason;
+    }
+    OpticalVelocityMeasurement o = opticalAt(t, 0.0, 0.0);
+    o.supervisor_only = true;
+    const auto ro = r.ingest({t, id++, o});
+    ASSERT_TRUE(ro.accepted) << ro.reason;
+    WheelVelocityMeasurement w = wheelAt(t, 0.8);
+    w.supervisor_only = true;
+    const auto rw = r.ingest({t, id++, w});
+    ASSERT_TRUE(rw.accepted) << rw.reason;
+    const auto z = goodLidar(t, Eigen::Vector3d(0.08 * i, 0.0, 0.0));
+    const auto rz = r.ingest({t, id++, z});
+    ASSERT_TRUE(rz.accepted) << rz.reason;
+  }
+}
+} // namespace
+
+TEST(Sim8V1Replay, SuppressesFaultySourceBeforeFusion)
+{
+  auto replay = v1Replay(/*fallback=*/false);
+  v1ReplayFault(replay, 8);
+  const auto st = replay.sim8State();
+  ASSERT_EQ(st.veto_source, Sup::Source::Kistler);
+  ASSERT_TRUE(st.suppress_wheel);
+
+  const int64_t t2 = 1900000000LL;
+  int64_t id = 100;
+  for (int64_t t : std::array<int64_t, 3>{int64_t{1840000000}, int64_t{1870000000}, t2}) {
+    ImuSample imu;
+    imu.stamp_ns = t;
+    imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    ASSERT_TRUE(replay.ingest({t, id++, imu}).accepted);
+  }
+  const auto wr = replay.ingest({t2, id++, wheelAt(t2, 0.8)});
+  EXPECT_TRUE(wr.accepted);
+  EXPECT_EQ(wr.reason, "SIM8_SUPPRESSED_WHEEL");
+  const auto orr = replay.ingest({t2 + 10000000LL, id++, opticalAt(t2 + 10000000LL, 0.8, 0.0)});
+  EXPECT_TRUE(orr.accepted);
+  EXPECT_EQ(orr.reason, "SIM8_SUPPRESSED");
+}
+
+TEST(Sim8V1Replay, FallbackLetsWheelFuseWhileKistlerSuppressed)
+{
+  auto replay = v1Replay(/*fallback=*/true);
+  v1ReplayFault(replay, 8);
+  const auto st = replay.sim8State();
+  ASSERT_EQ(st.veto_source, Sup::Source::Kistler);
+  ASSERT_FALSE(st.suppress_wheel);
+
+  const int64_t t2 = 1900000000LL;
+  int64_t id = 100;
+  for (int64_t t : std::array<int64_t, 3>{int64_t{1840000000}, int64_t{1870000000}, t2}) {
+    ImuSample imu;
+    imu.stamp_ns = t;
+    imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    ASSERT_TRUE(replay.ingest({t, id++, imu}).accepted);
+  }
+  const auto wr = replay.ingest({t2, id++, wheelAt(t2, 0.8)});
+  EXPECT_TRUE(wr.accepted);
+  EXPECT_NE(wr.reason, "SIM8_SUPPRESSED_WHEEL");
+  const auto orr = replay.ingest({t2 + 10000000LL, id++, opticalAt(t2 + 10000000LL, 0.8, 0.0)});
+  EXPECT_TRUE(orr.accepted);
+  EXPECT_EQ(orr.reason, "SIM8_SUPPRESSED");
 }

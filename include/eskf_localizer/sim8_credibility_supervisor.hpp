@@ -233,6 +233,12 @@ public:
     Source veto_source = Source::None;
     bool suppress_wheel = false;
     int64_t suppress_until_ns = 0;
+    /// Fault onset of the current suppression episode; caps continuous
+    /// suppression at suppress_max_s (§6.3).
+    int64_t veto_since_ns = 0;
+    /// Latched after the suppression cap so a persistent fault is not
+    /// suppressed indefinitely (§6.3).
+    bool veto_capped = false;
     int64_t confirm_since_ns = 0;
     Action last_action = Action::None;
     /// Fixed-size diagnostic reason; C0 leaves it empty.

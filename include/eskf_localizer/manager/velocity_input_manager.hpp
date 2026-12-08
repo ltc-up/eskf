@@ -28,6 +28,8 @@ public:
   static constexpr double kKistlerLowSpeedMps = 1.0;
   /// Research option: a checked, actually fused Kistler sample may supply vx below 1 m/s.
   void setReliabilityFirstLowSpeed(bool enabled) { reliability_first_low_speed_ = enabled; }
+  /// SIM-8 fallback: while Kistler is vetoed, Wheel must not yield to it.
+  void setOpticalVeto(bool enabled) { optical_veto_ = enabled; }
 
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
@@ -44,6 +46,7 @@ public:
 
 private:
   bool reliability_first_low_speed_ = false;
+  bool optical_veto_ = false;
   int64_t last_kistler_ns_ = 0;
   int64_t last_wheel_ns_ = 0;
   int64_t last_wheel_selected_ns_ = 0;
