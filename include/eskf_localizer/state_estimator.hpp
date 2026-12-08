@@ -31,6 +31,7 @@ public:
   Sim8CredibilitySupervisor::Config& sim8Config() { return replay_.sim8Config(); }
 
   LidarObservationManager::State lidarObservationState() const { return replay_.lidarState(); }
+  Sim8CredibilitySupervisor::State sim8State() const { return replay_.sim8State(); }
   LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const {
     return replay_.lidarPhaseAt(now_ns);
   }
@@ -79,6 +80,8 @@ public:
     Eigen::Vector3d v_before = Eigen::Vector3d::Zero();
     Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
     std::optional<ObservationUpdateTrace> header_update;
+    /// Supervisor state after this event, for the §12.4 canonical trace.
+    Sim8CredibilitySupervisor::State sim8_state{};
   };
   struct Submission {
     bool accepted = false;

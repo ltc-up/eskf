@@ -66,7 +66,6 @@ public:
       double max_dt_s = 0.35;
       double window_s = 0.5;
       double window_tol_m = 0.40;
-      double window_order_margin_m = 0.10;
       unsigned persistence_n = 2;
       unsigned persistence_m = 3;
     } motion;
@@ -139,11 +138,13 @@ public:
     double last_accepted_yaw = 0.0;
     int64_t last_accepted_stamp_ns = 0;
 
-    /// Per-source 64-entry velocity ring buffers (§9.1).
-    std::array<VelocitySample, 64> optical_velocity{};
+    /// Per-source velocity ring buffers (§9.1). 256 entries span the 0.5 s
+    /// endpoint window at up to 500 Hz; the real Loop8 streams are 250 Hz,
+    /// so a 64-entry ring covered only half the window on the test vehicle.
+    std::array<VelocitySample, 256> optical_velocity{};
     uint32_t optical_velocity_head = 0;
     uint32_t optical_velocity_count = 0;
-    std::array<VelocitySample, 64> wheel_velocity{};
+    std::array<VelocitySample, 256> wheel_velocity{};
     uint32_t wheel_velocity_head = 0;
     uint32_t wheel_velocity_count = 0;
 
@@ -192,6 +193,13 @@ public:
     bool window_k_ok = false, window_w_ok = false, window_cons_ok = false;
     double window_k = 0.0, window_w = 0.0, window_cons = 0.0;
     bool match_kistler = false, match_wheel = false;
+    /// Diagnostic-only trace fields for the 0.5 s endpoint window (§12.4).
+    bool window_dpl_valid = false;
+    std::array<double, 2> window_dpl{};
+    double window_yaw = 0.0;
+    /// Diagnostic-only trace fields copied from the current frame evidence.
+    double frame_base_nis = std::numeric_limits<double>::quiet_NaN();
+    double frame_r_x = 0.0, frame_r_y = 0.0;
     bool optical_window_valid = false, wheel_window_valid = false;
 
     /// d_P_window candidate pinned on the current frame (§4.5). C1 stores it;
@@ -221,6 +229,8 @@ public:
     double last_beta = 0.0;
     double last_c_max = 0.0;
     double last_c_actual = 0.0;
+    /// Diagnostic-only: last accepted C2 step satisfied delta_p.d_P_init<0.
+    bool last_beta_sign_ok = false;
 
     /// Continuous zero/stuck dwell trackers (§4.4).
     int64_t optical_zero_since_ns = 0;
@@ -245,6 +255,8 @@ public:
     Source veto_source = Source::None;
     bool suppress_wheel = false;
     int64_t suppress_until_ns = 0;
+    /// Diagnostic-only: diagnostics_only mode would have vetoed this frame.
+    bool would_be_veto = false;
     /// Fault onset of the current suppression episode; caps continuous
     /// suppression at suppress_max_s (§6.3).
     int64_t veto_since_ns = 0;
@@ -333,7 +345,7 @@ public:
   void onRecoveryAccepted(const Eigen::Vector2d& delta_p, double c_max, double beta,
                           int64_t stamp_ns, State& state) const;
 
-  /// Raw velocity tap: finite samples enter a per-source 64-entry window.
+  /// Raw velocity tap: finite samples enter a per-source 256-entry window.
   void onOptical(int64_t stamp_ns, double vx, double vy, State& state) const;
   void onWheel(int64_t stamp_ns, double vx, State& state) const;
 

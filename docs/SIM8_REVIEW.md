@@ -474,3 +474,25 @@
 - 已按 §17.2 的非阻断澄清把两点写入设计（不改语义）：§4.5 明确“窗口内 `v_trust` 来源翻转才 AMBIGUOUS、同分类数值过渡不受限”，以及入口帧 `p_E(t_k)` 取更新前先验（与 `r_xy=z−pred` 同一时间基）。第三点（10 Hz 幅度门较紧）保持原设计，由 §12.4 E3a 入口幅度断言作为实验守卫；若实测越界，按评审建议回看 2/3 持续或回看窗长度，属下一轮范围。
 - 澄清后最终设计哈希：`38e89d58d821373f7a51f76a1293e562ace14995739e51f0dc06dcbc6b093e32`（991 行）。
 - 结论：评审闭环完成，进入实现（§15.2 顺序，从 C0 开始）。
+
+---
+
+# 第六轮复核（实现后设计增补，仅评 delta）
+
+## 19. 实现后增补复核（匹配规则、256 项速度环、快照尺寸）
+
+- 评审对象：已评审 v4 基线 `38e89d58d821373f7a51f76a1293e562ace14995739e51f0dc06dcbc6b093e32`（991 行）与其工作树增补的 delta。评审时 delta 稿哈希为 `22ef86b2a7750da2505ed6806e359d49aa92469949373aae82047a64e0d6549e`（988 行）；评审由独立只读代理执行（高等级思考），仅核对 delta 与代码、测试、E5/Loop8 证据，未修改任何文件。
+- delta 内容：§4.5 唯一匹配改为“本方窗口 ok 且对方窗口 fail”，两源均在 0.40 m 容差内时不再归因；§9.1 速度环 64→256 项；§9.3/§11 实测 `State=15 208 B`、Snapshot≈17.3 KB，目标由 <10 KB 放宽到 <20 KB。
+- 评审核对结论：
+  - 代码与规则一致（`src/sim8_credibility_supervisor.cpp` 中 `match_kistler = k_ok && !w_ok`、`match_wheel = w_ok && !k_ok`），both-ok/both-fail 均不匹配，单源路径不归因；E6e 的 `|e_K|>0.40`、Wheel ok 仍唯一 `match(Wheel)`。
+  - 测试同时区分新旧规则与 64/256 项：`BothInToleranceDoesNotAttributeFault` 在旧 0.10 m 顺序余量下会误判 `OPTICAL_FAULT`；`KistlerFaultClassifiedOpticalFaultAt250Hz` 在 64 项下窗口只覆盖 0.256 s、`k_ok/w_ok` 均失败而无法得到 `k≈−0.5`。
+  - `integrateRing` 的 256 项指针缓冲与端点插值正确；256 项在 500 Hz 下覆盖 0.512 s、250 Hz 下 1.024 s，满足当前实车 250 Hz；硬上限约 512 Hz，超过后静默截断，属记录边界。
+  - 尺寸估算与实测 15 208 B 一致；Snapshot≈17.3 KB < 20 KB，`State` 仍 trivially copyable、无堆。
+  - 证据：`L8K_sim8_r2` 的 14 个 OpticalFault 帧均 `match_wheel=1`、`match_kistler=0`，`k∈[−0.61,−0.41]`、`w∈[−0.07,0.07]`；`L8_sim8_r2` 为 1080 Agree + 1 None、0 故障归因；`N_sim8b` 0 抑制、RMSE 0.339。
+- 非阻断项与处理：
+  - N-1 `window_long_fail` 未定义：已在 §4.5 写明 `window_long_fail ≜ ¬window_long_ok`，UNKNOWN 按 fail 处理。
+  - N-2 头文件 `onOptical` 注释仍写 “64-entry”：已改为 256-entry（仅注释，行为不变）。
+  - N-3 E5 证据未直接归档：已改为引用可核查的归档结果——`N_sim8` 在相对 42.8 s 出现错误 `OPTICAL_FAULT`，Kistler 融合缺口 1.22 s，Seed P99/最大误差 1.058/1.215 m（基线 0.504/0.515 m）；`N_sim8b` 无缺口且回到 0.504/0.515 m。删除未归档的 `|e_K|=0.29/|e_W|=0.10` 具体数值。
+  - N-4 §12.3 E5 行未定义正常对照臂：已补“含无注入正常对照臂（N_base/N_sim8b）”。
+- 处理后的最终设计哈希：`964625b5f487b3705d8e8edd2bca5a481cf8b2c343e80846ded6713f842500a1`（988 行）。N-1/N-2/N-4 为文字/注释修正，N-3 仅把证据改为归档可核查值；匹配规则、256 项环与尺寸声明未变，不触发重跑。
+- 结论：**PASS**。增补与代码、测试及 E5/Loop8 证据一致，无阻断性矛盾。§17/§18 的历史结论与哈希保持不变；本 §19 只记录实现后 delta 的复核与处理。

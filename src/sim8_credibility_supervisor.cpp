@@ -92,19 +92,53 @@ WindowMean meanInWindow(const std::array<VelocitySample, N>& ring, uint32_t coun
 }
 
 /// Trapezoid integral of body velocity over [t0, t1], rotated into the map with
-/// one nearest-yaw midpoint rotation. Requires at least two samples.
+/// one nearest-yaw midpoint rotation. The velocity samples are not aligned with
+/// the NDT frame stamps, so the integral is closed to both endpoints with the
+/// neighbouring samples. Leaving the edges open biases the result by one sample
+/// period times speed (up to ~0.5 m at 50 m/s), which is larger than the
+/// attribution tolerance.
 template <size_t N>
 bool integrateRing(const std::array<VelocitySample, N>& ring, uint32_t count, uint32_t head,
                    bool has_y, int64_t t0, int64_t t1, double yaw, Eigen::Vector2d& out)
 {
-  std::array<const VelocitySample*, 64> pts{};
+  std::array<const VelocitySample*, 256> pts{};
   size_t n = 0;
+  const VelocitySample* pre = nullptr;
+  const VelocitySample* post = nullptr;
   for (uint32_t k = 0; k < count && n < pts.size(); ++k) {
     const auto& smp = velocityAt(ring, count, head, k);
-    if (smp.stamp_ns < t0 || smp.stamp_ns > t1) continue;
+    if (smp.stamp_ns < t0) {
+      pre = &smp;
+      continue;
+    }
+    if (smp.stamp_ns > t1) {
+      if (!post) post = &smp;
+      continue;
+    }
     pts[n++] = &smp;
   }
-  if (n < 2) return false;
+  if (n == 0) {
+    if (!pre || !post) return false;
+    const double dt = static_cast<double>(post->stamp_ns - pre->stamp_ns) * 1e-9;
+    if (!(dt > 0.0)) return false;
+    const double a = static_cast<double>(t0 - pre->stamp_ns) / 1e9;
+    const double b = static_cast<double>(t1 - pre->stamp_ns) / 1e9;
+    const double vx = pre->vx + (post->vx - pre->vx) * (0.5 * (a + b) / dt);
+    const double vy = has_y ? pre->vy + (post->vy - pre->vy) * (0.5 * (a + b) / dt) : 0.0;
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    out = Eigen::Vector2d(c * vx - s * vy, s * vx + c * vy) * (b - a);
+    return true;
+  }
+  const auto valueAt = [&](const VelocitySample* a, const VelocitySample* b, int64_t t,
+                           Eigen::Vector2d& v) {
+    const double span = static_cast<double>(b->stamp_ns - a->stamp_ns) * 1e-9;
+    if (!(span > 0.0)) return false;
+    const double r = static_cast<double>(t - a->stamp_ns) / 1e9 / span;
+    const double k = std::clamp(r, 0.0, 1.0);
+    v = Eigen::Vector2d(a->vx + (b->vx - a->vx) * k,
+                        has_y ? a->vy + (b->vy - a->vy) * k : 0.0);
+    return true;
+  };
   Eigen::Vector2d body = Eigen::Vector2d::Zero();
   for (size_t i = 1; i < n; ++i) {
     const double dt = static_cast<double>(pts[i]->stamp_ns - pts[i - 1]->stamp_ns) * 1e-9;
@@ -112,6 +146,18 @@ bool integrateRing(const std::array<VelocitySample, N>& ring, uint32_t count, ui
     const double vx = 0.5 * (pts[i]->vx + pts[i - 1]->vx);
     const double vy = has_y ? 0.5 * (pts[i]->vy + pts[i - 1]->vy) : 0.0;
     body += Eigen::Vector2d(vx, vy) * dt;
+  }
+  Eigen::Vector2d v_edge;
+  if (pre && valueAt(pre, pts[0], t0, v_edge)) {
+    const double dt = static_cast<double>(pts[0]->stamp_ns - t0) * 1e-9;
+    if (dt > 0.0) body += 0.5 * (v_edge + Eigen::Vector2d(pts[0]->vx, has_y ? pts[0]->vy : 0.0)) * dt;
+  }
+  if (post && valueAt(pts[n - 1], post, t1, v_edge)) {
+    const double dt = static_cast<double>(t1 - pts[n - 1]->stamp_ns) * 1e-9;
+    if (dt > 0.0) body += 0.5 * (Eigen::Vector2d(pts[n - 1]->vx, has_y ? pts[n - 1]->vy : 0.0) + v_edge) * dt;
+  } else {
+    const double dt = static_cast<double>(t1 - pts[n - 1]->stamp_ns) * 1e-9;
+    if (dt > 0.0) body += Eigen::Vector2d(pts[n - 1]->vx, has_y ? pts[n - 1]->vy : 0.0) * dt;
   }
   const double c = std::cos(yaw), s = std::sin(yaw);
   out = Eigen::Vector2d(c * body.x() - s * body.y(), s * body.x() + c * body.y());
@@ -268,6 +314,8 @@ struct EndpointWindow {
   bool k_ok = false, w_ok = false, cons_ok = false;
   double e_k = 0.0, e_w = 0.0, e_cons = 0.0;
   int64_t ref_stamp_ns = 0;
+  Eigen::Vector2d dpl = Eigen::Vector2d::Zero();
+  double yaw = 0.0;
 };
 
 EndpointWindow endpointWindow(const Config& cfg, const State& s,
@@ -287,6 +335,8 @@ EndpointWindow endpointWindow(const Config& cfg, const State& s,
   const int64_t mid = (ref.stamp_ns + t_now) / 2;
   const double yaw = nearestPoseYaw(s, mid, yawOf(Eigen::Matrix3d::Identity()));
   const Eigen::Vector2d dpl(z.p_base.x() - ref.p[0], z.p_base.y() - ref.p[1]);
+  out.dpl = dpl;
+  out.yaw = yaw;
   Eigen::Vector2d dk, dw;
   const bool ok_k = integrateRing(s.optical_velocity, s.optical_velocity_count,
                                   s.optical_velocity_head, true, ref.stamp_ns, t_now, yaw, dk);
@@ -382,7 +432,11 @@ void applyVelocityVeto(const Config& cfg, State& s, Sim8CredibilitySupervisor::T
 {
   using TS = Sim8CredibilitySupervisor::TrustSource;
   using Source = Sim8CredibilitySupervisor::Source;
-  if (cfg.diagnostics_only) return;
+  if (cfg.diagnostics_only) {
+    s.would_be_veto = trust == TS::OpticalFault || trust == TS::WheelFault;
+    return;
+  }
+  s.would_be_veto = false;
   const int64_t suppress_ns = static_cast<int64_t>(cfg.recovery.suppress_s * 1e9);
   const int64_t cap_ns = static_cast<int64_t>(cfg.recovery.suppress_max_s * 1e9);
   const auto release = [&s]() {
@@ -436,6 +490,9 @@ void updateEvidence(const Config& cfg, const LidarPoseMeasurement& z,
   s.frame_prior_yaw = ev.prior_yaw;
   s.frame_prior_valid = true;
   s.frame_r_yaw = ev.r_yaw;
+  s.frame_base_nis = ev.base_nis;
+  s.frame_r_x = ev.r_xy.x();
+  s.frame_r_y = ev.r_xy.y();
   s.frame_matcher_ok =
       !(z.matcher_valid && !*z.matcher_valid) && !(z.converged && !*z.converged);
   s.frame_cov_ok = true;  // calibrated R is always available after adaptation
@@ -527,18 +584,20 @@ void updateEvidence(const Config& cfg, const LidarPoseMeasurement& z,
   s.window_k = ew.e_k;
   s.window_w = ew.e_w;
   s.window_cons = ew.e_cons;
+  s.window_dpl_valid = ew.valid;
+  s.window_dpl = {ew.dpl.x(), ew.dpl.y()};
+  s.window_yaw = ew.yaw;
 
   TrustSource trust = TrustSource::None;
   if (om.valid && wm.valid) {
     const bool disagree = std::abs(s.vel_mu_x) > cfg.velocity.disagree_mps;
     appendBit(s.disagree_hist, s.disagree_hist_head, disagree);
     const bool persistent = recentCount(s.disagree_hist, s.disagree_hist_head, 4) >= 3;
-    s.match_kistler =
-        ew.k_ok && (!ew.w_ok || std::abs(ew.e_k) + cfg.motion.window_order_margin_m <=
-                                   std::abs(ew.e_w));
-    s.match_wheel =
-        ew.w_ok && (!ew.k_ok || std::abs(ew.e_w) + cfg.motion.window_order_margin_m <=
-                                   std::abs(ew.e_k));
+    // A unique match requires the other source to actually fail its own
+    // motion-consistency bound. Residual ordering alone is not fault evidence
+    // when both sources are inside the noise tolerance.
+    s.match_kistler = ew.k_ok && !ew.w_ok;
+    s.match_wheel = ew.w_ok && !ew.k_ok;
     if (o_stuck) {
       trust = TrustSource::OpticalFault;
     } else if (w_stuck) {
@@ -694,7 +753,6 @@ void Sim8CredibilitySupervisor::Config::validate() const
       !positive(m.k_sigma) || !nonnegative(m.wheel_sigma_scale) ||
       !nonnegative(m.sigma_floor_m) || !positive(m.max_dt_s) ||
       !positive(m.window_s) || !positive(m.window_tol_m) ||
-      !nonnegative(m.window_order_margin_m) ||
       m.persistence_n == 0 || m.persistence_m < m.persistence_n ||
       !positive(v.window_s) || !positive(v.disagree_mps) ||
       !positive(v.severe_disagree_mps) ||
@@ -1081,6 +1139,7 @@ void Sim8CredibilitySupervisor::onRecoveryAccepted(const Eigen::Vector2d& delta_
   state.last_beta = beta;
   state.last_c_max = c_max;
   state.last_c_actual = c_actual;
+  state.last_beta_sign_ok = true;
   const auto& rc = config_.recovery;
   const double rem = std::hypot(state.d_P_rem[0], state.d_P_rem[1]);
   const double elapsed = state.recovery_since_ns > 0

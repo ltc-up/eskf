@@ -640,6 +640,7 @@ void StateEstimator::complete(Submission& report, const SensorEvent& event,
 {
   if (!result.revised_decisions.empty()) reconcileRevisions(result.revised_decisions);
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
+  completed.sim8_state = replay_.sim8StateAtEvent(event.id);
   if (header_update && header_update->available) completed.header_update = *header_update;
   if (frontier_before) {
     completed.has_trace_before = true;

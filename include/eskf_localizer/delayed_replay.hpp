@@ -173,6 +173,12 @@ public:
   Sim8CredibilitySupervisor::State sim8State() const {
     return snapshots_.empty() ? base_.sim8_state : snapshots_.back().sim8_state;
   }
+  /** @brief Supervisor state after a retained event, for the canonical trace. */
+  Sim8CredibilitySupervisor::State sim8StateAtEvent(uint64_t id) const {
+    for (size_t i = 0; i < events_.size() && i < snapshots_.size(); ++i)
+      if (events_[i].id == id) return snapshots_[i].sim8_state;
+    return sim8State();
+  }
   /// Optical (Kistler) velocity veto from the committed snapshot; V1/C2 populate it.
   bool sim8OpticalVeto() const { return sim8_.opticalVeto(sim8State()); }
   /// Any active velocity-source veto from the committed snapshot.

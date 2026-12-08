@@ -251,8 +251,9 @@ TEST(Sim8Fixed, StableWrongOffsetHeldThenAmbiguous)
   EXPECT_EQ(Sup::Phase::Ambiguous, h.r.sim8State().phase);
 }
 
-// (E) Kistler small bias (+0.8 m/s) while the vehicle moves at 0.5 m/s.
-// The NDT motion matches the Wheel, so Kistler is vetoed and the Wheel fuses.
+// (E) Kistler small bias (+1.0 m/s, the §4.2 boundary) while the vehicle moves
+// at 0.5 m/s. The NDT motion fails the Kistler window bound, so Kistler is
+// vetoed and the Wheel fuses.
 TEST(Sim8Fixed, SmallKistlerBiasIsVetoedAndVelocityRecovers)
 {
   auto replay = makeReplay(calibratedConfig());
@@ -262,7 +263,7 @@ TEST(Sim8Fixed, SmallKistlerBiasIsVetoedAndVelocityRecovers)
   c.velocity.fallback = true;  // Kistler fault falls back to Wheel
   Harness h(std::move(replay));
 
-  for (int i = 0; i < 14; ++i) h.frame(i, 1.3, 0.5, {0.05 * i, 0.0, 0.0});
+  for (int i = 0; i < 14; ++i) h.frame(i, 1.5, 0.5, {0.05 * i, 0.0, 0.0});
 
   const auto& st = h.r.sim8State();
   EXPECT_EQ(Sup::Source::Kistler, st.veto_source);
@@ -272,7 +273,7 @@ TEST(Sim8Fixed, SmallKistlerBiasIsVetoedAndVelocityRecovers)
   h.imu(t - 60000000LL, 0.0);
   h.imu(t - 30000000LL, 0.0);
   h.imu(t, 0.0);
-  const auto ro = h.r.ingest({t, h.id++, opticalAt(t, 1.3)});
+  const auto ro = h.r.ingest({t, h.id++, opticalAt(t, 1.5)});
   EXPECT_TRUE(ro.accepted);
   EXPECT_EQ("SIM8_SUPPRESSED", ro.reason);
   const auto rw = h.r.ingest({t + 10000000LL, h.id++, wheelAt(t + 10000000LL, 0.5)});
@@ -282,6 +283,62 @@ TEST(Sim8Fixed, SmallKistlerBiasIsVetoedAndVelocityRecovers)
   const double vx = h.r.current().x.v.x();
   EXPECT_GT(vx, 0.30);
   EXPECT_LT(vx, 0.90);
+}
+
+// (G) Production sampling: velocity arrives at ~100 Hz while NDT is 10 Hz, so
+// the last velocity sample of a 0.5 s window can trail the NDT stamp by almost
+// one sample period. At 50 m/s an open-edge trapezoid loses ~0.5 m, larger
+// than the 0.40 m attribution tolerance, and would veto a healthy source. The
+// endpoint-closed integral must keep both sources inside the tolerance and
+// still attribute a +1 m/s step to the Kistler.
+TEST(Sim8Fixed, UnalignedHundredHzVelocityWindowStaysInsideTolerance)
+{
+  auto replay = makeReplay(calibratedConfig());
+  auto& c = replay.sim8Config();
+  c.enable = true;
+  c.motion.enable = true;
+  c.velocity.fallback = true;
+  Harness h(std::move(replay));
+
+  constexpr double kSpeed = 50.0;
+  bool normal_ok = false;
+  bool fault_veto = false;
+  bool fault_trust = false;
+
+  for (int i = 0; i < 45; ++i) {
+    const int64_t t = kStart + 100000000LL + static_cast<int64_t>(i) * kFrame;
+    const bool faulted = i >= 24 && i < 34;
+    // 9 samples over [t-0.09, t-0.01]: a 10 ms trailing edge remains when the
+    // NDT frame at t closes the 0.5 s window.
+    for (int k = 0; k < 9; ++k) {
+      const int64_t ts = t - 90000000LL + static_cast<int64_t>(k) * 10000000LL;
+      h.imu(ts, 0.0);
+      auto shadow_os = opticalAt(ts, faulted ? kSpeed + 1.0 : kSpeed);
+      shadow_os.supervisor_only = true;
+      const auto rso = h.r.ingest({ts, h.id++, shadow_os});
+      ASSERT_TRUE(rso.accepted) << rso.reason;
+      const auto ro = h.r.ingest({ts, h.id++, opticalAt(ts, faulted ? kSpeed + 1.0 : kSpeed)});
+      ASSERT_TRUE(ro.accepted) << ro.reason;
+      auto ws = wheelAt(ts, kSpeed);
+      ws.supervisor_only = true;
+      const auto rw = h.r.ingest({ts, h.id++, ws});
+      ASSERT_TRUE(rw.accepted) << rw.reason;
+    }
+    h.imu(t, 0.0);
+    const auto rz = h.r.ingest({t, h.id++,
+                                goodLidar(t, {kSpeed * 0.1 * i, 0.0, 0.0})});
+    ASSERT_TRUE(rz.accepted) << rz.reason;
+
+    const auto& st = h.r.sim8State();
+    if (i >= 8 && i < 20 && st.window_k_ok && st.window_w_ok) normal_ok = true;
+    if (i >= 28 && i <= 33) {
+      fault_trust = fault_trust || st.trust_source == Sup::TrustSource::OpticalFault;
+      fault_veto = fault_veto || st.veto_source == Sup::Source::Kistler;
+    }
+  }
+  EXPECT_TRUE(normal_ok) << "open-edge integration would fail the normal window";
+  EXPECT_TRUE(fault_trust);
+  EXPECT_TRUE(fault_veto);
 }
 
 // (F) Post-fusion correction tested on its own. The pre-fusion layer is

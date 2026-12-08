@@ -396,16 +396,14 @@ Ambiguous ──(5 s 干净帧 或 外部重定位)──▶ Tracking
 | SINGLE_SOURCE | 仅一路有效 | 只监视，不进入 C2 |
 | FAULT_NOT_FUSED | 故障源不是当前融合源 | 只记录；不抑制、不修正（无漂移） |
 
-“匹配”不再用单区间 4σ，而用 §4.3 的 0.5 s 端点窗口：
+“匹配”不再用单区间 4σ，而用 §4.3 的 0.5 s 端点窗口，且**只有对方超差时才算唯一匹配**：
 
 ```text
-match(Kistler) ⇔ window_long_ok(Kistler)
-                 ∧ (Wheel 无效 ∨ |e_long^K(W)| + 0.10 ≤ |e_long^W(W)|)
-match(Wheel)   ⇔ window_long_ok(Wheel)
-                 ∧ (Kistler 无效 ∨ |e_long^W(W)| + 0.10 ≤ |e_long^K(W)|)
+match(Kistler) ⇔ window_long_ok(Kistler) ∧ window_long_fail(Wheel)
+match(Wheel)   ⇔ window_long_ok(Wheel)   ∧ window_long_fail(Kistler)
 ```
 
-两源都有效且分离量 <0.10 m 时不算唯一匹配，按 AMBIGUOUS 处理；两源都超出 0.40 m 时同样 AMBIGUOUS。这样 19.3 Hz、+1 m/s（0.5 s 窗口残差 ≈0.5 m）可由速度窗口检出、由窗口运动残差唯一归因，而不是依赖 0.35 s 内最大 0.35 m 的单区间残差。只用于源归因，不用于绝对位置证明。
+其中 `window_long_fail(ref) ≜ ¬window_long_ok(ref)`：窗口 UNKNOWN 按“不 ok”处理，保留旧版“对方无效即匹配”的语义。两源残差都在 0.40 m 内时，无论二者的大小顺序或分离量如何，都不构成故障证据，按 AMBIGUOUS 处理、不抑制；两源都超出时同样 AMBIGUOUS。早期版本用“0.10 m 顺序余量”在两源都有效时选唯一匹配；E5 正常对照臂（无注入，SIM-0 约 30 m/s 直线加速、Kistler 约 2% 偏低）在相对 42.8 s 处把两个容差内的源判成 `OPTICAL_FAULT`，错误抑制 Kistler 1.22 s：`N_sim8` 的 Seed 位置 P99/最大误差为 1.058/1.215 m，基线 `N_base` 为 0.504/0.515 m。改为仅“对方超差”后，`N_sim8b` 无错误抑制（Kistler 融合缺口 0），P99/最大误差回到 0.504/0.515 m。残差排序本身属于幅度比较，不能单独作为故障来源，故删除该分支。+1 m/s 故障（19.3 Hz 窗口残差≈0.5 m、10 Hz 同样 >0.40 m）仍因 Kistler 真实超差而唯一归因。只用于源归因，不用于绝对位置证明。
 
 表中的 `v_trust` 只是监督器/C2 的参考速度，**不改变基线融合源选择**：AGREE 时仍按现有规则以 Kistler 融合并抑制 Wheel，监督器关闭或正常时逐事件与基线一致。
 
@@ -599,7 +597,7 @@ trust_source ∈ {OPTICAL_FAULT→Wheel, WHEEL_FAULT→Kistler}
 `Sim8CredibilitySupervisor`（`include/eskf_localizer/sim8_credibility_supervisor.hpp`，Eigen-only，可平凡拷贝）：
 
 - Config：enable、diagnostics_only、阈值、窗口、抑制时长、c_max 系数、soft_nis、fallback 等；`validate()` 检查 `window_s>0`、`0<cos<1`、`0≤β_max`、`c_max>0`、`suppress_s>0` 等。
-- State（进入 `Snapshot`，固定数组，无堆分配）：phase、epoch、**ESKF 位姿环（32 项：stamp、处理后 `p`、yaw，供 `t_ref` 回溯）**、`d_P_window/d_P_init/d_P_rem`、上一 NDT pose/stamp（仅 accepted 帧）、速度窗口环形缓冲（**每源 64 项**，Kistler/Wheel 各一，按 source+stamp 去重）、`trust_source`、`rho_l/rho_p`、`motion_ok`、`corr_total`、residual-watch 状态、`veto_source`、`suppress_wheel`（`fallback=false` 时对 Wheel 的额外 veto）、`suppress_until_ns`、`confirm_since_ns`、`last_action`、`reject_reason` 等。位姿环在每个 LiDAR 事件处理完后追加（accepted/`SIM8_FORCED` 写更新后位置；hold 写传播后位置），因此被 hold 的窗口仍能提供 `t_ref`；环内旧值只在回滚/迟到重放时刷新。
+- State（进入 `Snapshot`，固定数组，无堆分配）：phase、epoch、**ESKF 位姿环（32 项：stamp、处理后 `p`、yaw，供 `t_ref` 回溯）**、`d_P_window/d_P_init/d_P_rem`、上一 NDT pose/stamp（仅 accepted 帧）、速度窗口环形缓冲（**每源 256 项**，Kistler/Wheel 各一，按 source+stamp 去重；Loop8 实车 250 Hz 下 64 项只覆盖约 0.26 s，0.5 s 端点窗口缺半程，故按 ≥500 Hz 余量取 256）、`trust_source`、`rho_l/rho_p`、`motion_ok`、`corr_total`、residual-watch 状态、`veto_source`、`suppress_wheel`（`fallback=false` 时对 Wheel 的额外 veto）、`suppress_until_ns`、`confirm_since_ns`、`last_action`、`reject_reason` 等。位姿环在每个 LiDAR 事件处理完后追加（accepted/`SIM8_FORCED` 写更新后位置；hold 写传播后位置），因此被 hold 的窗口仍能提供 `t_ref`；环内旧值只在回滚/迟到重放时刷新。
 - 纯函数：`motionResidual`、`classifySource`、`attribution`、`betaForCap`；状态更新：`onLidarPreview`、`onLidarApplied`、`onOptical`、`onWheel`、`onImu`（仅记录 yaw/速度窗口边界）。
 
 ### 9.2 插入点（与实际代码一致）
@@ -644,7 +642,7 @@ if (!sim8_.residualHold(s.estimate, *p, decision, base_nis, s.lidar_state, s.sim
 
 ### 9.3 Snapshot、回滚与确定性
 
-- `DelayedReplay::Snapshot` 增加 `Sim8CredibilitySupervisor::State sim8_state`；`Snapshot` 总大小目标 <10 KB（速度窗口每源 64 项×~32 B×2≈4 KB + ESKF 位姿环 32×~48 B≈1.5 KB + 其余 <1 KB；`LidarObservationManager::State` 原有）。
+- `DelayedReplay::Snapshot` 增加 `Sim8CredibilitySupervisor::State sim8_state`；实测 `State`=15,208 B，`Snapshot`≈17.3 KB（速度窗口每源 256 项×24 B×2≈12 KB + ESKF 位姿环 32×40 B≈1.3 KB + raw NDT 环/历史/其余≈2 KB；`LidarObservationManager::State` 原有）。原 <10 KB 目标按 100 Hz/64 项设定，250 Hz 实车覆盖不足后放宽到 <20 KB。
 - 每次试探更新前保存完整 `Snapshot`（estimate+held+lidar_state+sim8_state）；拒绝时整体还原（N-12）。
 - 所有时间用 Header 时间；`suppress_until_ns`、`confirm_since_ns`、`epoch` 都在 State 内。
 - 迟到事件：回滚后按时间序重放，`sim8_state` 一起回滚（含 ESKF 位姿环与 `suppress_wheel`）；跨 epoch 的迟到事件重新分类。`sim8.enable=true` 时，Wheel/optical 的 shadow 事件已进入 replay（去重键含 `supervisor_only`，§6.3），因此上游 `VelocityInputManager` 的抑制不再导致监督器缺样本；fallback 的真实 Wheel 融合事件仍由 veto 状态决定，迟到重放按事件重算。shadow 事件本身不写位姿环（它不在 LiDAR 分支），重放不改变 `d_P_window`。
@@ -706,7 +704,6 @@ sim8.motion.sigma_floor_m=0.0
 sim8.motion.max_dt_s=0.35
 sim8.motion.window_s=0.5
 sim8.motion.window_tol_m=0.40
-sim8.motion.window_order_margin_m=0.10
 sim8.motion.persistence_n=2
 sim8.motion.persistence_m=3
 sim8.velocity.window_s=0.5
@@ -742,8 +739,8 @@ sim8.recovery.yaw_enable=false
 ## 11. 计算开销
 
 - 每个 NDT 帧：`evaluate` 一次并由 `update(preview)` 复用；监督器 O(1) 速度窗口更新 + 2×2 运动残差 + 一次 15×15 rank-1 膨胀（仅在 C2 帧）；无新矩阵求逆（Joseph 已有）。
-- 每个速度样本：环形缓冲 O(1)；`sim8.enable=true` 时每个 optical/wheel 样本多一个 shadow 事件，500 ms 历史约增加 100 个轻量事件/源；关闭态零额外事件。
-- `Snapshot` 增加 <10 KB；500 ms horizon、100 Hz 速度约 50 个快照，复制 <0.5 MB/滤波器，可接受；需在 gtest/基准中验证 P99。
+- 每个速度样本：环形缓冲 O(1)；`sim8.enable=true` 时每个 optical/wheel 样本多一个 shadow 事件，500 ms 历史约增加 125 个轻量事件/源（250 Hz）；关闭态零额外事件。
+- `Snapshot` 增加 ~17 KB；500 ms horizon 下 250 Hz 速度+100 Hz IMU+20 Hz LiDAR 约 190 个快照，复制 ≈3.2 MB/滤波器；100 Hz 仿真约 80 个快照 ≈1.4 MB；需在基准中验证 P99。
 - 预算：监督器 P99 ≤10 µs/帧；完整融合 P99 相对基线增量 ≤5%；实车 19.3 Hz 留足余量。
 
 ---
@@ -778,7 +775,7 @@ sim8.recovery.yaw_enable=false
 | E4b | 错误 NDT 跳变 1/2/5 m | 反例 | 1/2 m：跳变触发 B hold，0 接纳；5 m：物理门拒绝；0 次 C2 |
 | E4c | 稳定偏移 + 0.5 m 漂移 | P5 反例 | 幅度不一致 → hold/AMBIGUOUS |
 | E4d | 两源同向 1 m/s 偏差 + 正确 NDT 0.6 m | 共同模式反例 | 0 次 C1c hold；不得用 AGREE 的 d_P 拒绝正确 NDT |
-| E5 | 闭环 +1 m/s 1 s / 哨兵 | 闭环安全 | XY RMSE ≤1.5×基线；无 >5 m 外溢；Seed 跳变 ≤0.5 m |
+| E5 | 闭环 +1 m/s 1 s / 哨兵，含无注入正常对照臂（N_base/N_sim8b） | 闭环安全 | XY RMSE ≤1.5×基线；无 >5 m 外溢；Seed 跳变 ≤0.5 m |
 | E6a | 合成光学零速（0.8 m/s，2 s） | OPTICAL_STUCK | 0.5 s 内识别；抑制后漂移 ≤0.5 m；否则 AMBIGUOUS |
 | E6b | 合成 Wheel 零速（2 s） | WHEEL_STUCK | 对称；0.5 s 内识别；漂移 ≤0.5 m |
 | E6c | 真实 Loop7 输入审计 | 事实确认 | 只报告 Kistler/Wheel/twist 的实际值；不声称复现 |
@@ -873,7 +870,7 @@ sim8.recovery.yaw_enable=false
 | k_motion | 4.0 | 短区间 P99/σ≈3.6；去均值 |
 | dt 上限 | 0.35 s | 正常 max 0.30 s |
 | 持续性 | 运动 2/3；速度窗 3/4 | SIM-7；速度窗误报控制 |
-| 运动窗口 | 0.5 s，判定 0.40 m，源序差 0.10 m | 19.3 Hz 端点噪声≈0.11 m；+1 m/s→0.5 m；10 Hz 同值保守 |
+| 运动窗口 | 0.5 s，判定 0.40 m；源归因需对方超差 | 19.3 Hz 端点噪声≈0.11 m；+1 m/s→0.5 m；两源在容差内时顺序不构成故障证据 |
 | σ 下限 | 0（10 Hz）/0.10 m（19.3 Hz） | A6 实测帧间噪声 |
 | 速度分歧 | 0.60 m/s（0.5 s 均值，3/4 帧） | 实测窗口均值 std 0.239（SIM-1）/0.145（Loop8）；0.60≈2.5σ/4.1σ；正常越限率约 1% 需 E1 实测 |
 | 严重分歧 | 2.5 m/s | 低于 +3 m/s 边界；高于正常 0.60 的 4 倍 |

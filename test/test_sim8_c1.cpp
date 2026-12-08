@@ -308,7 +308,8 @@ TEST(Sim8C1Replay, ShadowBeforeNormalSameStampBothAccepted)
 
   const auto st = replay.sim8State();
   ASSERT_EQ(st.optical_velocity_count, 1u);
-  const size_t idx = (st.optical_velocity_head + 63u) % 64u;
+  const size_t idx = (st.optical_velocity_head + st.optical_velocity.size() - 1) %
+                     st.optical_velocity.size();
   EXPECT_NEAR(st.optical_velocity[idx].vx, 1.0, 1e-12);
   EXPECT_NEAR(st.optical_velocity[idx].vy, 0.1, 1e-12);
   EXPECT_EQ(replay.current().x.stamp_ns, normal.stamp_ns);
@@ -422,6 +423,89 @@ TEST(Sim8C1Supervisor, KistlerFaultClassifiedOpticalFault)
   EXPECT_NEAR(st.vel_mu_x, 1.0, 1e-6);
   EXPECT_TRUE(st.match_wheel);
   EXPECT_FALSE(st.match_kistler);
+}
+
+// Loop8 real data delivers Kistler and Wheel at 250 Hz, not the 10 Hz the
+// unit tests above use. The 0.5 s endpoint window then needs >125 samples;
+// the original 64-entry rings spanned only 0.26 s, so both integrals covered
+// half the window and no source could be attributed. This reproduces the
+// field failure and guards the enlarged ring capacity.
+TEST(Sim8C1Supervisor, KistlerFaultClassifiedOpticalFaultAt250Hz)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  constexpr double v_true = 10.0;
+  constexpr int64_t frame_ns = 50000000LL;  // 20 Hz NDT
+  constexpr int64_t vel_ns = 4000000LL;     // 250 Hz velocity
+  constexpr int frames = 60;                // 3 s
+  for (int i = 0; i <= frames; ++i) {
+    const int64_t t = 1000000000LL + static_cast<int64_t>(i) * frame_ns;
+    for (int64_t vt = t - frame_ns + vel_ns; vt <= t; vt += vel_ns) {
+      sup.onOptical(vt, v_true + 1.0, 0.0, st);  // +1 m/s fault
+      sup.onWheel(vt, v_true, st);
+    }
+    const double x = v_true * 1e-9 * static_cast<double>(t - 1000000000LL);
+    auto z = goodLidar(t, Eigen::Vector3d(x, 0.0, 0.0));
+    Sup::LidarEvidence ev;
+    ev.prior_base = z.p_base;
+    ev.prior_yaw = 0.0;
+    ev.residual_valid = true;
+    ev.residual_norm = 0.0;
+    ev.base_nis = 0.5;
+    sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+  }
+  EXPECT_EQ(st.trust_source, Sup::TrustSource::OpticalFault);
+  EXPECT_TRUE(st.match_wheel);
+  EXPECT_FALSE(st.match_kistler);
+  EXPECT_NEAR(st.window_k, -0.5, 0.05);
+  EXPECT_NEAR(st.window_w, 0.0, 0.05);
+}
+
+// ---------------------------------------------------------------------------
+// Both sources inside the 0.5 s window tolerance: their residuals may differ
+// by more than the former 0.10 m order margin (Loop8 normal data did this at
+// 30 m/s), but neither source failed its own bound, so no fault may be
+// attributed and no veto may be issued.
+// ---------------------------------------------------------------------------
+TEST(Sim8C1Supervisor, BothInToleranceDoesNotAttributeFault)
+{
+  auto c = enabledConfig();
+  c.motion.enable = true;
+  Sup sup(c);
+  auto& st = sup.state();
+  Manager::State ls;
+  Manager::Decision d;
+  d.quality = Manager::Quality::Good;
+  d.reason = "CALIBRATED_FIXED";
+
+  for (int i = 0; i <= 8; ++i) {
+    const int64_t t = 1000000000LL + static_cast<int64_t>(i) * 100000000LL;
+    sup.onOptical(t, 1.15, 0.0, st);  // +0.65 m/s bias, still inside tolerance
+    sup.onWheel(t, 0.5, st);
+    auto z = goodLidar(t, Eigen::Vector3d(0.05 * i, 0.0, 0.0));
+    Sup::LidarEvidence ev;
+    ev.prior_base = z.p_base;
+    ev.prior_yaw = 0.0;
+    ev.residual_valid = true;
+    ev.residual_norm = 0.0;
+    ev.base_nis = 0.5;
+    sup.onLidarPreview(estimateAt(t), z, d, ev, ls, st);
+  }
+  EXPECT_GT(std::abs(st.vel_mu_x), c.velocity.disagree_mps);
+  EXPECT_TRUE(st.window_k_ok);
+  EXPECT_TRUE(st.window_w_ok);
+  EXPECT_FALSE(st.match_kistler);
+  EXPECT_FALSE(st.match_wheel);
+  EXPECT_EQ(st.trust_source, Sup::TrustSource::Ambiguous);
+  EXPECT_FALSE(st.trust_valid);
+  EXPECT_EQ(st.veto_source, Sup::Source::None);
 }
 
 // ---------------------------------------------------------------------------

@@ -133,7 +133,6 @@ void EskfNode::declareParameters()
   declare_parameter("sim8.motion.max_dt_s", 0.35);
   declare_parameter("sim8.motion.window_s", 0.5);
   declare_parameter("sim8.motion.window_tol_m", 0.40);
-  declare_parameter("sim8.motion.window_order_margin_m", 0.10);
   declare_parameter("sim8.motion.persistence_n", 2);
   declare_parameter("sim8.motion.persistence_m", 3);
   declare_parameter("sim8.velocity.window_s", 0.5);
@@ -365,8 +364,6 @@ void EskfNode::configureCore()
   sc.motion.max_dt_s = get_parameter("sim8.motion.max_dt_s").as_double();
   sc.motion.window_s = get_parameter("sim8.motion.window_s").as_double();
   sc.motion.window_tol_m = get_parameter("sim8.motion.window_tol_m").as_double();
-  sc.motion.window_order_margin_m =
-      get_parameter("sim8.motion.window_order_margin_m").as_double();
   sc.motion.persistence_n =
       static_cast<unsigned>(get_parameter("sim8.motion.persistence_n").as_int());
   sc.motion.persistence_m =
@@ -442,7 +439,15 @@ void EskfNode::configureCore()
         << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
         << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised,"
         << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions,"
-        << "monitor_statistic,monitor_faulted\n";
+        << "monitor_statistic,monitor_faulted,"
+        << "sim8_phase,sim8_epoch,rho_l,rho_p,motion_x,motion_y,motion_yaw,"
+        << "motion_win_long_k,motion_win_long_w,motion_win_long_cons,"
+        << "match_kistler,match_wheel,trust_source,vel_mu_x,"
+        << "d_p_window_x,d_p_window_y,d_p_init_x,d_p_init_y,d_p_rem_x,d_p_rem_y,"
+        << "d_p_cand_x,d_p_cand_y,d_p_cand_valid,r_x,r_y,r_yaw,"
+        << "base_nis,raw_model_nis,beta,beta_sign_ok,c_actual,c_max,corr_total,"
+        << "veto_source,suppress_wheel,suppress_until_ns,would_be_veto,"
+        << "sentinel_substituted,fitness_bypassed,shadow,action,sim8_reason\n";
     estimator_->setEventTraceEnabled(true);
   }
   const auto gain_path = get_parameter("research.kistler_gain_path").as_string();
@@ -1098,7 +1103,34 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
           << revision.nis;
     }
     event_trace_file_ << ',' << update.monitor_statistic << ','
-        << (update.monitor_faulted ? 1 : 0) << '\n';
+        << (update.monitor_faulted ? 1 : 0);
+    const auto& s8 = completed.sim8_state;
+    bool shadow = false;
+    if (const auto* o = std::get_if<OpticalVelocityMeasurement>(&event.data))
+      shadow = o->supervisor_only;
+    else if (const auto* w = std::get_if<WheelVelocityMeasurement>(&event.data))
+      shadow = w->supervisor_only;
+    event_trace_file_ << ',' << static_cast<int>(s8.phase) << ',' << s8.epoch
+        << ',' << static_cast<int>(s8.rho_l) << ',' << static_cast<int>(s8.rho_p)
+        << ',' << s8.window_dpl[0] << ',' << s8.window_dpl[1] << ',' << s8.window_yaw
+        << ',' << s8.window_k << ',' << s8.window_w << ',' << s8.window_cons
+        << ',' << (s8.match_kistler ? 1 : 0) << ',' << (s8.match_wheel ? 1 : 0)
+        << ',' << static_cast<int>(s8.trust_source) << ',' << s8.vel_mu_x
+        << ',' << s8.d_P_window[0] << ',' << s8.d_P_window[1]
+        << ',' << s8.d_P_init[0] << ',' << s8.d_P_init[1]
+        << ',' << s8.d_P_rem[0] << ',' << s8.d_P_rem[1]
+        << ',' << s8.d_P_candidate[0] << ',' << s8.d_P_candidate[1]
+        << ',' << (s8.d_P_candidate_valid ? 1 : 0)
+        << ',' << s8.frame_r_x << ',' << s8.frame_r_y << ',' << s8.frame_r_yaw
+        << ',' << s8.frame_base_nis << ',' << update.raw_model_nis
+        << ',' << s8.last_beta << ',' << (s8.last_beta_sign_ok ? 1 : 0)
+        << ',' << s8.last_c_actual << ',' << s8.last_c_max << ',' << s8.corr_total
+        << ',' << static_cast<int>(s8.veto_source) << ',' << (s8.suppress_wheel ? 1 : 0)
+        << ',' << s8.suppress_until_ns << ',' << (s8.would_be_veto ? 1 : 0)
+        << ',' << (s8.frame_reject_sentinel_unverified ? 1 : 0)
+        << ',' << (s8.frame_bypass_monitor ? 1 : 0) << ',' << (shadow ? 1 : 0)
+        << ',' << static_cast<int>(s8.last_action) << ',' << s8.reject_reason.data()
+        << '\n';
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
