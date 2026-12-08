@@ -16,6 +16,7 @@
 #include "eskf_localizer/manager/lidar_observation_manager.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/sim8_credibility_supervisor.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -164,6 +165,15 @@ public:
     horizon_ns_ = ns;
   }
 
+  /** @brief Read-only SIM-8 credibility supervisor (C0: disabled and inert). */
+  const Sim8CredibilitySupervisor& sim8() const { return sim8_; }
+  /** @brief Mutable SIM-8 configuration entry, set once before any events. */
+  Sim8CredibilitySupervisor::Config& sim8Config() { return sim8_.config(); }
+  /// Optical (Kistler) velocity veto; later V1/C2 phases populate the state.
+  bool sim8OpticalVeto() const { return sim8_.opticalVeto(); }
+  /// Any active velocity-source veto.
+  bool sim8Veto() const { return sim8_.opticalVeto() || sim8_.wheelVeto(); }
+
 private:
   /// Nominal estimate and held IMU value immediately before retained events.
   struct Snapshot
@@ -171,6 +181,7 @@ private:
     Estimate estimate;
     ImuSample held;
     LidarObservationManager::State lidar_state;
+    Sim8CredibilitySupervisor::State sim8_state;
   };
 
   bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
@@ -190,6 +201,8 @@ private:
   GnssPositionObservation gnss_;
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;
+  /// SIM-8 credibility supervisor; default-constructed disabled in C0.
+  Sim8CredibilitySupervisor sim8_;
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
 };

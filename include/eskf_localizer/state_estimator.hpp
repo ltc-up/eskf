@@ -27,6 +27,9 @@ public:
 
   void configureLidar(const LidarObservationManager::Config& c) { replay_.configureLidar(c); }
 
+  /** @brief Mutable SIM-8 supervisor configuration entry, set once before events. */
+  Sim8CredibilitySupervisor::Config& sim8Config() { return replay_.sim8Config(); }
+
   LidarObservationManager::State lidarObservationState() const { return replay_.lidarState(); }
   LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const {
     return replay_.lidarPhaseAt(now_ns);

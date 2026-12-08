@@ -70,7 +70,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& gnss_in_imu,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
-    : base_{e, held, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
+    : base_{e, held, {}, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
       optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
 {
 }
@@ -78,7 +78,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
 /** @brief Clear events, snapshots and duplicate identities at a new initialization. */
 void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
 {
-  base_ = {e, held, {}};
+  base_ = {e, held, {}, {}};
   events_.clear();
   snapshots_.clear();
   decisions_.clear();
