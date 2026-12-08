@@ -143,7 +143,7 @@ LidarObservationManager::Decision LidarObservationManager::evaluate(
 }
 UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPoseMeasurement& z,
     const LidarPoseObservation& model, State& s, bool bypass_monitor_scaling,
-    bool force_usable, const Decision* preview) const {
+    bool force_usable, const Decision* preview, bool skip_bounded_xy_inflation) const {
   auto d = preview ? *preview : evaluate(estimate.x,z);
   if (s.first_lidar_stamp_ns == 0 && z.stamp_ns > 0)
     s.first_lidar_stamp_ns = z.stamp_ns;
@@ -367,7 +367,8 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     return projected.residual.dot(ldlt.solve(projected.residual));
   };
   out.raw_model_nis=calculateNis(projected.R);
-  if (config_.bounded_xy_inflation && out.raw_model_nis>config_.soft_nis_threshold) {
+  if (config_.bounded_xy_inflation && !skip_bounded_xy_inflation &&
+      out.raw_model_nis>config_.soft_nis_threshold) {
     const Eigen::Matrix2d base_xy=d.R.topLeftCorner<2,2>();
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> xy_eig(base_xy);
     const double largest=xy_eig.eigenvalues().maxCoeff();

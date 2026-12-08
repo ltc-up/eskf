@@ -210,6 +210,18 @@ public:
     bool short_cons_valid = false;
     bool short_cons_motion_ok = false;
 
+    /// C2 recovery episode (§5.3, §8). Entry/freeze bookkeeping and the
+    /// diagnostics of the last accepted bounded inflation step.
+    std::array<uint8_t, 16> recovery_hist{};
+    uint32_t recovery_hist_head = 0;
+    int64_t watch_since_ns = 0;
+    int64_t recovery_since_ns = 0;
+    int64_t ambiguous_since_ns = 0;
+    uint32_t confirm_count = 0;
+    double last_beta = 0.0;
+    double last_c_max = 0.0;
+    double last_c_actual = 0.0;
+
     /// Continuous zero/stuck dwell trackers (§4.4).
     int64_t optical_zero_since_ns = 0;
     int64_t wheel_zero_since_ns = 0;
@@ -290,6 +302,36 @@ public:
     /// Prior map yaw (estimate R), radians, for body-to-map velocity rotation.
     double prior_yaw = 0.0;
   };
+
+  /// C2 command for one managed LiDAR frame (§8.1, §8.2).
+  struct RecoveryCommand {
+    /// True when the frame should run the bounded prior-inflation update.
+    bool active = false;
+    /// True on the Watching -> Recovering transition frame.
+    bool enter = false;
+    /// Unit map-XY axis `u`, signed by the frozen d_P_init.
+    Eigen::Vector2d u = Eigen::Vector2d::Zero();
+    double beta = 0.0;
+    double c_max = 0.0;
+  };
+
+  /**
+   * @brief Advance the C2 phase machine and, while Recovering, compute this
+   *        frame's bounded inflation command.
+   *
+   * Reads the frame evidence refreshed by residualHold()/onLidarPreview() and
+   * mutates phase, d_P_init/d_P_rem and the persistence history. A caller that
+   * cannot commit the returned command must restore the pre-frame snapshot.
+   */
+  RecoveryCommand recoveryCommand(const Estimate& estimate, const LidarPoseMeasurement& z,
+                                  const LidarObservationManager::Decision& decision,
+                                  const LidarEvidence& evidence,
+                                  const LidarObservationManager::State& lidar_state,
+                                  State& state) const;
+
+  /// Book-keeping after a C2 update was accepted (§8.2 step 6-7).
+  void onRecoveryAccepted(const Eigen::Vector2d& delta_p, double c_max, double beta,
+                          int64_t stamp_ns, State& state) const;
 
   /// Raw velocity tap: finite samples enter a per-source 64-entry window.
   void onOptical(int64_t stamp_ns, double vx, double vy, State& state) const;

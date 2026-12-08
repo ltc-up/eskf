@@ -214,6 +214,101 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       }
       const bool bypass = s.sim8_state.frame_bypass_monitor;
       const bool force = s.sim8_state.frame_force_usable;
+      // The phase machine must advance on every admissible frame, but the two
+      // Snapshot copies are only needed when C2 is configured.
+      Sim8CredibilitySupervisor::RecoveryCommand cmd;
+      Snapshot pre_cmd;
+      if (sim8_.config().recovery.enable) {
+        pre_cmd = s;
+        cmd = sim8_.recoveryCommand(before, *p, decision, ev, s.lidar_state,
+                                    s.sim8_state);
+      }
+      if (cmd.active) {
+        const Snapshot post_cmd = s;
+        // --- SIM-8 C2: bounded prior inflation, base-R Joseph update. ---
+        Eigen::Vector2d dp_init(s.sim8_state.d_P_init[0], s.sim8_state.d_P_init[1]);
+        if (dp_init.norm() < 1e-9) {
+          dp_init = Eigen::Vector2d(s.sim8_state.d_P_candidate[0],
+                                    s.sim8_state.d_P_candidate[1]);
+        }
+        Eigen::Matrix<double, 15, 1> axis = Eigen::Matrix<double, 15, 1>::Zero();
+        axis(0) = cmd.u.x();
+        axis(1) = cmd.u.y();
+        double beta = cmd.beta;
+        bool corrected = false;
+        std::string fail;
+        UpdateResult c2;
+        for (int attempt = 0; attempt <= 3; ++attempt) {
+          s = post_cmd;
+          Estimate trial = s.estimate;
+          trial.P += beta * axis * axis.transpose();
+          const Eigen::Vector3d prior_p = s.estimate.x.p;
+          // Bypass monitor action and bounded R inflation on recovery frames;
+          // the manager still advances monitor counters (§8.5).
+          auto r = lidar_manager_.update(trial, *p, lidar_, s.lidar_state, true,
+                                         force, &decision, true);
+          if (!r.accepted) {
+            s = pre_cmd;
+            fail = "SIM8_CORRECTION_REJECTED";
+            c2 = std::move(r);
+            break;
+          }
+          const Eigen::Vector2d delta(trial.x.p.x() - prior_p.x(),
+                                      trial.x.p.y() - prior_p.y());
+          if (!(delta.dot(dp_init) < 0.0)) {
+            s = pre_cmd;
+            fail = "SIM8_SIGN_ERROR";
+            c2 = std::move(r);
+            break;
+          }
+          if (delta.norm() > 1.05 * cmd.c_max) {
+            beta *= 0.5;
+            if (!(beta > 0.0) || attempt == 3) {
+              s = pre_cmd;
+              fail = "SIM8_LIMIT_RETRY_FAILED";
+              c2 = std::move(r);
+            }
+            continue;
+          }
+          s.estimate = trial;
+          const Eigen::Vector3d post_base =
+              trial.x.p - trial.x.R * imu_in_base_;
+          sim8_.onLidarApplied(r, s.estimate, post_base, s.sim8_state);
+          sim8_.onRecoveryAccepted(delta, cmd.c_max, beta, p->stamp_ns,
+                                   s.sim8_state);
+          c2 = std::move(r);
+          corrected = true;
+          break;
+        }
+        if (!corrected) {
+          c2.accepted = false;
+          c2.reason = fail;
+          if (update) *update = c2;
+          if (update_trace) {
+            update_trace->available = true;
+            update_trace->before = before;
+            update_trace->after = s.estimate;
+            update_trace->observation = lidar_.linearize(before.x, *p);
+            update_trace->observation.R = decision.R;
+          }
+          reason = "LIDAR:" + fail;
+          return true;
+        }
+        if (update) *update = c2;
+        if (update_trace) {
+          update_trace->available = true; update_trace->before = before;
+          update_trace->after = s.estimate;
+          update_trace->observation = lidar_.linearize(before.x, *p);
+          update_trace->observation.R = c2.measurement_covariance;
+          if (c2.reliable_projection.rows() > 0) {
+            const auto A = c2.reliable_projection;
+            update_trace->observation.residual = A*update_trace->observation.residual.eval();
+            update_trace->observation.H = A*update_trace->observation.H.eval();
+          }
+        }
+        reason = "LIDAR:" + c2.reason;
+        return true;
+      }
       auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state, bypass,
                                      force, &decision);
       if (update) *update = r;

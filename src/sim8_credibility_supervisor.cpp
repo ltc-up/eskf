@@ -623,6 +623,62 @@ bool explanationOk(double residual_norm, const std::array<double, 2>& d_p, const
          residual_norm >= cfg.residual_gate_ratio * dn;
 }
 
+/// NDT-side credibility from the frame flags (§5.1, §7.6). Independent of
+/// whether the manager eventually accepts the frame.
+Credibility classifyRhoL(const State& s)
+{
+  const bool yaw_bad = std::abs(s.frame_r_yaw) > kOneDegree;
+  const bool both_bad =
+      s.frame_motion_valid && !s.frame_motion_k_ok && !s.frame_motion_w_ok;
+  if (!s.frame_matcher_ok || !s.frame_cov_ok || yaw_bad || both_bad)
+    return Credibility::Suspect;
+  if (!s.frame_motion_valid) return Credibility::Unknown;
+  return s.motion_ok ? Credibility::Good : Credibility::Unknown;
+}
+
+void resetToTracking(State& s)
+{
+  s.phase = Phase::Tracking;
+  s.d_P_init = {};
+  s.d_P_rem = {};
+  s.corr_total = 0.0;
+  s.watch_since_ns = 0;
+  s.recovery_since_ns = 0;
+  s.ambiguous_since_ns = 0;
+  s.confirm_since_ns = 0;
+  s.confirm_count = 0;
+}
+
+/// Per-frame bounded prior inflation (§4.6): choose the signed longitudinal
+/// axis and the β that caps this step at c_max under the actual base R.
+struct BetaStep {
+  bool ok = false;
+  Eigen::Vector2d u = Eigen::Vector2d::Zero();
+  double beta = 0.0;
+};
+
+BetaStep betaForCap(const Config& cfg, const Estimate& estimate, const Eigen::Vector2d& rxy,
+                    const Eigen::Vector2d& d_p, const Eigen::Vector2d& u_body,
+                    const Eigen::Matrix<double, 6, 6>& base_R, double c_max)
+{
+  BetaStep out;
+  if (!(c_max > 0.0) || !u_body.allFinite() || !rxy.allFinite() || !d_p.allFinite())
+    return out;
+  const double sign = d_p.dot(u_body) >= 0.0 ? 1.0 : -1.0;
+  out.u = sign * u_body;
+  const Eigen::Matrix2d P_pp = estimate.P.topLeftCorner<2, 2>();
+  const double p_u = out.u.transpose() * P_pp * out.u;
+  const double r_u = out.u.transpose() * base_R.topLeftCorner<2, 2>() * out.u;
+  const double r_long_abs = std::abs(rxy.dot(out.u));
+  if (!(r_long_abs > c_max) || !(r_u > 0.0) || !(p_u >= 0.0)) return out;
+  double beta = c_max * r_u / (r_long_abs - c_max) - p_u;
+  beta = std::clamp(beta, 0.0, cfg.recovery.beta_max_m2);
+  if (!(beta > 0.0)) return out;
+  out.beta = beta;
+  out.ok = true;
+  return out;
+}
+
 } // namespace
 
 void Sim8CredibilitySupervisor::Config::validate() const
@@ -820,23 +876,223 @@ void Sim8CredibilitySupervisor::onLidarApplied(const UpdateResult& update,
     state.last_accepted_yaw = yawOf(post.x.R);
     state.last_accepted_stamp_ns = state.frame_prior_stamp_ns;
   }
-  const bool yaw_bad = std::abs(state.frame_r_yaw) > kOneDegree;
-  const bool both_bad =
-      state.frame_motion_valid && !state.frame_motion_k_ok && !state.frame_motion_w_ok;
-  if (!state.frame_matcher_ok || !state.frame_cov_ok || yaw_bad || both_bad) {
-    state.rho_l = Credibility::Suspect;
-  } else if (!state.frame_motion_valid) {
-    state.rho_l = Credibility::Unknown;
-  } else if (state.motion_ok) {
-    state.rho_l = Credibility::Good;
-  } else {
-    state.rho_l = Credibility::Unknown;
+  state.rho_l = classifyRhoL(state);
+  // Confirming requires two accepted, motion-consistent frames with the
+  // original base-NIS inside the SIM-8 soft gate (§5.3, §8.2 step 7).
+  if (config_.recovery.enable && state.phase == Phase::Confirming) {
+    const bool nis_ok =
+        std::isfinite(update.base_nis) && update.base_nis <= config_.soft_nis;
+    if (!update.accepted || !nis_ok || !state.frame_motion_trust_ok) {
+      state.phase = Phase::Ambiguous;
+      state.ambiguous_since_ns = state.frame_prior_stamp_ns;
+      state.confirm_count = 0;
+    } else if (++state.confirm_count >= config_.recovery.confirm_frames) {
+      resetToTracking(state);
+    }
   }
   if (state.d_P_candidate_valid) state.d_P_window = state.d_P_candidate;
   replaceOrPushPose(state, state.frame_prior_stamp_ns, post_base, yawOf(post.x.R));
   state.prev_prior_p = state.frame_prior_p;
   state.prev_prior_stamp_ns = state.frame_prior_stamp_ns;
   state.prev_prior_valid = true;
+}
+
+Sim8CredibilitySupervisor::RecoveryCommand Sim8CredibilitySupervisor::recoveryCommand(
+    const Estimate& estimate, const LidarPoseMeasurement& z,
+    const LidarObservationManager::Decision& decision, const LidarEvidence& evidence,
+    const LidarObservationManager::State& lidar_state, State& state) const
+{
+  RecoveryCommand cmd;
+  if (!config_.enable || !config_.recovery.enable || config_.diagnostics_only) return cmd;
+  const auto& rc = config_.recovery;
+  state.last_action = Action::None;
+  state.rho_l = classifyRhoL(state);
+  const int64_t t = z.stamp_ns;
+
+  double dt = 0.1;
+  if (state.prev_prior_valid && state.prev_prior_stamp_ns > 0 &&
+      t > state.prev_prior_stamp_ns) {
+    dt = static_cast<double>(t - state.prev_prior_stamp_ns) * 1e-9;
+  }
+  const double c_max = std::min(rc.cap_max_m, rc.cap_rate_mps * dt);
+
+  if (state.phase == Phase::Ambiguous) {
+    if (state.ambiguous_since_ns == 0) state.ambiguous_since_ns = t;
+    const bool clean =
+        state.rho_l == Credibility::Good && evidence.residual_valid &&
+        evidence.residual_norm <= config_.residual_gate_m &&
+        t - state.ambiguous_since_ns >= static_cast<int64_t>(5.0e9);
+    if (clean) resetToTracking(state);
+    return cmd;
+  }
+
+  const Eigen::Vector2d rxy(evidence.r_xy.x(), evidence.r_xy.y());
+  const double r_norm = evidence.residual_norm;
+  const double yaw = evidence.prior_yaw;
+  const Eigen::Vector2d u_body(std::cos(yaw), std::sin(yaw));
+  const Eigen::Vector2d e_y(-std::sin(yaw), std::cos(yaw));
+
+  if (state.phase == Phase::Recovering) {
+    const Eigen::Vector2d dpi(state.d_P_init[0], state.d_P_init[1]);
+    const Eigen::Vector2d dpr(state.d_P_rem[0], state.d_P_rem[1]);
+    const double dpi_norm = dpi.norm();
+    const double rem_norm = dpr.norm();
+    const double elapsed = state.recovery_since_ns > 0
+        ? static_cast<double>(t - state.recovery_since_ns) * 1e-9 : 0.0;
+    if (r_norm <= c_max || rem_norm <= c_max) {
+      state.phase = Phase::Confirming;
+      state.confirm_count = 0;
+      state.confirm_since_ns = t;
+      return cmd;
+    }
+    if (state.corr_total >= rc.corr_max_m || elapsed >= rc.max_recovery_s) {
+      state.phase = Phase::Ambiguous;
+      state.ambiguous_since_ns = t;
+      setReason(state, "SIM8_RECOVERY_LIMIT");
+      return cmd;
+    }
+    bool attribution = false;
+    if (dpi_norm > 1e-9 && r_norm > 1e-9 && state.rho_l == Credibility::Good &&
+        std::abs(evidence.r_yaw) <= kOneDegree) {
+      const double cosang = rxy.dot(-dpi) / (r_norm * dpi_norm);
+      const Eigen::Vector2d orth = rxy - rxy.dot(dpi) / (dpi_norm * dpi_norm) * dpi;
+      attribution = cosang >= rc.attribution_cos &&
+                    orth.norm() <= rc.orth_tol_m &&
+                    std::abs(r_norm - rem_norm) <= rc.magnitude_tol_m &&
+                    std::abs(dpr.dot(e_y)) <= rc.lateral_tol_m;
+    }
+    if (!attribution) {
+      state.phase = Phase::Ambiguous;
+      state.ambiguous_since_ns = t;
+      setReason(state, "SIM8_RECOVERY_ATTRIBUTION_LOST");
+      return cmd;
+    }
+    const BetaStep b = betaForCap(config_, estimate, rxy, dpi, u_body,
+                                  decision.base_R, c_max);
+    if (!b.ok) return cmd;
+    state.last_beta = b.beta;
+    state.last_c_max = c_max;
+    cmd.active = true;
+    cmd.u = b.u;
+    cmd.beta = b.beta;
+    cmd.c_max = c_max;
+    return cmd;
+  }
+
+  if (state.phase == Phase::Confirming) return cmd;
+
+  // Tracking / Watching (§5.3).
+  const bool severe = state.vel_mu_valid &&
+      std::abs(state.vel_mu_x) > config_.velocity.severe_disagree_mps;
+  if (severe) {
+    appendBit(state.recovery_hist, state.recovery_hist_head, false);
+    if (state.phase == Phase::Watching) {
+      state.phase = Phase::Ambiguous;
+      state.ambiguous_since_ns = t;
+      setReason(state, "SIM8_SEVERE_DISAGREEMENT");
+    }
+    return cmd;
+  }
+  if (state.phase == Phase::Tracking) {
+    appendBit(state.recovery_hist, state.recovery_hist_head, false);
+    if (state.rho_p == Credibility::Suspect) {
+      state.phase = Phase::Watching;
+      state.watch_since_ns = t;
+    }
+    return cmd;
+  }
+  // Watching.
+  if (state.rho_p != Credibility::Suspect) {
+    state.phase = Phase::Tracking;
+    state.watch_since_ns = 0;
+    appendBit(state.recovery_hist, state.recovery_hist_head, false);
+    return cmd;
+  }
+  if (state.watch_since_ns > 0 &&
+      t - state.watch_since_ns >= static_cast<int64_t>(3.0e9)) {
+    state.phase = Phase::Tracking;
+    state.watch_since_ns = 0;
+    appendBit(state.recovery_hist, state.recovery_hist_head, false);
+    return cmd;
+  }
+
+  const Eigen::Vector2d dp(state.d_P_candidate[0], state.d_P_candidate[1]);
+  const double dp_norm = dp.norm();
+  const bool entry_trust =
+      state.trust_source == TrustSource::Agree ||
+      state.trust_source == TrustSource::OpticalFault ||
+      state.trust_source == TrustSource::WheelFault;
+  bool base_usable = decision.usable;
+  if (!base_usable &&
+      (lidar_state.monitor_faulted ||
+       decision.quality == LidarObservationManager::Quality::Suspect) &&
+      std::isfinite(evidence.base_nis) && evidence.base_nis <= config_.soft_nis) {
+    base_usable = true;
+  }
+  const bool band = state.d_P_candidate_valid && dp_norm >= rc.min_dp_m &&
+      dp_norm <= rc.max_dp_m && r_norm <= rc.max_dp_m && base_usable;
+  bool attribution = false;
+  if (band && dp_norm > 1e-9 && r_norm > 1e-9) {
+    const double cosang = rxy.dot(-dp) / (r_norm * dp_norm);
+    const Eigen::Vector2d orth = rxy - rxy.dot(dp) / (dp_norm * dp_norm) * dp;
+    attribution = cosang >= rc.attribution_cos &&
+                  orth.norm() <= rc.orth_tol_m &&
+                  std::abs(r_norm - dp_norm) <= rc.magnitude_tol_m &&
+                  std::abs(dp.dot(e_y)) <= rc.lateral_tol_m &&
+                  std::abs(dp.dot(u_body)) >= rc.longitudinal_ratio * dp_norm;
+  }
+  const bool guards = state.rho_l == Credibility::Good &&
+      state.rho_p == Credibility::Suspect && entry_trust && band && attribution &&
+      std::abs(evidence.r_yaw) <= kOneDegree;
+  appendBit(state.recovery_hist, state.recovery_hist_head, guards);
+  if (!guards) return cmd;
+  if (recentCount(state.recovery_hist, state.recovery_hist_head, 3) < 2) return cmd;
+
+  state.phase = Phase::Recovering;
+  state.d_P_window = state.d_P_candidate;
+  state.d_P_init = state.d_P_candidate;
+  state.d_P_rem = state.d_P_candidate;
+  state.corr_total = 0.0;
+  state.recovery_since_ns = t;
+  state.confirm_count = 0;
+  const BetaStep b = betaForCap(config_, estimate, rxy, dp, u_body,
+                                decision.base_R, c_max);
+  if (!b.ok) return cmd;
+  state.last_beta = b.beta;
+  state.last_c_max = c_max;
+  cmd.active = true;
+  cmd.enter = true;
+  cmd.u = b.u;
+  cmd.beta = b.beta;
+  cmd.c_max = c_max;
+  return cmd;
+}
+
+void Sim8CredibilitySupervisor::onRecoveryAccepted(const Eigen::Vector2d& delta_p,
+                                                   double c_max, double beta,
+                                                   int64_t stamp_ns, State& state) const
+{
+  if (!config_.enable || !config_.recovery.enable) return;
+  state.d_P_rem[0] += delta_p.x();
+  state.d_P_rem[1] += delta_p.y();
+  const double c_actual = delta_p.norm();
+  state.corr_total += c_actual;
+  state.last_action = Action::InflateStep;
+  state.last_beta = beta;
+  state.last_c_max = c_max;
+  state.last_c_actual = c_actual;
+  const auto& rc = config_.recovery;
+  const double rem = std::hypot(state.d_P_rem[0], state.d_P_rem[1]);
+  const double elapsed = state.recovery_since_ns > 0
+      ? static_cast<double>(stamp_ns - state.recovery_since_ns) * 1e-9 : 0.0;
+  if (rem <= c_max) {
+    state.phase = Phase::Confirming;
+    state.confirm_count = 0;
+    state.confirm_since_ns = stamp_ns;
+  } else if (state.corr_total >= rc.corr_max_m || elapsed >= rc.max_recovery_s) {
+    state.phase = Phase::Ambiguous;
+    state.ambiguous_since_ns = stamp_ns;
+  }
 }
 
 void Sim8CredibilitySupervisor::onLidarHeld(const LidarPoseMeasurement& z,

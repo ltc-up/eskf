@@ -97,11 +97,14 @@ public:
    * @param force_usable SIM-8: admit a Suspect frame only when it is a
    *        BACKEND_FITNESS_SUSPECT; no other rejection path is forced.
    * @param preview Reuse a Decision from evaluate() instead of re-evaluating.
+   * @param skip_bounded_xy_inflation SIM-8 C2: the recovery frame already
+   *        inflates P along the attributed axis, so the two must not stack.
    */
   UpdateResult update(Estimate& estimate, const LidarPoseMeasurement& z,
                       const LidarPoseObservation& model, State& state,
                       bool bypass_monitor_scaling = false, bool force_usable = false,
-                      const Decision* preview = nullptr) const;
+                      const Decision* preview = nullptr,
+                      bool skip_bounded_xy_inflation = false) const;
   Phase phaseAt(const State& state, int64_t now_ns) const;
   static const char* name(Quality quality);
   static const char* name(Phase phase);
