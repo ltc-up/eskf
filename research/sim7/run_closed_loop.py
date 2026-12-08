@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--quality-reject", nargs=2, type=float, metavar=("START_S", "END_S"))
     ap.add_argument("--bag", type=Path, default=DATA,
                     help="raw input MCAP; defaults to the SIM-0 source bag")
+    ap.add_argument("--fitness-backend", choices=("ndt_omp", ""), default=None)
+    ap.add_argument("--recovery-confirmations", type=int, default=None)
     a = ap.parse_args()
     bag = a.bag.resolve()
     run = OUT / a.tag
@@ -88,6 +90,12 @@ def main():
     params["research.sim7_quality_reject.enabled"] = bool(a.quality_reject)
     params["research.sim7_quality_reject.start_s"] = a.quality_reject[0] if a.quality_reject else 0.
     params["research.sim7_quality_reject.end_s"] = a.quality_reject[1] if a.quality_reject else 0.
+    if a.fitness_backend is not None:
+        params["lidar.fitness_backend"] = a.fitness_backend
+    if a.recovery_confirmations is not None:
+        if a.recovery_confirmations < 0:
+            raise ValueError("recovery confirmations must be nonnegative")
+        params["lidar.recovery_confirmations"] = a.recovery_confirmations
     (run / "eskf.yaml").write_text(yaml.safe_dump(eskf, sort_keys=False))
     gt_t, init_p, init_q = gt_start_pose()
     init = dict(position=[float(x) for x in init_p], quaternion=[float(x) for x in init_q],
@@ -103,6 +111,8 @@ def main():
     manifest = dict(matcher="ndt_omp", bag=str(bag), map=str(MAP), hashes=hashes,
                     init=init, raw_topics=RAW, record_topics=RECORD, duration=a.duration,
                     gt_online=False, quality_reject_window=a.quality_reject,
+                    fitness_backend_override=a.fitness_backend,
+                    recovery_confirmations=a.recovery_confirmations,
                     scan_inputs_recorded=True, roi_topic="not exposed by current frontend")
     input_manifest = bag / "sim7_closed_loop_input.json"
     if input_manifest.is_file():
