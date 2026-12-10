@@ -28,6 +28,8 @@ SIM-1 的 SIM-0 OMP 正常基线 profile 共 **4,597** 帧，全部 valid/conver
 | [05 适配性与候选排序](05_CANDIDATE_ROUTES.md) | 七个迁移落点、污染边界、候选数学与成本 |
 | [06 最小实验与验收](06_FALSIFIABLE_EXPERIMENTS.md) | 第一项实验、前置证据、单变量对照、停止条件与闭环准入 |
 | [07 可点击源码定位表](07_SOURCE_LOCATIONS.md) | 本次已核对的具体文件/函数/行号 |
+| [08 E0/E1a 实测](08_E0_E1A_RESULTS.md) | 六帧原生 probe、正常几何与缺块、A/B/C 证据和准入结论 |
+| [09 E1 同帧 GT 实测](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) | 一次统一回放、原始地图几何、C-only 实际 align、同状态 P 与 B 关联 shadow |
 
 ## 最值得接着实际做的第一项实验
 
@@ -37,4 +39,6 @@ SIM-1 的 SIM-0 OMP 正常基线 profile 共 **4,597** 帧，全部 valid/conver
 
 复算脚本：[summarize_existing_profile.py](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/summarize_existing_profile.py>)；第二次独立执行与首份摘要共有字段完全一致。原论文公式页已用Poppler渲染并核对。
 
-本轮已经完成方法审查与计划，**E0 尚未运行**。不能把本文设计当作候选有效性证据。
+后续 E0 已实测并完成 A0 两次配准及完整迭代支持检查，见 [08 E0/E1a 实测结果](08_E0_E1A_RESULTS.md)。本报告其余章节保留为前阶段设计和方法审查；候选 A1/A2 尚未获得准入。
+
+E1 已完成 69 帧同 Header GT 冻结输入和 C-only 受控法向变薄实际 align，结果为该具体候选 **NO-GO**；B 获得同次回放 Seed/P 和扩大支持的 shadow，但严格 scan-time 因果契约及 B-only 精度仍不足。以 [09 E1 实测](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) 为当前入口，不再把本页的 E0 计划当作未执行任务。
