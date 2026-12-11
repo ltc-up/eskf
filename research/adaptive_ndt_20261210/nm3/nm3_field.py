@@ -92,7 +92,11 @@ class Field:
         logs=self.logpi[ix]-1.5*math.log(2*math.pi)-.5*self.logdet[ix]-.5*q
         logs=np.where(valid,logs,-np.inf)
         logp=logsumexp(logs,axis=1)
-        resp=np.exp(logs-logp[:,None])
+        # Local truncation can have no supported Gaussian. Represent p=0 as +inf NLL
+        # with zero derivative, rather than allowing (-inf)-(-inf) to create NaNs.
+        supported=np.isfinite(logp)
+        resp=np.zeros_like(logs)
+        resp[supported]=np.exp(logs[supported]-logp[supported,None])
         gm=np.einsum('nk,nkj->nj',resp,b,optimize=True)
         hx=np.einsum('nk,nkjl->njl',resp,self.inv[ix],optimize=True)-np.einsum('nk,nkj,nkl->njl',resp,b,b,optimize=True)+np.einsum('ni,nj->nij',gm,gm,optimize=True)
         if epsilon:
@@ -103,6 +107,7 @@ class Field:
             lout=np.where(inside,math.log(epsilon)-math.log(vol),-np.inf)
             lp=np.logaddexp(math.log1p(-epsilon)+logp,lout)
             gamma=np.exp(math.log1p(-epsilon)+logp-lp)
+            gamma=np.where(np.isfinite(gamma),gamma,0.0)
             h=gamma[:,None,None]*hx-gamma[:,None,None]*(1-gamma)[:,None,None]*np.einsum('ni,nj->nij',gm,gm,optimize=True)
             return -lp,gamma[:,None]*gm,h
         return -logp,gm,hx

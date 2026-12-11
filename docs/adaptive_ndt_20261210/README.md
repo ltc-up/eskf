@@ -42,3 +42,8 @@ SIM-1 的 SIM-0 OMP 正常基线 profile 共 **4,597** 帧，全部 valid/conver
 后续 E0 已实测并完成 A0 两次配准及完整迭代支持检查，见 [08 E0/E1a 实测结果](08_E0_E1A_RESULTS.md)。本报告其余章节保留为前阶段设计和方法审查；候选 A1/A2 尚未获得准入。
 
 E1 已完成 69 帧同 Header GT 冻结输入和 C-only 受控法向变薄实际 align，结果为该具体候选 **NO-GO**；B 获得同次回放 Seed/P 和扩大支持的 shadow，但严格 scan-time 因果契约及 B-only 精度仍不足。以 [09 E1 实测](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) 为当前入口，不再把本页的 E0 计划当作未执行任务。
+
+
+### 2026-12-12 NM3 有限补充与 F0/F1 实测
+
+PF1b 的体素中心锚定在偏心 Gaussian 上引入极值偏移，维持 NO-GO。PF2 的27.47%是指定查询点的相对密度低估；PF2 sentinel 错误触及平移边界。PF3 精确全图 mixture 已完成16帧实际配准，缺少跨窗精度收益且CPU耗时秒级，关闭当前实现。几何级 F0/F1 已做79帧离线更新对照，当前标定及 MAP 候选未改善留出位置精度，不进入闭环。详见 [17 NM3 有限补充实测](17_NM3_FINITE_SUPPLEMENT.md)。
