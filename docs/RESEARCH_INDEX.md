@@ -283,3 +283,7 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 ## Phase FA1：NDT/VGICP 与连续表面前端资格复审（2026-12-12）
 
 FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF 类审查、平面插值极值反例、E1/T8 固定输入网格相位哨兵、FastVGICP停止证据复核、NM1公式审查，以及一个 bounded Gaussian patch 新候选的合成与四帧E1筛选。UDF解析梯度正确但网格距离目标会移动真实平面极值；真实相位敏感性已证实，是否解释历史跨窗精度差仍证据不足。VGICP 16个停止失败都在外层索引63，但旧stderr缺失，不能判定最后LM内步失败还是delta停止阈值未满足。新patch候选合成通过、真实小样本不稳定，不扩展全窗或融合。FA1未修改生产前端或ESKF观测模型；方向曲率不能据此称为标定位姿协方差。详见 [FA1阶段报告](adaptive_ndt_20261210/FA1_FRONTEND_QUALIFICATION.md)、[外置结果归档](/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/REPORT.md) 和研究源码 `research/adaptive_ndt_20261210/fa1/`。全量E1/T8/缺块、GN-LM交叉、NDT方向质量指标标定和实时工程阶段明确为NOT_RUN或INSUFFICIENT_EVIDENCE。
+
+## Phase FA2：原生 NDT 支持与连续表面研究（2026-12-12）
+
+[FA2 实测结果](adaptive_ndt_20261210/FA2_NDT_SURFACE_RESULTS.md)复核了完整姿态 T8 GT、FA1 Patch 支持和远点贡献，并验证了保留原生 DIRECT7 支持的有限表面调制候选。UDF 相位影响达厘米级，但不足以解释全部跨窗收益差异；Patch 失败主要与远距离无表面支持点持续贡献有关，最近 32 中心查询未见错误。H1 合成梯度通过，真实 7 帧中 6 帧线搜索异常结束，仅 1 帧优化器成功，停止全量验证及 CUDA/ESKF 工程化。原生 NDT 局部曲率与真实空间块删点敏感性补充 fitness，但不构成标定位姿协方差。外置完整报告、逐帧数据和图表：`/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/`；源码：`research/adaptive_ndt_20261210/fa2/`。

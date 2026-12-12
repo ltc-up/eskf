@@ -19,6 +19,8 @@ SIM-1 的 SIM-0 OMP 正常基线 profile 共 **4,597** 帧，全部 valid/conver
 
 ## 交付导航
 
+FA1/FA2 前端专项结果分别见 [FA1资格复审](FA1_FRONTEND_QUALIFICATION.md) 与 [FA2原生NDT支持和连续表面验证](FA2_NDT_SURFACE_RESULTS.md)。FA2 的大型输入、逐帧结果和图表保存在外置研究归档中，不混入生产工程。
+
 | 报告 | 对应交付 |
 |---|---|
 | [01 当前代码与数据链](01_BASELINE_DATA_CHAIN.md) | 最新本地基线、生产/研究/运行配置、完整接口与时间语义 |
