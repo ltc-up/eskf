@@ -275,3 +275,7 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 ## Phase NM7：ESKF运动预测与速度耦合（2026-12-11—12）
 
 [21 NM7实测](adaptive_ndt_20261210/21_NM7_MOTION_RESULTS.md)扩展0.2 m Source至E1七窗69帧：五个弯窗逐帧配对横向绝对误差中位改善约0.94–2.57 cm，静止/高速直道窗回退，尚未满足20 Hz及连续闭环资格。同一归档15D初态/P与事件的Kistler+Bosch运动学积分10 s XY中位约0.60 m，原生研究IMU+K分支约1.91 m；速度残差很小，Yaw耦合成为明确机制线索。仅置零Kistler更新的姿态/陀螺偏置增益后，五个研究窗10 s终点XY均下降，但一窗Yaw绝对误差恶化。完整更新研究臂与归档原生轨迹在归档精确Header仍差8–15 cm中位，最高34 cm，**控制臂未合格**，不能宣称生产闭环收益。需同一原生运行同步分支或完整可恢复历史，随后独立连续窗/实车实时验证。外置结果 `/media/ltc/新加卷/autoeagle/phase_nm7_motion_2026-12-11/`；生产默认不变。
+
+## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
+
+[22 NM8 结果](adaptive_ndt_20261210/22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 将 ROS `now()` 记录为状态时刻，而真实 `EskfState::stamp_ns` 是最近传播的传感器 Header：同次 SIM-1 trace 时间偏移 p50/p95 为 3.905/3.945 ms；四个 NM7 高速窗对应 10.8–19.7 cm 运动尺度。85.8 s 旧 runner 的单变量 timestamp counterfactual 在 10 s 造成 6.8–12.2 cm 末位置变化，表明它是一个实质重放混杂项，但不足以唯一解释全部历史分支差异。Kistler 右误差 H 的全维中心差分最大绝对误差 `7.25e-8`，通过 `1e-6` 预注册界限。原生同步控制臂 Gate 1 未运行；NM7 消融未重验证；姿态/bias分量、独立预测、固定LiDAR、中断恢复、真实闭环及生产封顶Source副线均 NOT_RUN。当前不晋级 Kistler 候选。完整源码审计、timestamp audit、counterfactual、Jacobian JSON 和资格状态在外置目录 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。

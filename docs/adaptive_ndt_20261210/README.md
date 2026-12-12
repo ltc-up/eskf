@@ -94,3 +94,7 @@ PF1b remains NO-GO. PF2's 27-cell result is a 27.47% relative density underestim
 ## Phase NM7：ESKF 运动预测与速度信息（2026-12-11—12）
 
 [21 NM7 实测](21_NM7_MOTION_RESULTS.md)扩展 0.2 m Source 对照至 69 帧：五个弯窗有约 0.94–2.57 cm 的配对横向改善中位，静止与高速直道回退，连续 20 Hz 收益仍未验证。相同初态研究分支中，Kistler 速度残差很小但长时位置漂移伴随 Yaw 误差；五窗 Kistler 更新姿态/陀螺偏置增益置零后 XY 终点误差下降，一窗 Yaw 退步。完整重放控制臂仍与归档轨迹有 8–15 cm 窗口中位差，不能据此主张闭环收益。
+
+## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
+
+[22 NM8 结果](22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 首列是 `ros_now` 而非 `EskfState::stamp_ns`：同次 SIM-1 记录时间偏移 p50/p95 为 3.905/3.945 ms，四个 NM7 高速窗口对应约 10.8–19.7 cm 的运动尺度。只改 85.8 s 旧研究 runner 初始状态时间标签，10 s 末位置改变 6.8–12.2 cm，证明该因素有实质影响；Gate 1 原生逐事件控制臂尚未建立，不能称它为完整重放差异的唯一根因。Kistler 右误差 Jacobian 全 15 维有限差分通过，最大绝对误差 `7.25e-8`。Kistler 消融、独立运动窗口、固定 LiDAR 融合/中断及 Source 副线均因原生资格未满足而 NOT_RUN，不晋级算法候选。机器可读结果和源码审计在 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。

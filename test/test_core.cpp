@@ -30,6 +30,69 @@ TEST(OpticalVelocity, IndependentAxisVariancePreservesAxisOnYOnlyEvent)
   EXPECT_DOUBLE_EQ(lateral.R(0, 0), .52);
 }
 
+TEST(OpticalVelocity, FullRightErrorJacobianMatchesFiniteDifference)
+{
+  const Eigen::Vector3d lever(1.692, 0.172, 0.144);
+  const Eigen::Matrix3d R_imu_kistler = so3Exp(Eigen::Vector3d(0.03, -0.02, 0.04));
+  OpticalVelocityObservation model(lever, R_imu_kistler);
+  const Eigen::Matrix<double, 2, 3> A = R_imu_kistler.transpose().topRows<2>();
+  struct Case { Eigen::Vector3d v, bg, omega; Eigen::Matrix3d R; };
+  const std::vector<Case> cases{
+    {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+     Eigen::Matrix3d::Identity()},
+    {Eigen::Vector3d(48., 0.2, 0.), Eigen::Vector3d(0.001, -0.002, 0.0007),
+     Eigen::Vector3d(0.02, -0.01, 0.03), so3Exp(Eigen::Vector3d(0.01, -0.03, 0.4))},
+    {Eigen::Vector3d(32., 3.5, -0.3), Eigen::Vector3d(-0.002, 0.001, -0.001),
+     Eigen::Vector3d(-0.04, 0.02, -0.6), so3Exp(Eigen::Vector3d(-0.08, 0.12, -0.7))},
+    {Eigen::Vector3d(21., -2.1, 0.1), Eigen::Vector3d(0.003, -0.001, 0.002),
+     Eigen::Vector3d(0.03, -0.02, 0.8), so3Exp(Eigen::Vector3d(0.22, 0.17, 1.2))},
+  };
+  double maximum_error = 0.0;
+  for (const auto& c : cases) {
+    EskfState x;
+    x.v = c.v;
+    x.R = c.R;
+    x.bg = c.bg;
+    OpticalVelocityMeasurement z;
+    z.status_good = true;
+    z.variance = 0.26;
+    z.xy = Eigen::Vector2d(45., -1.5);
+    for (const auto& axes : {std::pair{true, false}, std::pair{false, true},
+                             std::pair{true, true}}) {
+      z.use_x = axes.first;
+      z.use_y = axes.second;
+      const auto analytic = model.linearize(x, c.omega, z);
+      ASSERT_EQ(analytic.H.rows(), static_cast<int>(axes.first) + static_cast<int>(axes.second));
+      for (int column = 0; column < 15; ++column) {
+        const std::array<double, 3> epsilons = column < 3
+            ? std::array<double, 3>{1e-3, 1e-4, 1e-5}
+            : std::array<double, 3>{1e-4, 1e-5, 1e-6};
+        for (const double epsilon : epsilons) {
+          Vector15 delta = Vector15::Zero();
+          delta[column] = epsilon;
+          EskfState plus = x, minus = x;
+          inject(plus, delta);
+          inject(minus, -delta);
+          const Eigen::Vector2d h_plus = A *
+              (plus.R.transpose() * plus.v + (c.omega - plus.bg).cross(lever));
+          const Eigen::Vector2d h_minus = A *
+              (minus.R.transpose() * minus.v + (c.omega - minus.bg).cross(lever));
+          int row = 0;
+          for (int axis = 0; axis < 2; ++axis) {
+            if ((axis == 0 && !axes.first) || (axis == 1 && !axes.second)) continue;
+            const double numerical = (h_plus[axis] - h_minus[axis]) / (2.0 * epsilon);
+            maximum_error = std::max(maximum_error,
+                                     std::abs(numerical - analytic.H(row, column)));
+            ++row;
+          }
+        }
+      }
+    }
+  }
+  RecordProperty("maximum_absolute_error", maximum_error);
+  EXPECT_LT(maximum_error, 1e-6) << "maximum finite-difference error=" << maximum_error;
+}
+
 TEST(Replay, RejectedVelocityDoesNotRollbackExternalPrefilter)
 {
   Estimate e;
