@@ -534,7 +534,9 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
   const Estimate update_before = s.estimate;
-  const uint16_t research_gain_rows = o.source == "KISTLER"
+  const uint16_t research_gain_rows = o.source == "KISTLER" &&
+      e.stamp_ns >= research_kistler_gain_start_ns_ &&
+      e.stamp_ns < research_kistler_gain_end_ns_
       ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
   if (update_trace) {

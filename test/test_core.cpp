@@ -1348,6 +1348,53 @@ TEST(Update, ResearchKistlerGainMaskUsesSameJosephGain)
   EXPECT_TRUE(validCovariance(masked.P));
   EXPECT_TRUE(validCovariance(baseline.P));
 }
+TEST(DelayedReplay, ResearchKistlerGainWindowUsesAcquisitionHeaderOnLateInsert)
+{
+  const int64_t t0 = 1000000000LL;
+  ImuSample held;
+  held.stamp_ns = t0;
+  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  Estimate initial;
+  initial.x.stamp_ns = t0;
+  initial.P = initialCovariance();
+  DelayedReplay replay(initial, held, ImuNoise{}, Eigen::Vector3d::Zero(),
+                      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                      Eigen::Matrix3d::Identity());
+  const uint16_t attitude = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8));
+  replay.setResearchKistlerGainWindow(attitude, t0 + 50'000'000LL, t0 + 100'000'000LL);
+  uint64_t id = 1;
+  for (int64_t t = t0 + 10'000'000LL; t <= t0 + 150'000'000LL; t += 10'000'000LL) {
+    ImuSample imu;
+    imu.stamp_ns = t;
+    imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    auto result = replay.ingest({t, id++, imu});
+    ASSERT_TRUE(result.accepted) << result.reason;
+  }
+  auto opticalAt = [](int64_t t) {
+    OpticalVelocityMeasurement z;
+    z.stamp_ns = t;
+    z.xy = Eigen::Vector2d(0.05, 0.01);
+    z.status_good = true;
+    z.use_x = true;
+    z.use_y = true;
+    return z;
+  };
+  auto before = replay.ingest({t0 + 30'000'000LL, id++, opticalAt(t0 + 30'000'000LL)});
+  ASSERT_TRUE(before.accepted) << before.reason;
+  ASSERT_EQ(before.update.kalman_gain.rows(), 15);
+  EXPECT_GT(before.update.kalman_gain.block(6, 0, 3, 2).norm(), 0.0);
+  // Insert inside the masked interval after later IMU snapshots exist. The
+  // replay policy must follow the measurement Header, not callback/frontier time.
+  auto inside = replay.ingest({t0 + 80'000'000LL, id++, opticalAt(t0 + 80'000'000LL)});
+  ASSERT_TRUE(inside.accepted) << inside.reason;
+  ASSERT_EQ(inside.update.kalman_gain.rows(), 15);
+  EXPECT_GT(inside.update.raw_kalman_gain.block(6, 0, 3, 2).norm(), 0.0);
+  EXPECT_NEAR(inside.update.kalman_gain.block(6, 0, 3, 2).norm(), 0.0, 1e-12);
+  auto after = replay.ingest({t0 + 120'000'000LL, id++, opticalAt(t0 + 120'000'000LL)});
+  ASSERT_TRUE(after.accepted) << after.reason;
+  ASSERT_EQ(after.update.kalman_gain.rows(), 15);
+  EXPECT_GT(after.update.kalman_gain.block(6, 0, 3, 2).norm(), 0.0);
+}
 TEST(Modes, AutoIsRoadSegmentAndHealth)
 {
   SensorModeManager m;

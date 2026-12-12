@@ -99,6 +99,10 @@ PF1b remains NO-GO. PF2's 27-cell result is a 27.47% relative density underestim
 
 [22 NM8 结果](22_NM8_KISTLER_COUPLING_RESULTS.md)更新本阶段实测状态。`states.csv` 的 ros_now 与状态 Header 偏差 p50/p95/p99 为 3.905/3.945/4.038 ms；旧 runner 时间标签反事实令 85.8 s 窗 10 s 末位置变化 6.8–12.2 cm，但独立 rosbag 回放的事件顺序也不同，故不能唯一解释旧 8–15 cm 差值。新建原生 N0/S0 同步控制臂 Gate 1 通过：381,562 项逐事件零差异。Kistler 15 维 Jacobian 最大有限差分误差 `7.25e-8`。K1/K2/K3 五个旧窗固定 LiDAR 结果变化小且混合，未获独立正常精度/预测准入；K3 全程无 LiDAR 压力运行严重发散。生产 5000 点封顶的 0.2 m Source 69 帧筛选显示约 0.82 cm 横向中位改善，但未达连续窗口准入。短 outage/recovery、独立多时长运动和真实 Seed 闭环未运行。详见 [22 NM8 实测报告](22_NM8_KISTLER_COUPLING_RESULTS.md)。机器可读结果在 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
 
+## Phase NM8-B：短时 Kistler 消融与 Source 独立验证（2026-12-12）
+
+[23 NM8-B 实测](23_NM8B_SHORT_PREDICTION_RESULTS.md)复用 NM8 同步影子与 69 帧 Source 同次数据。K1 有一个 2 s 开发窗体坐标相对误差改善，但 5 s 回退、世界相对位移收益较小且无独立弯验证；K2短时无收益，K3继续保留长期发散反例。有效 outage/recovery 未完成：最终重跑仅有 3 个 LiDAR Match，启动日志中 fusion/NDT 计数为零，判为 `ENGINEERING_INVALID`。0.2 m 同次 Source 结果为中位改善 0.816 cm、45/69帧改善、仅7帧达到5 cm，仍不足以改变0.8 m默认值；独立连续窗和等点数对照 `NOT_RUN`。新增节点启动前 YAML/bag topic 预检，并在 [AGENTS.md](../../AGENTS.md) 固化每次启动前检查实际生效 YAML、研究 YAML 可按需修改并记录 hash 的规则。结果归档于 `/media/ltc/新加卷/autoeagle/phase_nm8b_short_prediction_2026-12-12/`。
+
 ## Phase FA1：NDT/VGICP 与连续表面资格复审（2026-12-12）
 
 FA1 独立于 NM8，研究源码位于 `research/adaptive_ndt_20261210/fa1/`，阶段报告见 [FA1_FRONTEND_QUALIFICATION.md](FA1_FRONTEND_QUALIFICATION.md)，结构化结果在外置目录 `/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/`。实际历史 UDF 的平面极值偏移与 E1/T8 网格相位敏感性已验证；FastVGICP 未收敛帧均位于64次外层预算边界，但旧 stderr 不足以区分最后LM步失败和delta门未满足。新 bounded Gaussian patch 候选通过所测合成几何后，在预选四帧 E1 上未形成稳定收益，因此没有扩大为全窗实验、NDT分数融合、CUDA或ESKF质量输入。地图散布、测量噪声、目标曲率与位姿估计协方差仍严格区分；本轮没有产生已标定协方差。完整Gate及未执行阶段见阶段报告。

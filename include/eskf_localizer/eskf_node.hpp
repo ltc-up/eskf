@@ -186,10 +186,12 @@ private:
   std::unique_ptr<StateEstimator> shadow_estimator_;
   std::ofstream shadow_trace_file_;
   std::ofstream shadow_event_file_;
+  std::ofstream nm8b_policy_file_;
   std::string shadow_trace_path_;
   uint64_t shadow_comparison_count_ = 0;
   uint64_t shadow_mismatch_count_ = 0;
   int shadow_gain_mode_ = 0;
+  int64_t shadow_trace_period_ns_ = 1000000000LL;
   std::string shadow_first_mismatch_;
   int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
   std::unique_ptr<OutputPredictor> output_predictor_;

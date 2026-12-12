@@ -85,6 +85,12 @@ void EskfNode::declareParameters()
   declare_parameter("research.lidar_header_yaw_path", std::string(""));
   declare_parameter("research.native_shadow_path", std::string(""));
   declare_parameter("research.native_shadow_kistler_gain_mode", 0);
+  declare_parameter("research.native_shadow_trace_period_ns", int64_t{1000000000LL});
+  declare_parameter("research.nm8b_gain_start_ns", std::numeric_limits<int64_t>::min());
+  declare_parameter("research.nm8b_gain_end_ns", std::numeric_limits<int64_t>::max());
+  declare_parameter("research.nm8b_lidar_drop_start_ns", int64_t{0});
+  declare_parameter("research.nm8b_lidar_drop_end_ns", int64_t{0});
+  declare_parameter("research.nm8b_window_id", std::string(""));
   declare_parameter("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_parameter("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_parameter("topics.legacy_wheel_source",
@@ -552,6 +558,9 @@ void EskfNode::configureCore()
   }
   shadow_trace_path_ = get_parameter("research.native_shadow_path").as_string();
   shadow_gain_mode_ = get_parameter("research.native_shadow_kistler_gain_mode").as_int();
+  shadow_trace_period_ns_ = get_parameter("research.native_shadow_trace_period_ns").as_int();
+  if (shadow_trace_period_ns_ <= 0)
+    throw std::runtime_error("research.native_shadow_trace_period_ns must be positive");
   if (shadow_gain_mode_ < 0 || shadow_gain_mode_ > 3)
     throw std::runtime_error("research.native_shadow_kistler_gain_mode must be 0..3");
   if (!shadow_trace_path_.empty()) {
@@ -561,9 +570,12 @@ void EskfNode::configureCore()
     shadow_estimator_->configureLidar(lc);
     const uint16_t attitude_rows = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8));
     const uint16_t bias_rows = static_cast<uint16_t>((1u << 9) | (1u << 10) | (1u << 11));
-    shadow_estimator_->setResearchKistlerGainZeroRows(
-        (shadow_gain_mode_ & 1 ? attitude_rows : 0) |
-        (shadow_gain_mode_ & 2 ? bias_rows : 0));
+    const uint16_t gain_rows = (shadow_gain_mode_ & 1 ? attitude_rows : 0) |
+                               (shadow_gain_mode_ & 2 ? bias_rows : 0);
+    shadow_estimator_->setResearchKistlerGainWindow(
+        gain_rows,
+        get_parameter("research.nm8b_gain_start_ns").as_int(),
+        get_parameter("research.nm8b_gain_end_ns").as_int());
     shadow_estimator_->sim8Config() = sc;
     shadow_estimator_->setReliabilityFirstLowSpeed(
         get_parameter("kistler.reliability_first_low_speed").as_bool());
@@ -575,7 +587,7 @@ void EskfNode::configureCore()
     if (!shadow_trace_file_)
       throw std::runtime_error("cannot open research.native_shadow_path");
     shadow_trace_file_ << std::setprecision(17)
-        << "source,event_id,accepted,reason,state_stamp_n0,state_stamp_s0,held_imu_n0,held_imu_s0,"
+        << "ros_now_ns,steady_time_ns,source,event_id,accepted,reason,state_stamp_n0,state_stamp_s0,held_imu_n0,held_imu_s0,"
         << "p_error_m,v_error_mps,attitude_error_rad,bias_error_max,p_fro_rel,p_max_abs,"
         << "n0_initialized,s0_initialized";
     for (int arm = 0; arm < 2; ++arm)
@@ -586,14 +598,22 @@ void EskfNode::configureCore()
         for (int j = 0; j < 15; ++j)
           shadow_trace_file_ << ",P" << arm << '_' << i << '_' << j;
     shadow_trace_file_ << '\n';
-    const auto event_path = shadow_trace_path_ + ".events.csv";
+  const auto event_path = shadow_trace_path_ + ".events.csv";
     shadow_event_file_.open(event_path, std::ios::out | std::ios::trunc);
     if (!shadow_event_file_)
       throw std::runtime_error("cannot open native shadow event trace: " + event_path);
     shadow_event_file_ << "source,event_id,header_ns,n0_accepted,s0_accepted,n0_reason,s0_reason,"
         << "n0_nis,s0_nis,n0_innovation,s0_innovation,n0_H,s0_H,n0_R,s0_R,n0_S,s0_S,"
         << "n0_raw_K,n0_applied_K,s0_raw_K,s0_applied_K,"
-        << "n0_held_imu_stamp_ns,s0_held_imu_stamp_ns,n0_Pprior,s0_Pprior\n";
+        << "n0_held_imu_stamp_ns,s0_held_imu_stamp_ns,n0_Pprior,s0_Pprior,"
+        << "policy_version,window_id,s0_gain_mode,s0_applied_gain_rows\n";
+  }
+  const auto policy_path = get_parameter("research.native_shadow_path").as_string();
+  if (!policy_path.empty()) {
+    nm8b_policy_file_.open(policy_path + ".nm8b_policy.csv", std::ios::out | std::ios::trunc);
+    if (!nm8b_policy_file_) throw std::runtime_error("cannot open NM8B policy trace");
+    nm8b_policy_file_ << "window_id,policy,header_ns,event_id,gain_mode,gain_start_ns,gain_end_ns,"
+                         "drop_start_ns,drop_end_ns,action\n";
   }
 }
 
@@ -1404,12 +1424,14 @@ void EskfNode::compareShadowState(const std::string& source, uint64_t event_id,
   }
   // Full P snapshots are expensive. Compare every submission in memory, but
   // persist one checkpoint per simulated second (and every mismatch).
-  constexpr int64_t kShadowTracePeriodNs = 1000000000LL;
   const bool checkpoint_due = shadow_last_trace_stamp_ns_ == std::numeric_limits<int64_t>::min() ||
-      std::llabs(n0.x.stamp_ns - shadow_last_trace_stamp_ns_) >= kShadowTracePeriodNs;
+      std::llabs(n0.x.stamp_ns - shadow_last_trace_stamp_ns_) >= shadow_trace_period_ns_;
   if (!checkpoint_due && (state_match || shadow_gain_mode_ != 0)) return;
   shadow_last_trace_stamp_ns_ = n0.x.stamp_ns;
-  shadow_trace_file_ << std::setprecision(17) << source << ',' << event_id << ','
+  const auto steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+  shadow_trace_file_ << std::setprecision(17) << get_clock()->now().nanoseconds() << ','
+      << steady_ns << ',' << source << ',' << event_id << ','
       << (accepted ? 1 : 0) << ',' << reason << ',' << n0.x.stamp_ns << ','
       << s0.x.stamp_ns << ',' << imu_n0.stamp_ns << ',' << imu_s0.stamp_ns << ','
       << p_error << ',' << v_error << ',' << attitude_error << ',' << bias_error << ','
@@ -1509,7 +1531,15 @@ void EskfNode::compareShadowSubmissions(const std::string& source,
           << mat(bu.raw_kalman_gain.size() ? bu.raw_kalman_gain : bu.kalman_gain) << ','
           << mat(bu.kalman_gain) << ',' << (ao ? ao->held_imu_stamp_ns : 0) << ','
           << (bo ? bo->held_imu_stamp_ns : 0) << ',' << mat(ap) << ','
-          << mat(bp) << '\n';
+          << mat(bp) << ",HEADER_HALF_OPEN_V1," << get_parameter("research.nm8b_window_id").as_string()
+          << ',' << shadow_gain_mode_ << ',';
+      const int64_t gain_start = get_parameter("research.nm8b_gain_start_ns").as_int();
+      const int64_t gain_end = get_parameter("research.nm8b_gain_end_ns").as_int();
+      const bool gain_active = a.source == "KISTLER" &&
+          a.event.stamp_ns >= gain_start && a.event.stamp_ns < gain_end;
+      shadow_event_file_ << (gain_active ?
+          ((shadow_gain_mode_ & 1 ? 0x1c : 0) | (shadow_gain_mode_ & 2 ? 0xe00 : 0)) : 0)
+          << '\n';
     }
     compareShadowState(source, 0, primary[i].accepted, primary[i].deferred_reason);
   }
@@ -2067,6 +2097,23 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
               z.p_base.y(),
               z.p_base.z());
   z.observation_id = match ? match->observation_id : static_cast<uint64_t>(z.stamp_ns);
+  const int64_t outage_start = get_parameter("research.nm8b_lidar_drop_start_ns").as_int();
+  const int64_t outage_end = get_parameter("research.nm8b_lidar_drop_end_ns").as_int();
+  if (outage_end > outage_start && z.stamp_ns >= outage_start && z.stamp_ns < outage_end) {
+    reserve_shadow_id();
+    estimator_->record("LIDAR", false, z.stamp_ns, "NM8B_ORACLE_OUTAGE");
+    if (shadow_estimator_)
+      shadow_estimator_->record("LIDAR", false, z.stamp_ns, "NM8B_ORACLE_OUTAGE");
+    if (nm8b_policy_file_) {
+      nm8b_policy_file_ << get_parameter("research.nm8b_window_id").as_string() << ",ORACLE_OUTAGE,"
+          << z.stamp_ns << ',' << input_id << ',' << shadow_gain_mode_ << ','
+          << get_parameter("research.nm8b_gain_start_ns").as_int() << ','
+          << get_parameter("research.nm8b_gain_end_ns").as_int() << ',' << outage_start << ','
+          << outage_end << ",DROP_BOTH\n";
+    }
+    logLidarEvent(false, "NM8B_ORACLE_OUTAGE");
+    return;
+  }
   if (static_lidar_ablation_ != "off" && z.stamp_ns >= static_lidar_start_ns_ &&
       z.stamp_ns < static_lidar_end_ns_) {
     if (static_lidar_ablation_ == "attitude_only") {

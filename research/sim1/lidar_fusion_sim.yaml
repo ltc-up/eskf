@@ -31,7 +31,7 @@ lidar_external:
 undistort_to_frame_end: false
 publish_lidar_fusion_topic: /sensor/lidar_fusion/points
 ahrs_topic_name: /a2rl_localization/ahrs
-common_topic_name: /vectornav/raw/common
+common_topic_name: /flyeagle/vectornav/raw/common
 vec_imu_external:
 - 1.863
 - 0

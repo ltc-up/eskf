@@ -172,6 +172,14 @@ public:
     if (!events_.empty()) throw std::logic_error("Kistler gain policy requires empty replay epoch");
     research_kistler_gain_zero_rows_ = rows;
   }
+  /** Research-only Header-scoped Kistler mask; replay decisions follow event time. */
+  void setResearchKistlerGainWindow(uint16_t rows, int64_t start_ns, int64_t end_ns) {
+    if (!events_.empty()) throw std::logic_error("Kistler gain policy requires empty replay epoch");
+    if (end_ns < start_ns) throw std::invalid_argument("invalid Kistler gain window");
+    research_kistler_gain_zero_rows_ = rows;
+    research_kistler_gain_start_ns_ = start_ns;
+    research_kistler_gain_end_ns_ = end_ns;
+  }
 
   /** @brief Read-only SIM-8 credibility supervisor (C0: disabled and inert). */
   const Sim8CredibilitySupervisor& sim8() const { return sim8_; }
@@ -218,6 +226,8 @@ private:
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
   uint16_t research_kistler_gain_zero_rows_ = 0;
+  int64_t research_kistler_gain_start_ns_ = std::numeric_limits<int64_t>::min();
+  int64_t research_kistler_gain_end_ns_ = std::numeric_limits<int64_t>::max();
   /// IMU origin in base_link, used to express supervisor pose-ring positions in
   /// the same base frame as the raw NDT pose.
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();

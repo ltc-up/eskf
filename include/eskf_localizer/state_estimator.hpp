@@ -29,6 +29,9 @@ public:
   void setResearchKistlerGainZeroRows(uint16_t rows) {
     replay_.setResearchKistlerGainZeroRows(rows);
   }
+  void setResearchKistlerGainWindow(uint16_t rows, int64_t start_ns, int64_t end_ns) {
+    replay_.setResearchKistlerGainWindow(rows, start_ns, end_ns);
+  }
 
   /** @brief Mutable SIM-8 supervisor configuration entry, set once before events. */
   Sim8CredibilitySupervisor::Config& sim8Config() { return replay_.sim8Config(); }

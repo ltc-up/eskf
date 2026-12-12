@@ -28,6 +28,18 @@ These rules apply to every research phase in this repository.
 
 ## Bag replay and map identity
 
+- Before **every** ROS node or launch startup for an experiment, inspect the
+  exact YAML files that the processes will actually load (including compile-time
+  bound configs and dependent sensor/fusion configs). Verify that topic names,
+  message types/QoS where configured, frames, backend selection, map paths, and
+  experiment-specific parameters match the bag and the experiment contract.
+  YAML files may be changed in the research workspace or isolated overlay when
+  needed to match the experiment; never silently edit production defaults. Save
+  the effective YAML with the run, record its path and SHA-256 in the manifest,
+  and record the topic/config preflight result before starting nodes. Do not rely
+  only on parameter names, comments, launch arguments, or a prior run's config;
+  verify the runtime binding and startup logs as well.
+
 - Replay raw recorded sensor bags with ROS `use_sim_time=true` and a `/clock`
   derived from that same bag. Header stamps can differ substantially from host
   wall time; wall-time replay can make Wheel and Deskew data appear stale and

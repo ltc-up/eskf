@@ -280,6 +280,10 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 
 [22 NM8 结果](adaptive_ndt_20261210/22_NM8_KISTLER_COUPLING_RESULTS.md)更新本阶段实际执行状态。`states.csv` 记录 ROS `now()` 而非状态 Header；同次 SIM-1 偏移 p50/p95/p99 为 3.905/3.945/4.038 ms，85.8 s 旧 runner 的时间标签单变量反事实令 10 s 末位置变化 6.8–12.2 cm，但不同 rosbag 重放的事件到达顺序也会变化，故不能唯一解释旧 8–15 cm 差异。新建从初始化同步驱动的 N0/S0 原生双实例通过 Gate 1：381,562 项逐事件比较零差异。Kistler 15 维右误差 Jacobian 有限差分最大误差 `7.25e-8`。K1/K2/K3 五个旧开发窗固定 LiDAR 10 s 误差变化小且混合，没有独立预测/正常精度准入；K3 全程无 LiDAR 压力运行严重发散，不作为候选。0.2 m Source 在生产 5000 点封顶下 69 帧均收敛，中位横向改善约 0.82 cm，但仅 7 帧达到 5 cm，仍需独立连续窗。短中断恢复、独立多时长预测和真实 Seed 反馈未运行；本阶段不晋级融合候选。机器可读结果在外置目录 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
 
+## Phase NM8-B：短时 Kistler 消融与 Source 独立验证（2026-12-12）
+
+[23 NM8-B 报告](adaptive_ndt_20261210/23_NM8B_SHORT_PREDICTION_RESULTS.md)继承同次原生 shadow 和 69 帧 Source 基线。85.8 s K1 有单开发窗 2 s 体坐标相对误差改善，但 0.5–1 s轻微退化、5 s反向恶化，且世界系2 s改善约3.8 cm；K2短时作用很小，K3长时位置/Yaw结果混合并继承 NM8 长无 LiDAR 发散结论。上述研究分支内部结果不能支持正常 outage 系统结论。最终 startup retry 仅产生3个 LiDAR Match、融合/NDT 输入计数为零，故 outage/recovery 为 `ENGINEERING_INVALID`；姿态/bias独立因果贡献和因果激活为 `NOT_RUN`。0.2 m Source 同次 69 帧改善中位 0.816 cm、45改善/24恶化、仅7帧达到5 cm；独立窗、随机种子稳定性及等点数拆分未完成，维持0.8 m默认。新的 runner 启动前 YAML 预检确认有效 config、bag topics、backend、地图路径并写入配置 hash；bag 中不存在的可选 `/flyeagle/vectornav/raw/ins` 已从播放清单跳过。每次节点启动前检查有效 YAML、允许修改研究 YAML并记录 hash 的长期规则已加入根 [AGENTS.md](../AGENTS.md)。结果归档：`/media/ltc/新加卷/autoeagle/phase_nm8b_short_prediction_2026-12-12/`。
+
 ## Phase FA1：NDT/VGICP 与连续表面前端资格复审（2026-12-12）
 
 FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF 类审查、平面插值极值反例、E1/T8 固定输入网格相位哨兵、FastVGICP停止证据复核、NM1公式审查，以及一个 bounded Gaussian patch 新候选的合成与四帧E1筛选。UDF解析梯度正确但网格距离目标会移动真实平面极值；真实相位敏感性已证实，是否解释历史跨窗精度差仍证据不足。VGICP 16个停止失败都在外层索引63，但旧stderr缺失，不能判定最后LM内步失败还是delta停止阈值未满足。新patch候选合成通过、真实小样本不稳定，不扩展全窗或融合。FA1未修改生产前端或ESKF观测模型；方向曲率不能据此称为标定位姿协方差。详见 [FA1阶段报告](adaptive_ndt_20261210/FA1_FRONTEND_QUALIFICATION.md)、[外置结果归档](/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/REPORT.md) 和研究源码 `research/adaptive_ndt_20261210/fa1/`。全量E1/T8/缺块、GN-LM交叉、NDT方向质量指标标定和实时工程阶段明确为NOT_RUN或INSUFFICIENT_EVIDENCE。
