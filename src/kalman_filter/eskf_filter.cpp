@@ -19,7 +19,8 @@ constexpr double kMaximumAccelBiasCorrectionMps2 = 0.3;
  * @param o Measurement residual, Jacobian, covariance and optional NIS limit.
  * @return Acceptance and a stable reason code; NIS is populated after a valid solve.
  */
-UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
+UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o,
+                          uint16_t research_zero_gain_rows)
 {
   UpdateResult out;
   const auto n = o.residual.size();
@@ -55,7 +56,13 @@ UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
     out.reason = "NIS_GATE";
     return out;
   }
-  const Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
+  const Eigen::MatrixXd raw_kalman_gain = ldlt.solve(o.H * e.P).transpose();
+  Eigen::MatrixXd kalman_gain = raw_kalman_gain;
+  if (o.source == "KISTLER" && research_zero_gain_rows != 0) {
+    for (int row = 0; row < 15; ++row)
+      if ((research_zero_gain_rows & (uint16_t{1} << row)) != 0) kalman_gain.row(row).setZero();
+  }
+  if (research_zero_gain_rows != 0) out.raw_kalman_gain = raw_kalman_gain;
   out.kalman_gain = kalman_gain;
   const Vector15 error_correction = kalman_gain * o.residual;
   // Keep the established correction-domain guard: attitude rad, gyro bias

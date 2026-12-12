@@ -114,6 +114,7 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
                          ObservationUpdateTrace* update_trace) const
 {
   reason.clear();
+  if (update_trace) update_trace->held_imu_stamp_ns = s.held.stamp_ns;
   if (e.stamp_ns < s.estimate.x.stamp_ns) {
     reason = "LATE";
     return false;
@@ -533,7 +534,9 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
   const Estimate update_before = s.estimate;
-  auto r = josephUpdate(s.estimate, o);
+  const uint16_t research_gain_rows = o.source == "KISTLER"
+      ? research_kistler_gain_zero_rows_ : 0;
+  auto r = josephUpdate(s.estimate, o, research_gain_rows);
   if (update_trace) {
     update_trace->available = true;
     update_trace->before = update_before;

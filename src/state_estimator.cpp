@@ -495,12 +495,14 @@ ImuSelection StateEstimator::selectImuSource(const ImuSample& sample, bool bosch
   return bosch ? imu_input_.ingestBosch(sample) : imu_input_.ingestVectorNav(sample);
 }
 
-StateEstimator::ImuStep StateEstimator::processSelectedImu(const ImuSample& selected)
+StateEstimator::ImuStep StateEstimator::processSelectedImu(
+    const ImuSample& selected, std::chrono::steady_clock::time_point received)
 {
   const ImuSample previous_imu = last_imu_;
   const bool previous_have_imu = have_imu_;
   const bool was_initialized = replay_.current().x.stamp_ns > 0;
-  selectImu(selected, std::chrono::steady_clock::now());
+  if (received.time_since_epoch().count() == 0) received = std::chrono::steady_clock::now();
+  selectImu(selected, received);
   ImuStep step;
   step.selected = selected;
   step.initialized_now = initializeIfReady();

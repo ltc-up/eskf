@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
@@ -51,6 +52,8 @@ struct UpdateResult
   Eigen::MatrixXd gate_measurement_covariance;
   Eigen::MatrixXd innovation_covariance;
   Eigen::MatrixXd kalman_gain;
+  /// Unmodified gain before an opt-in research row constraint.
+  Eigen::MatrixXd raw_kalman_gain;
   Eigen::Vector3d position_correction = Eigen::Vector3d::Zero();
   // I8-P2 lidar diagnostics at original Header state, never frontier deltas.
   std::string quality, quality_reason, fusion_state;
@@ -75,5 +78,6 @@ struct UpdateResult
  * @param o Residual, Jacobian, covariance and optional NIS limit.
  * @return Acceptance flag, diagnostic reason and normalized innovation squared.
  */
-UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o);
+UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o,
+                          uint16_t research_zero_gain_rows = 0);
 } // namespace eskf_localizer

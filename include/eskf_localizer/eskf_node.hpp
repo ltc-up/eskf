@@ -108,6 +108,11 @@ private:
   void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
   void publishComparisonCandidates(const ImuSample& committed_imu, bool reset_epoch);
   void publishVelocityReports(const StateEstimator::VelocityReports& reports);
+  void compareShadowState(const std::string& source, uint64_t event_id = 0,
+                          bool accepted = true, const std::string& reason = "");
+  void compareShadowSubmissions(const std::string& source,
+      const std::vector<StateEstimator::Submission>& primary,
+      const std::vector<StateEstimator::Submission>& shadow);
   bool resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& message,
                    bool stationary_confirmed,
                    std::string& reason);
@@ -177,6 +182,16 @@ private:
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   /// Frozen process-noise and map-gravity configuration for the 15D core.
   std::unique_ptr<StateEstimator> estimator_;
+  /// Opt-in identical estimator, fed the same post-adapter inputs in callback order.
+  std::unique_ptr<StateEstimator> shadow_estimator_;
+  std::ofstream shadow_trace_file_;
+  std::ofstream shadow_event_file_;
+  std::string shadow_trace_path_;
+  uint64_t shadow_comparison_count_ = 0;
+  uint64_t shadow_mismatch_count_ = 0;
+  int shadow_gain_mode_ = 0;
+  std::string shadow_first_mismatch_;
+  int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
   std::unique_ptr<OutputPredictor> output_predictor_;
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   std::unique_ptr<OutputPredictor> joint_comparison_predictor_;

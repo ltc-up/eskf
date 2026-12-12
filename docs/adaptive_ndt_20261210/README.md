@@ -97,7 +97,7 @@ PF1b remains NO-GO. PF2's 27-cell result is a 27.47% relative density underestim
 
 ## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
 
-[22 NM8 结果](22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 首列是 `ros_now` 而非 `EskfState::stamp_ns`：同次 SIM-1 记录时间偏移 p50/p95 为 3.905/3.945 ms，四个 NM7 高速窗口对应约 10.8–19.7 cm 的运动尺度。只改 85.8 s 旧研究 runner 初始状态时间标签，10 s 末位置改变 6.8–12.2 cm，证明该因素有实质影响；Gate 1 原生逐事件控制臂尚未建立，不能称它为完整重放差异的唯一根因。Kistler 右误差 Jacobian 全 15 维有限差分通过，最大绝对误差 `7.25e-8`。Kistler 消融、独立运动窗口、固定 LiDAR 融合/中断及 Source 副线均因原生资格未满足而 NOT_RUN，不晋级算法候选。机器可读结果和源码审计在 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
+[22 NM8 结果](22_NM8_KISTLER_COUPLING_RESULTS.md)更新本阶段实测状态。`states.csv` 的 ros_now 与状态 Header 偏差 p50/p95/p99 为 3.905/3.945/4.038 ms；旧 runner 时间标签反事实令 85.8 s 窗 10 s 末位置变化 6.8–12.2 cm，但独立 rosbag 回放的事件顺序也不同，故不能唯一解释旧 8–15 cm 差值。新建原生 N0/S0 同步控制臂 Gate 1 通过：381,562 项逐事件零差异。Kistler 15 维 Jacobian 最大有限差分误差 `7.25e-8`。K1/K2/K3 五个旧窗固定 LiDAR 结果变化小且混合，未获独立正常精度/预测准入；K3 全程无 LiDAR 压力运行严重发散。生产 5000 点封顶的 0.2 m Source 69 帧筛选显示约 0.82 cm 横向中位改善，但未达连续窗口准入。短 outage/recovery、独立多时长运动和真实 Seed 闭环未运行。详见 [22 NM8 实测报告](22_NM8_KISTLER_COUPLING_RESULTS.md)。机器可读结果在 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
 
 ## Phase FA1：NDT/VGICP 与连续表面资格复审（2026-12-12）
 

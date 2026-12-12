@@ -26,6 +26,9 @@ public:
                  const Eigen::Matrix3d& R_imu_optical);
 
   void configureLidar(const LidarObservationManager::Config& c) { replay_.configureLidar(c); }
+  void setResearchKistlerGainZeroRows(uint16_t rows) {
+    replay_.setResearchKistlerGainZeroRows(rows);
+  }
 
   /** @brief Mutable SIM-8 supervisor configuration entry, set once before events. */
   Sim8CredibilitySupervisor::Config& sim8Config() { return replay_.sim8Config(); }
@@ -181,7 +184,8 @@ public:
     std::vector<Submission> submissions;
   };
   ImuSelection selectImuSource(const ImuSample& sample, bool bosch);
-  ImuStep processSelectedImu(const ImuSample& selected);
+  ImuStep processSelectedImu(const ImuSample& selected,
+      std::chrono::steady_clock::time_point received = {});
   struct RawMotionDecision {
     bool velocity_valid = false;
     Eigen::Vector2d velocity = Eigen::Vector2d::Zero();

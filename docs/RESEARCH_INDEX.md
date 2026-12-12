@@ -278,7 +278,7 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 
 ## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
 
-[22 NM8 结果](adaptive_ndt_20261210/22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 将 ROS `now()` 记录为状态时刻，而真实 `EskfState::stamp_ns` 是最近传播的传感器 Header：同次 SIM-1 trace 时间偏移 p50/p95 为 3.905/3.945 ms；四个 NM7 高速窗对应 10.8–19.7 cm 运动尺度。85.8 s 旧 runner 的单变量 timestamp counterfactual 在 10 s 造成 6.8–12.2 cm 末位置变化，表明它是一个实质重放混杂项，但不足以唯一解释全部历史分支差异。Kistler 右误差 H 的全维中心差分最大绝对误差 `7.25e-8`，通过 `1e-6` 预注册界限。原生同步控制臂 Gate 1 未运行；NM7 消融未重验证；姿态/bias分量、独立预测、固定LiDAR、中断恢复、真实闭环及生产封顶Source副线均 NOT_RUN。当前不晋级 Kistler 候选。完整源码审计、timestamp audit、counterfactual、Jacobian JSON 和资格状态在外置目录 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
+[22 NM8 结果](adaptive_ndt_20261210/22_NM8_KISTLER_COUPLING_RESULTS.md)更新本阶段实际执行状态。`states.csv` 记录 ROS `now()` 而非状态 Header；同次 SIM-1 偏移 p50/p95/p99 为 3.905/3.945/4.038 ms，85.8 s 旧 runner 的时间标签单变量反事实令 10 s 末位置变化 6.8–12.2 cm，但不同 rosbag 重放的事件到达顺序也会变化，故不能唯一解释旧 8–15 cm 差异。新建从初始化同步驱动的 N0/S0 原生双实例通过 Gate 1：381,562 项逐事件比较零差异。Kistler 15 维右误差 Jacobian 有限差分最大误差 `7.25e-8`。K1/K2/K3 五个旧开发窗固定 LiDAR 10 s 误差变化小且混合，没有独立预测/正常精度准入；K3 全程无 LiDAR 压力运行严重发散，不作为候选。0.2 m Source 在生产 5000 点封顶下 69 帧均收敛，中位横向改善约 0.82 cm，但仅 7 帧达到 5 cm，仍需独立连续窗。短中断恢复、独立多时长预测和真实 Seed 反馈未运行；本阶段不晋级融合候选。机器可读结果在外置目录 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
 
 ## Phase FA1：NDT/VGICP 与连续表面前端资格复审（2026-12-12）
 

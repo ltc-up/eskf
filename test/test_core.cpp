@@ -1318,6 +1318,36 @@ TEST(Update, JosephAndResetPreservePositiveCovariance)
   d[8] = 0.02;
   EXPECT_NEAR(resetJacobian(d)(6, 7), 0.01, 1e-5);
 }
+TEST(Update, ResearchKistlerGainMaskUsesSameJosephGain)
+{
+  Estimate baseline;
+  baseline.P = initialCovariance();
+  Estimate masked = baseline;
+  LinearizedObservation o;
+  o.source = "KISTLER";
+  o.residual = Eigen::Vector2d(0.4, -0.2);
+  o.H = Eigen::MatrixXd::Zero(2, 15);
+  o.H(0, 3) = 1.0; o.H(1, 4) = 1.0;
+  o.H(0, 6) = 0.3; o.H(1, 7) = -0.2;
+  o.H(0, 11) = 0.1; o.H(1, 9) = -0.15;
+  o.R = Eigen::Matrix2d::Identity() * 0.26;
+  const auto k0 = josephUpdate(baseline, o);
+  const uint16_t mask = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8) |
+                                               (1u << 9) | (1u << 10) | (1u << 11));
+  const auto k3 = josephUpdate(masked, o, mask);
+  ASSERT_TRUE(k0.accepted) << k0.reason;
+  ASSERT_TRUE(k3.accepted) << k3.reason;
+  ASSERT_EQ(k3.raw_kalman_gain.rows(), 15);
+  ASSERT_EQ(k3.kalman_gain.rows(), 15);
+  EXPECT_NEAR((k3.raw_kalman_gain - k0.kalman_gain).norm(), 0.0, 1e-12);
+  EXPECT_NEAR(k3.innovation_covariance(0, 0), k0.innovation_covariance(0, 0), 1e-12);
+  EXPECT_NEAR((k3.innovation - k0.innovation).norm(), 0.0, 1e-12);
+  EXPECT_NEAR(k3.kalman_gain.block(6, 0, 6, 2).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((k3.kalman_gain.topRows(6) - k0.kalman_gain.topRows(6)).norm(), 0.0, 1e-12);
+  EXPECT_NEAR(masked.x.p.norm(), 0.0, 1e-12);
+  EXPECT_TRUE(validCovariance(masked.P));
+  EXPECT_TRUE(validCovariance(baseline.P));
+}
 TEST(Modes, AutoIsRoadSegmentAndHealth)
 {
   SensorModeManager m;

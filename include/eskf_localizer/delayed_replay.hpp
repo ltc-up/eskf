@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -85,6 +86,8 @@ struct ReplayResult
 struct ObservationUpdateTrace
 {
   bool available = false;
+  /// Held IMU Header whose angular rate was used by the linearized update.
+  int64_t held_imu_stamp_ns = 0;
   Estimate before;
   Estimate after;
   LinearizedObservation observation;
@@ -164,6 +167,11 @@ public:
   {
     horizon_ns_ = ns;
   }
+  /** Research-only Kistler Kalman-gain row mask, set before any events. */
+  void setResearchKistlerGainZeroRows(uint16_t rows) {
+    if (!events_.empty()) throw std::logic_error("Kistler gain policy requires empty replay epoch");
+    research_kistler_gain_zero_rows_ = rows;
+  }
 
   /** @brief Read-only SIM-8 credibility supervisor (C0: disabled and inert). */
   const Sim8CredibilitySupervisor& sim8() const { return sim8_; }
@@ -209,6 +217,7 @@ private:
   /// IDs for committed events only; discarded when their events leave the horizon.
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
+  uint16_t research_kistler_gain_zero_rows_ = 0;
   /// IMU origin in base_link, used to express supervisor pose-ring positions in
   /// the same base frame as the raw NDT pose.
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
