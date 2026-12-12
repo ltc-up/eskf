@@ -195,11 +195,19 @@ private:
   int64_t event_trace_end_ns_ = 0;
   /// I10-P3 research-only full-state snapshot trace; empty disables it.
   std::ofstream state_trace_file_;
+  std::ofstream seed_trace_file_;
+  std::uint64_t seed_trace_sequence_ = 0;
   int64_t last_state_trace_ns_ = 0;
   // I10-P3 fixed-input diagnostic only; disabled in every production configuration.
   std::string static_lidar_ablation_ = "off";
   int64_t static_lidar_start_ns_ = 0;
   int64_t static_lidar_end_ns_ = 0;
+  bool posterior_perturb_enabled_ = false;
+  bool posterior_perturb_done_ = false;
+  double posterior_perturb_at_s_ = 0.0;
+  int64_t first_lidar_header_ns_ = 0;
+  Eigen::Vector3d posterior_perturb_dp_ = Eigen::Vector3d::Zero();
+  Eigen::Vector3d posterior_perturb_dtheta_ = Eigen::Vector3d::Zero();
 
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;

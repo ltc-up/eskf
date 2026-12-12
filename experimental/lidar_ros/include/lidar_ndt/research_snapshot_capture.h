@@ -16,6 +16,8 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace a2rl_lidar_ndt
 {
@@ -27,6 +29,7 @@ public:
   struct Frame
   {
     std::unique_ptr<sensor_msgs::msg::PointCloud2> scan;
+    LmmPointCloudConstPtr source;
     LocalMapSnapshot::ConstPtr map;
     RegistrationActiveRegion active_region;
     Eigen::Isometry3f seed = Eigen::Isometry3f::Identity();
@@ -34,6 +37,8 @@ public:
     std::uint64_t frame_id = 0;
     std::int64_t stamp_ns = 0;
     std::int64_t seed_stamp_ns = 0;
+    std::int64_t seed_receipt_wall_ns = 0;
+    std::int64_t match_finished_wall_ns = 0;
     bool valid = false;
     bool converged = false;
     double translation_correction_m = 0.0;
@@ -48,7 +53,8 @@ public:
   void start(
     bool enabled, const std::string & directory,
     double translation_trigger_m = 1.0, double rotation_trigger_rad = 0.0523598776,
-    double pretrigger_s = 10.0, double posttrigger_s = 5.0);
+    double pretrigger_s = 10.0, double posttrigger_s = 5.0,
+    const std::string & selected_header_windows = "");
   void offer(Frame frame);
   void stop();
   bool enabled() const {return enabled_;}
@@ -71,6 +77,7 @@ private:
   bool enabled_ = false;
   bool stopping_ = false;
   std::string directory_;
+  std::vector<std::pair<std::int64_t, std::int64_t>> selected_header_windows_;
   double translation_trigger_m_ = 1.0;
   double rotation_trigger_rad_ = 0.0523598776;
   std::int64_t pretrigger_ns_ = 10'000'000'000LL;

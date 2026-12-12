@@ -160,6 +160,7 @@ private:
     bool registration_called = false;
     bool measurement_valid = false;
     std::size_t raw_points = 0, source_points = 0;
+    LmmPointCloudConstPtr source_cloud;
     double preprocess_ms = 0.0, matching_ms = 0.0;
     Eigen::Isometry3f ndt_pose = Eigen::Isometry3f::Identity();
     RegistrationResult registration;

@@ -185,11 +185,20 @@ void EskfNode::declareParameters()
   declare_parameter("research.event_trace_path", std::string(""));
   declare_parameter("research.export_lidar_matrices", false);
   declare_parameter("research.state_trace_path", std::string(""));
+  declare_parameter("research.seed_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
   declare_parameter("research.event_trace_end_ns", int64_t{0});
   declare_parameter("research.static_lidar_ablation", std::string("off"));
   declare_parameter("research.static_lidar_start_ns", int64_t{0});
   declare_parameter("research.static_lidar_end_ns", int64_t{0});
+  declare_parameter("research.posterior_perturb.enabled", false);
+  declare_parameter("research.posterior_perturb.at_s", 0.0);
+  declare_parameter("research.posterior_perturb.dx_map_m", 0.0);
+  declare_parameter("research.posterior_perturb.dy_map_m", 0.0);
+  declare_parameter("research.posterior_perturb.dz_map_m", 0.0);
+  declare_parameter("research.posterior_perturb.droll_deg", 0.0);
+  declare_parameter("research.posterior_perturb.dpitch_deg", 0.0);
+  declare_parameter("research.posterior_perturb.dyaw_deg", 0.0);
   declare_parameter("topics.pose_prediction", std::string("localization/deskew/pose"));
   declare_parameter("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -421,6 +430,22 @@ void EskfNode::configureCore()
   static_lidar_ablation_ = get_parameter("research.static_lidar_ablation").as_string();
   static_lidar_start_ns_ = get_parameter("research.static_lidar_start_ns").as_int();
   static_lidar_end_ns_ = get_parameter("research.static_lidar_end_ns").as_int();
+  posterior_perturb_enabled_ = get_parameter("research.posterior_perturb.enabled").as_bool();
+  posterior_perturb_at_s_ = get_parameter("research.posterior_perturb.at_s").as_double();
+  posterior_perturb_dp_ = Eigen::Vector3d(
+      get_parameter("research.posterior_perturb.dx_map_m").as_double(),
+      get_parameter("research.posterior_perturb.dy_map_m").as_double(),
+      get_parameter("research.posterior_perturb.dz_map_m").as_double());
+  constexpr double kDegToRad = M_PI / 180.0;
+  posterior_perturb_dtheta_ = Eigen::Vector3d(
+      get_parameter("research.posterior_perturb.droll_deg").as_double() * kDegToRad,
+      get_parameter("research.posterior_perturb.dpitch_deg").as_double() * kDegToRad,
+      get_parameter("research.posterior_perturb.dyaw_deg").as_double() * kDegToRad);
+  if (posterior_perturb_enabled_ &&
+      (!std::isfinite(posterior_perturb_at_s_) || posterior_perturb_at_s_ <= 0.0 ||
+       !posterior_perturb_dp_.allFinite() || !posterior_perturb_dtheta_.allFinite())) {
+    throw std::invalid_argument("INVALID_RESEARCH_POSTERIOR_PERTURBATION");
+  }
   if (static_lidar_ablation_ != "off" && static_lidar_ablation_ != "attitude_only" &&
       static_lidar_ablation_ != "no_update" && static_lidar_ablation_ != "xyz_yaw")
     throw std::invalid_argument("research.static_lidar_ablation must be off, attitude_only, xyz_yaw or no_update");
@@ -463,6 +488,15 @@ void EskfNode::configureCore()
     lidar_header_yaw_file_ << "stamp_ns,observation_id,accepted,prior_yaw_rad,match_yaw_rad,posterior_yaw_rad,prior_bgz,posterior_bgz,innovation_yaw_rad,K_yaw_yaw,R_yaw_rad2,prior_x,prior_y,posterior_x,posterior_y\n";
   }
   const auto state_trace_path = get_parameter("research.state_trace_path").as_string();
+  const auto seed_trace_path = get_parameter("research.seed_trace_path").as_string();
+  if (!seed_trace_path.empty()) {
+    seed_trace_file_.open(seed_trace_path, std::ios::out | std::ios::trunc);
+    if (!seed_trace_file_) throw std::runtime_error("cannot open research.seed_trace_path");
+    seed_trace_file_ << "sequence,publish_wall_ns,clock_ns,state_header_ns,selected_imu_header_ns,px,py,pz,qx,qy,qz,qw";
+    for (int i = 0; i < 15; ++i)
+      for (int j = 0; j < 15; ++j) seed_trace_file_ << ",P" << i << '_' << j;
+    seed_trace_file_ << '\n';
+  }
   if (!state_trace_path.empty()) {
     state_trace_file_.open(state_trace_path, std::ios::out | std::ios::trunc);
     if (!state_trace_file_) throw std::runtime_error("cannot open research.state_trace_path");
@@ -1318,6 +1352,30 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     if (!step.processed) continue;
     if (!step.submissions.empty() && step.submissions.front().accepted)
       consumeSubmission(estimator_->retryDeferredAfterImu());
+    if (posterior_perturb_enabled_ && !posterior_perturb_done_ &&
+        first_lidar_header_ns_ > 0 &&
+        selected.stamp_ns - first_lidar_header_ns_ >=
+            static_cast<int64_t>(posterior_perturb_at_s_ * 1e9)) {
+      std::string reason;
+      const Estimate before = estimator_->current();
+      if (estimator_->researchPerturbCurrent(
+              posterior_perturb_dp_, posterior_perturb_dtheta_, reason)) {
+        posterior_perturb_done_ = true;
+        const Estimate after = estimator_->current();
+        RCLCPP_WARN(get_logger(),
+            "RESEARCH_POSTERIOR_PERTURB header_ns=%ld dp=[%.9g %.9g %.9g] "
+            "dtheta_rad=[%.9g %.9g %.9g] Pdiag_p=[%.9g %.9g %.9g]",
+            static_cast<long>(after.x.stamp_ns), posterior_perturb_dp_.x(),
+            posterior_perturb_dp_.y(), posterior_perturb_dp_.z(),
+            posterior_perturb_dtheta_.x(), posterior_perturb_dtheta_.y(),
+            posterior_perturb_dtheta_.z(), before.P(0, 0), before.P(1, 1),
+            before.P(2, 2));
+      } else {
+        RCLCPP_ERROR(get_logger(), "RESEARCH_POSTERIOR_PERTURB_FAILED reason=%s",
+                     reason.c_str());
+        posterior_perturb_done_ = true;
+      }
+    }
     publishVelocityReports(estimator_->drainVelocity(selected.stamp_ns));
     const auto motion = estimator_->rawMotion(selected.stamp_ns);
     if (motion.velocity_valid) {
@@ -1334,6 +1392,19 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         // Internal state is available to the NDT seed consumer independently of
         // the formal-publication gate.
         output_->publishSeed(current, step.selected);
+        if (seed_trace_file_) {
+          const auto wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+          const Eigen::Quaterniond q(current.x.R);
+          seed_trace_file_ << std::setprecision(17) << ++seed_trace_sequence_ << ','
+            << wall_ns << ',' << now().nanoseconds() << ',' << current.x.stamp_ns << ','
+            << step.selected.stamp_ns << ',' << current.x.p.x() << ',' << current.x.p.y()
+            << ',' << current.x.p.z() << ',' << q.x() << ',' << q.y() << ',' << q.z()
+            << ',' << q.w();
+          for (int i = 0; i < 15; ++i)
+            for (int j = 0; j < 15; ++j) seed_trace_file_ << ',' << current.P(i, j);
+          seed_trace_file_ << '\n';
+        }
         last_seed_output_ns_ = current.x.stamp_ns;
       }
       if (formal_100hz_ &&
@@ -1581,6 +1652,8 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
+  if (first_lidar_header_ns_ == 0)
+    first_lidar_header_ns_ = stampNs(m->header.stamp);
   const uint64_t input_id = estimator_->nextEventId();
   const auto rejected_diagnostic=[&](const std::string& rejection) {
     if (!lidar_observation_pub_) return;

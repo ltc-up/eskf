@@ -42,6 +42,12 @@ public:
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
   bool initialized() const { return init_.ready(); }
+  /** Apply an opt-in research-only nominal-state error at the replay frontier.
+   *  Covariance is deliberately preserved so this models an unrepresented
+   *  posterior error after steady-state convergence. */
+  bool researchPerturbCurrent(const Eigen::Vector3d& dp_map,
+                              const Eigen::Vector3d& dtheta_body,
+                              std::string& reason);
   SensorModes modes() const { return modes_.get(); }
   bool setModes(const SensorModes& modes, std::string& reason) {
     return modes_.set(modes, reason);

@@ -211,6 +211,39 @@ void initStationaryEstimator(StateEstimator& estimator)
   EXPECT_TRUE(estimator.initializeIfReady());
 }
 
+TEST(ResearchHooks, PosteriorPerturbPreservesConvergedCovarianceAndResetsReplayEpoch)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  initStationaryEstimator(estimator);
+  const Estimate before = estimator.current();
+  const Eigen::Vector3d dp(0.5, -0.25, 0.0);
+  const Eigen::Vector3d dtheta(0.0, 0.0, 0.01);
+  std::string reason;
+  ASSERT_TRUE(estimator.researchPerturbCurrent(dp, dtheta, reason)) << reason;
+  EXPECT_EQ(reason, "RESEARCH_POSTERIOR_PERTURBATION_APPLIED");
+  const Estimate after = estimator.current();
+  EXPECT_NEAR((after.x.p - before.x.p - dp).norm(), 0.0, 1e-12);
+  EXPECT_NEAR((before.x.R.transpose() * after.x.R - so3Exp(dtheta)).norm(), 0.0, 1e-12);
+  EXPECT_EQ(after.x.stamp_ns, before.x.stamp_ns);
+  EXPECT_NEAR((after.P - before.P).norm(), 0.0, 1e-12);
+  LidarPoseMeasurement old_pose;
+  old_pose.stamp_ns = before.x.stamp_ns;
+  old_pose.p_base = before.x.p;
+  old_pose.R_base = before.x.R;
+  old_pose.matcher_valid = true;
+  old_pose.converged = true;
+  old_pose.fitness = 1.0;
+  old_pose.backend = "cpu_ndt_omp";
+  const auto across_boundary = estimator.submit(
+      {before.x.stamp_ns, 9001, old_pose}, "LIDAR");
+  EXPECT_FALSE(across_boundary.accepted);
+  ASSERT_EQ(across_boundary.completed.size(), 1u);
+  EXPECT_EQ(across_boundary.completed.front().result.reason,
+            "OUTSIDE_CHECKPOINT_HISTORY");
+}
+
 LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
 {
   LidarPoseMeasurement z;
@@ -435,6 +468,34 @@ TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
   ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
   EXPECT_EQ(estimator.current().x.stamp_ns, 2500000000LL);
   EXPECT_NEAR(estimator.current().x.p.x(), 1.0, 1e-9);
+}
+
+TEST(Initialization, ValidatedLegacyWheelCanSeedBeforeKistlerIsAvailable)
+{
+  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
+                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  for (int64_t t = 1000000000LL; t <= 2000000000LL; t += 5000000LL) {
+    ImuSample imu;
+    imu.stamp_ns = t;
+    imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    estimator.processSelectedImu(imu);
+  }
+  const auto received = std::chrono::steady_clock::now();
+  WheelVelocityMeasurement wheel;
+  wheel.stamp_ns = 2000000000LL;
+  wheel.speed_m_s = 2.0;
+  wheel.variance = 0.04;
+  wheel.valid = true;
+  estimator.observeLegacyWheelRaw(wheel.stamp_ns, 2.0, received);
+  estimator.processLegacyWheel(wheel, true, received);
+
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
+                                          Eigen::Matrix3d::Identity(), wheel.stamp_ns));
+  std::string rejection;
+  ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
+  EXPECT_EQ(estimator.initializationReport().seed_source, "wheel");
+  EXPECT_NEAR(estimator.initializationReport().seed_vx, 2.0, 1e-9);
 }
 
 TEST(Initialization, BoundedAlignmentOnlyWithinLimit)

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 
 namespace eskf_localizer {
 
@@ -17,6 +18,29 @@ StateEstimator::StateEstimator(const ImuInputManager::Config& imu_config,
       imu_in_base_(imu_in_base), optical_in_imu_(optical_in_imu),
       R_imu_optical_(R_imu_optical)
 {
+}
+
+bool StateEstimator::researchPerturbCurrent(const Eigen::Vector3d& dp_map,
+                                           const Eigen::Vector3d& dtheta_body,
+                                           std::string& reason)
+{
+  if (!dp_map.allFinite() || !dtheta_body.allFinite()) {
+    reason = "NONFINITE_RESEARCH_PERTURBATION";
+    return false;
+  }
+  Estimate estimate = replay_.current();
+  if (estimate.x.stamp_ns <= 0) {
+    reason = "FILTER_NOT_INITIALIZED";
+    return false;
+  }
+  estimate.x.p += dp_map;
+  estimate.x.R = estimate.x.R * so3Exp(dtheta_body);
+  // The operation is an experiment boundary: no prior event may be replayed
+  // across the injected posterior error. Preserve P and the current held IMU.
+  replay_.reset(estimate, replay_.currentImu());
+  pending_observations_.clear();
+  reason = "RESEARCH_POSTERIOR_PERTURBATION_APPLIED";
+  return true;
 }
 
 namespace {
@@ -334,10 +358,26 @@ StateEstimator::VelocityReports StateEstimator::processOptical(
 {
   if (replay_.sim8().enabled()) {
     // Raw SIM-8 tap: fused normal dispatch still runs below; the shadow event
-    // only advances the supervisor window and never fuses or re-seeds.
-    OpticalVelocityMeasurement shadow = sample;
-    shadow.supervisor_only = true;
-    submit({shadow.stamp_ns, nextEventId(), shadow}, "KISTLER_SHADOW");
+    // only advances the supervisor window and never fuses or re-seeds. Convert
+    // the sensor-plane measurement to base_link velocity using the same frozen
+    // extrinsics and angular lever-arm model as the observation equation.
+    // The shadow reference is causal: a later-arriving/future IMU sample must
+    // not be used to explain an earlier Kistler Header. If the latest selected
+    // IMU is ahead of this sample, abstain; the supervisor may still use Wheel.
+    const bool causal_imu = have_imu_ && last_imu_.stamp_ns <= sample.stamp_ns;
+    const int64_t imu_age = causal_imu ? sample.stamp_ns - last_imu_.stamp_ns :
+        std::numeric_limits<int64_t>::max();
+    if (causal_imu && imu_age <= 20'000'000LL) {
+      OpticalVelocityMeasurement shadow = sample;
+      const Eigen::Vector3d omega = last_imu_.omega - replay_.current().x.bg;
+      const Eigen::Vector3d sensor_velocity = R_imu_optical_ *
+          Eigen::Vector3d(sample.xy.x(), sample.xy.y(), 0.0);
+      const Eigen::Vector3d imu_velocity = sensor_velocity - omega.cross(optical_in_imu_);
+      const Eigen::Vector3d base_velocity = imu_velocity - omega.cross(imu_in_base_);
+      shadow.xy = base_velocity.head<2>();
+      shadow.supervisor_only = true;
+      submit({shadow.stamp_ns, nextEventId(), shadow}, "KISTLER_SHADOW");
+    }
   }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   if (replay_.sim8().enabled() && replay_.sim8().config().velocity.fallback &&
@@ -433,6 +473,11 @@ StateEstimator::VelocityReports StateEstimator::processLegacyWheel(
   if (std::abs(raw_delta_ns) > kToleranceNs) {
     reject("LEGACY_CLOCK_OR_SOURCE_SKEW"); return empty;
   }
+  // Keep a validated Wheel sample available for the initial velocity seed.
+  // The legacy publisher already provides the production-converted base_link vx;
+  // waiting for an initialized filter before recording it makes Wheel-only
+  // initialization impossible when Kistler is temporarily unavailable.
+  if (!init_.ready()) recordSeedCandidate(sample);
   if (!init_.ready()) return empty;
   if (std::abs(sample.stamp_ns - replay_.current().x.stamp_ns) > kToleranceNs) {
     reject("LEGACY_FILTER_TIME_SKEW"); return empty;
