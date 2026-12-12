@@ -270,7 +270,7 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 
 ## Phase NM6：输入链反事实（2026-12-11）
 
-[20 NM6 实测](adaptive_ndt_20261210/20_NM6_INPUT_CHAIN_RESULTS.md)在四窗40帧同GT/Seed上完成原生NDT-OMP Source 0.8/0.4/0.2 m及原始CropBox单变量实际align：0.2 m横向中位数有小幅改善，但无逐帧达到5 cm可辨识门；原始全点XY/Yaw退步且耗时长尾大。逐点时间和独立仿真静态几何缺失，分别阻止GT Oracle Deskew与独立地图上限试验。原生DelayedReplay的IMU及IMU+Kistler分支已运行，完整研究重建与归档仍有至17.5 cm差异，不能作为精确三臂系统结论。外置逐帧数据：`/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11/`。不重复NM5目标剖面或旧候选。
+[20 NM6 实测](adaptive_ndt_20261210/20_NM6_INPUT_CHAIN_RESULTS.md)在四窗40帧同GT/Seed上完成原生NDT-OMP Source 0.8/0.4/0.2 m及原始CropBox单变量实际align：0.2 m横向中位数有小幅改善，但无逐帧达到5 cm可辨识门；原始全点XY/Yaw退步且耗时长尾大。逐点时间和独立仿真静态几何缺失，分别阻止GT Oracle Deskew与独立地图上限试验。原生DelayedReplay的IMU及IMU+Kistler分支已运行；NM7 在归档精确Header复核完整更新研究臂仍有8–15 cm窗口中位差、最大34 cm，不能作为精确三臂系统结论；稀疏状态插值不是差异的充分解释。外置逐帧数据：`/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11/`。不重复NM5目标剖面或旧候选。
 
 ## Phase NM7：ESKF运动预测与速度耦合（2026-12-11—12）
 

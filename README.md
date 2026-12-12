@@ -496,3 +496,7 @@ research candidate: speed-spike propagation, missing Header-only timeout reset
 and correlated-observation covariance semantics require further work before
 production use. The offline `i8b2_replay --i8b3-stress` flag is never used by the
 production node. No ROS output route or production filter parameter is changed.
+
+### Adaptive NDT T8 UDF and mask evidence
+
+The 2026-12-11 T8 follow-up qualifies a local unsigned point-set distance lattice on three normal frames and screens NDT A0 on six conditions across all 89 continuous Headers. The field is not a signed TDF and its 5.9–12.4 s per-frame construction prevents broader replay; NDT masks show little median lateral change and remain one-bend sensitivity evidence. Results, limits, and source-covariance ablation gap are recorded in [the fixed-input experiment report](docs/adaptive_ndt_20261210/12_NEW_METHODS_EXPERIMENTS.md), [the B2/T8 report](docs/adaptive_ndt_20261210/14_B2_T8_CAUSAL_SUPPORT.md), and [the research index](docs/RESEARCH_INDEX.md).

@@ -1,2 +1,6 @@
 research/
 scripts/
+log/
+docs/*
+!docs/adaptive_ndt_20261210/
+!docs/adaptive_ndt_20261210/*.md

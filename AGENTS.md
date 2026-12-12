@@ -15,6 +15,7 @@ These rules apply to every research phase in this repository.
 - Archive phase-specific experiment outputs under `/media/ltc/新加卷/autoeagle/<phase>/`; keep reusable source, configuration, tests, scripts, and concise phase conclusions in this repository.
 - Preserve existing user changes. Make local Git commits when requested by the phase; do not push automatically.
 - Record recurring environment, permission, and build issues together with reusable fixes in this file or the appropriate engineering document. Keep `AGENTS.md` limited to durable execution rules; put phase-specific methods, results, and decisions in the matching `RESULTS` document.
+- Before proposing or starting a research phase, search `docs/RESEARCH_INDEX.md`, the linked phase reports, and their structured evidence for prior work on the same question. Reuse confirmed results and explicit NO-GO decisions; do not repeat bag audits, replays, or rejected candidate tests unless a named evidence gap requires a specific new conclusion. Update the index whenever a phase adds a durable result, NO-GO decision, evidence location, or unresolved item.
 
 ## Build and test
 
@@ -24,3 +25,55 @@ These rules apply to every research phase in this repository.
   first, e.g. `export LD_LIBRARY_PATH="<build-dir>:$LD_LIBRARY_PATH"`, before running
   any test or replay binary. Otherwise gtest binaries may report undefined symbols
   or crash at random from an ABI-mismatched library, which is not a code defect.
+
+## Bag replay and map identity
+
+- Replay raw recorded sensor bags with ROS `use_sim_time=true` and a `/clock`
+  derived from that same bag. Header stamps can differ substantially from host
+  wall time; wall-time replay can make Wheel and Deskew data appear stale and
+  produce a run with no valid fusion. Verify clock advancement and sensor freshness
+  in startup logs before treating any replay as valid.
+- When using `rmw_cyclonedds_cpp`, keep `ROS_DOMAIN_ID` within the supported
+  range `[0, 232]`; larger values overflow CycloneDDS UDP port calculations and
+  prevent participants from creating sockets. Use a checked, isolated domain
+  (for example 188, 191, or 192), and include the range check in replay
+  preflight rather than discovering it during playback.
+- Before every run that starts a matching node, verify the effective map path and
+  map identity (at minimum the configured path and file existence; record a hash
+  or frozen map identity for research comparisons). Do not assume a launch
+  `config_file` argument takes effect: some NDT-OMP components compile the YAML
+  path into the binary. When needed, build an isolated source copy under the
+  external research volume, change only its configuration-path binding, keep the
+  matcher algorithm unchanged, and verify the runtime log reports the intended
+  map before replay begins.
+- For ordinary tests and replays, initialize the ESKF by publishing a pose with
+  `ros2 topic pub` to its configured initial-pose topic. Use a suitable recorded
+  EKF pose from the input package/bag. If initialization needs sensor history,
+  start the bag and pre-roll only until required velocity and IMU candidates are
+  available; then publish once with a stamp in the active replay clock domain
+  before continuing the same playback. Never use a host wall-clock stamp for a
+  bag replay. Match the subscriber's
+  QoS exactly (including reliability, durability, and history depth) and wait for
+  a matched subscription before publishing once. Do not start the `global_init`
+  module unless the user explicitly asks for it; it performs global map
+  initialization and is not the default ESKF initializer. If `global_init` is
+  explicitly used, verify its effective map path and identity independently,
+  just as for every matching node.
+- Use the established ESKF/NDT manual startup order instead of re-deriving it
+  from source on every run: start the LiDAR pose/deskew and NDT matching nodes,
+  then `base_observer_node`; publish the initial pose once; only after that
+  publication call the ESKF trigger; then start or resume bag playback. If the
+  initialization requires sensor history, perform a short bag pre-roll before
+  publishing and continue the same player afterward. Do not
+  run the trigger before the initial-pose publication. Confirm the ESKF reports
+  initialization and active output, and that the LiDAR match publisher and map
+  are ready, before treating the replay as valid. `mode-eskf-ndt.sh` is the
+  reference for the sensor-mode, trigger, and observer-selection operations;
+  keep the required initial-pose publication ahead of the trigger. Use the
+  existing `rosbag_play.sh` helper when its topic list and timing options fit the
+  replay, and ensure it publishes `/clock` with `use_sim_time=true`.
+- For the normal Wheel-to-Kistler startup handover, allow the validated Wheel
+  velocity to seed initialization while Kistler status is invalid. Keep the
+  normal Kistler validity checks active; its measurements may take over only
+  after status and timestamp checks pass. Do not wait for Kistler validity
+  before sending the initial pose when Wheel initialization is available.
