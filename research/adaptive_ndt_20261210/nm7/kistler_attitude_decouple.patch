@@ -1,0 +1,15 @@
+--- a/src/kalman_filter/eskf_filter.cpp
++++ b/src/kalman_filter/eskf_filter.cpp
+@@ -55,7 +55,11 @@
+     out.reason = "NIS_GATE";
+     return out;
+   }
+-  const Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
++  Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
++  // NM7 research-only ablation: Kistler constrains velocity/position, while
++  // attitude and gyro bias propagate only from the IMU until an independent
++  // absolute observation arrives. Joseph covariance uses this same gain.
++  if (o.source == "KISTLER") kalman_gain.block(6, 0, 6, n).setZero();
+   out.kalman_gain = kalman_gain;
+   const Vector15 error_correction = kalman_gain * o.residual;
+   // Keep the established correction-domain guard: attitude rad, gyro bias
