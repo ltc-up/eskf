@@ -279,3 +279,7 @@ P1-B 复用SIM-1完整约472 s生产EKF/仿真ESKF双臂基线，全程XY RMSE 0
 ## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
 
 [22 NM8 结果](adaptive_ndt_20261210/22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 将 ROS `now()` 记录为状态时刻，而真实 `EskfState::stamp_ns` 是最近传播的传感器 Header：同次 SIM-1 trace 时间偏移 p50/p95 为 3.905/3.945 ms；四个 NM7 高速窗对应 10.8–19.7 cm 运动尺度。85.8 s 旧 runner 的单变量 timestamp counterfactual 在 10 s 造成 6.8–12.2 cm 末位置变化，表明它是一个实质重放混杂项，但不足以唯一解释全部历史分支差异。Kistler 右误差 H 的全维中心差分最大绝对误差 `7.25e-8`，通过 `1e-6` 预注册界限。原生同步控制臂 Gate 1 未运行；NM7 消融未重验证；姿态/bias分量、独立预测、固定LiDAR、中断恢复、真实闭环及生产封顶Source副线均 NOT_RUN。当前不晋级 Kistler 候选。完整源码审计、timestamp audit、counterfactual、Jacobian JSON 和资格状态在外置目录 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
+
+## Phase FA1：NDT/VGICP 与连续表面前端资格复审（2026-12-12）
+
+FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF 类审查、平面插值极值反例、E1/T8 固定输入网格相位哨兵、FastVGICP停止证据复核、NM1公式审查，以及一个 bounded Gaussian patch 新候选的合成与四帧E1筛选。UDF解析梯度正确但网格距离目标会移动真实平面极值；真实相位敏感性已证实，是否解释历史跨窗精度差仍证据不足。VGICP 16个停止失败都在外层索引63，但旧stderr缺失，不能判定最后LM内步失败还是delta停止阈值未满足。新patch候选合成通过、真实小样本不稳定，不扩展全窗或融合。FA1未修改生产前端或ESKF观测模型；方向曲率不能据此称为标定位姿协方差。详见 [FA1阶段报告](adaptive_ndt_20261210/FA1_FRONTEND_QUALIFICATION.md)、[外置结果归档](/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/REPORT.md) 和研究源码 `research/adaptive_ndt_20261210/fa1/`。全量E1/T8/缺块、GN-LM交叉、NDT方向质量指标标定和实时工程阶段明确为NOT_RUN或INSUFFICIENT_EVIDENCE。

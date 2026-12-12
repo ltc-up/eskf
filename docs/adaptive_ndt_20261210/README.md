@@ -98,3 +98,7 @@ PF1b remains NO-GO. PF2's 27-cell result is a 27.47% relative density underestim
 ## Phase NM8：原生重放资格与 Kistler 耦合（2026-12-12）
 
 [22 NM8 结果](22_NM8_KISTLER_COUPLING_RESULTS.md)确认 `states.csv` 首列是 `ros_now` 而非 `EskfState::stamp_ns`：同次 SIM-1 记录时间偏移 p50/p95 为 3.905/3.945 ms，四个 NM7 高速窗口对应约 10.8–19.7 cm 的运动尺度。只改 85.8 s 旧研究 runner 初始状态时间标签，10 s 末位置改变 6.8–12.2 cm，证明该因素有实质影响；Gate 1 原生逐事件控制臂尚未建立，不能称它为完整重放差异的唯一根因。Kistler 右误差 Jacobian 全 15 维有限差分通过，最大绝对误差 `7.25e-8`。Kistler 消融、独立运动窗口、固定 LiDAR 融合/中断及 Source 副线均因原生资格未满足而 NOT_RUN，不晋级算法候选。机器可读结果和源码审计在 `/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`。
+
+## Phase FA1：NDT/VGICP 与连续表面资格复审（2026-12-12）
+
+FA1 独立于 NM8，研究源码位于 `research/adaptive_ndt_20261210/fa1/`，阶段报告见 [FA1_FRONTEND_QUALIFICATION.md](FA1_FRONTEND_QUALIFICATION.md)，结构化结果在外置目录 `/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/`。实际历史 UDF 的平面极值偏移与 E1/T8 网格相位敏感性已验证；FastVGICP 未收敛帧均位于64次外层预算边界，但旧 stderr 不足以区分最后LM步失败和delta门未满足。新 bounded Gaussian patch 候选通过所测合成几何后，在预选四帧 E1 上未形成稳定收益，因此没有扩大为全窗实验、NDT分数融合、CUDA或ESKF质量输入。地图散布、测量噪声、目标曲率与位姿估计协方差仍严格区分；本轮没有产生已标定协方差。完整Gate及未执行阶段见阶段报告。
