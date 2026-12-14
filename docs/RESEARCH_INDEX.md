@@ -1,12 +1,43 @@
 # Localization Research Index
 
-Last updated: 2026-12-11. This is the first-stop index for research in
+Last updated: 2026-12-14. This is the first-stop index for research in
 `eskf_localizer`; read it before repeating a data audit, replay, or rejected
 candidate. It points to reports and structured evidence rather than duplicating
 their full conclusions. External-volume paths refer to the mounted research
 archive and original bags remain read-only.
 
 ## Current research line
+
+### Phase CT1: causal continuous-time trajectory screen (2026-12-14)
+
+**NO-GO for online localization/control or point-cloud deskew integration.**
+The existing SIM-1 `/localization/eskf/seed_odom` MCAP contains 45,108
+Header-stamped states at a 9.999 ms median interval, but does not preserve the
+per-query event visibility/frontier or comparable steady-clock arrival time.
+Therefore it supports a same-Header offline trajectory screen, not a causal
+online qualification. The 10 Hz `states.csv` is diagnostic data stamped with
+ROS `now()` and must not be substituted for the 100 Hz state Header.
+
+On common support, CT1's 0.3 s local cubic fit and 0.2 s fixed lag worsened
+SIM-1 XY RMSE from 0.3206 m to 0.3393 m and absolute yaw RMSE from 0.1274°
+to 0.1367°; its 50 ms relative translation P95 improved from 22.45 mm to
+17.65 mm, but relative rotation P95 worsened from 0.072° to 0.191°. At
+100/200 ms it did not improve translation P95. CT-D (the equal-query-time
+raw-history control) was virtually identical to CT0 globally. No independent
+second high-speed bend replicated a net gain, so later outage/recovery stress
+and CT2 live propagation were stopped by the predeclared candidate gate.
+The full report, source, paired metrics, figures, source paper copy, and
+manifest are in
+[`phase_ct1_continuous_trajectory_2026-12-14/REPORT.md`](/media/ltc/新加卷/autoeagle/phase_ct1_continuous_trajectory_2026-12-14/REPORT.md).
+
+The separate NM8 native event trace shows that same-frontier LiDAR replay
+corrections have 5.95 mm median / 16.23 mm P95 / 312.8 mm max XY change,
+while Kistler has 0.47 mm P95. These are revisions at the same physical
+frontier, not ordinary vehicle motion. Their scale suggests occasional LiDAR
+corrections can be material, but they do not explain CT1's sustained absolute
+error and the data do not uniquely separate map/reference bias from drift.
+Do not modify production ESKF, NDT, replay, gains, Q/R, or interfaces based on
+this rejected candidate.
 
 The active line is the **adaptive LiDAR matching / uncertainty method review**,
 with production code and raw bags kept read-only. The 2026-12-10 audit and
