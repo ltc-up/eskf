@@ -1,5 +1,9 @@
 # Localization Research Index
 
+## Frontend Phase FA5 (2026-12-14)
+
+FA5 checked the six FA4 H2-D stall poses and found frozen/full dynamic gradient disagreement, including three opposing directions. A finite-support continuous squared-geometry proxy passed ideal-plane, double-layer and derivative synthetic checks, then ran G0/G1/G2/G3 against seven exact frozen E1/T8 inputs. No pre-registered arm passed the seven-frame mechanism gate: the Gaussian-guided arm had incomplete map support and mixed accuracy, while sparse point fallback lacked independent benefit. Two preselected same-map high-density ROI diagnostics improved geometry coverage but did not prove accuracy gain over native NDT. The exact implementation stops before E1/T8 full sequences, independent bends, CUDA and ESKF. See [FA5 generated report](adaptive_ndt_20261210/FA5_CONTINUOUS_GEOMETRY_RESULTS.md), [source](../research/adaptive_ndt_20261210/fa5/README.md), and [external evidence](</media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/REPORT.md>).
+
 ## Frontend Phase FA4 (2026-12-14)
 
 FA4 independently rechecked the FA3 native-NDT-supported local surface

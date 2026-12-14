@@ -112,3 +112,7 @@ FA1 独立于 NM8，研究源码位于 `research/adaptive_ndt_20261210/fa1/`，�
 # FA4后续结果
 
 FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支持硬门会拒绝正常 NDT/GT 终点；移除后仍未达到七帧合法收敛门，因此未进入完整序列。详见[FA4资格结果](FA4_NDT_SURFACE_QUALIFICATION.md)及其外置结构化证据。
+
+## Phase FA5：连续几何场与稀疏降级（2026-12-14）
+
+[FA5 结果](FA5_CONTINUOUS_GEOMETRY_RESULTS.md)基于 FA4 独立分支，在相同七帧冻结输入上检验了普通点面、归一化连续表面、Gaussian 引导及真实地图点降级。合成数学门通过，但七帧机制门无候选通过；原始高密度同图消融只做两帧机制诊断。外置完整逐帧数据和 SHA256 在 `/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/`，研究源码在 `research/adaptive_ndt_20261210/fa5/`。未进入 E1/T8 全序列、独立高速弯、CUDA 或 ESKF。
