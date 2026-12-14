@@ -287,3 +287,8 @@ FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF
 ## Phase FA2：原生 NDT 支持与连续表面研究（2026-12-12）
 
 [FA2 实测结果](adaptive_ndt_20261210/FA2_NDT_SURFACE_RESULTS.md)复核了完整姿态 T8 GT、FA1 Patch 支持和远点贡献，并验证了保留原生 DIRECT7 支持的有限表面调制候选。UDF 相位影响达厘米级，但不足以解释全部跨窗收益差异；Patch 失败主要与远距离无表面支持点持续贡献有关，最近 32 中心查询未见错误。H1 合成梯度通过，真实 7 帧中 6 帧线搜索异常结束，仅 1 帧优化器成功，停止全量验证及 CUDA/ESKF 工程化。原生 NDT 局部曲率与真实空间块删点敏感性补充 fitness，但不构成标定位姿协方差。外置完整报告、逐帧数据和图表：`/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/`；源码：`research/adaptive_ndt_20261210/fa2/`。
+
+
+## Phase FA3：NDT 表面几何配准与优化资格验证（2026-12-14）
+
+[FA3 报告](adaptive_ndt_20261210/FA3_NDT_SURFACE_RESULTS.md)在`codex/fa3-ndt-surface`独立分支执行七帧候选验证。N0原生NDT基线与FA2逐帧精确复现；Python DIRECT7 score/关联固定位姿核对通过。研究信赖域求解器在硬支持切换下未通过收敛门，因此不能把H1-T/N2终点作为精度结果；H1完整`s·G`存在离面极值反例；H2因Seed支持保护拒绝所有外层更新。原生NDT空间块删点位移与局部Hessian影响预测显示有限的方向敏感性信息，但不具标定协方差资格。未通过七帧筛选，故E1/T8完整序列、独立弯、缺失、CUDA及ESKF均NOT_RUN。代码位于`research/adaptive_ndt_20261210/fa3/`，外置逐帧和结构化证据在 `/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`。

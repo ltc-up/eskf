@@ -104,3 +104,8 @@ PF1b remains NO-GO. PF2's 27-cell result is a 27.47% relative density underestim
 ## Phase FA1：NDT/VGICP 与连续表面资格复审（2026-12-12）
 
 FA1 独立于 NM8，研究源码位于 `research/adaptive_ndt_20261210/fa1/`，阶段报告见 [FA1_FRONTEND_QUALIFICATION.md](FA1_FRONTEND_QUALIFICATION.md)，结构化结果在外置目录 `/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/`。实际历史 UDF 的平面极值偏移与 E1/T8 网格相位敏感性已验证；FastVGICP 未收敛帧均位于64次外层预算边界，但旧 stderr 不足以区分最后LM步失败和delta门未满足。新 bounded Gaussian patch 候选通过所测合成几何后，在预选四帧 E1 上未形成稳定收益，因此没有扩大为全窗实验、NDT分数融合、CUDA或ESKF质量输入。地图散布、测量噪声、目标曲率与位姿估计协方差仍严格区分；本轮没有产生已标定协方差。完整Gate及未执行阶段见阶段报告。
+
+
+## Phase FA3：NDT 表面几何配准与优化资格验证（2026-12-14）
+
+[FA3 实测报告](FA3_NDT_SURFACE_RESULTS.md)在新分支复核了FA2七帧的原生NDT基线、Python DIRECT7 score adapter、信赖域优化器、H1完整`s·G`目标及H2 Gaussian支持下的局部平面目标。原生NDT基线七帧精确重放；研究求解器在动态DIRECT7边界七帧均未达到资格收敛，因此H1-T/N2端点不作精度结论。H1完整乘积存在离面极值反例；H2候选真实外层更新被保守支持约束全部拒绝。原生NDT删块影响分析形成方向敏感性代理，但未获协方差标定资格。七帧门未通过，因此全E1/T8、独立留出弯、缺失数据及工程化阶段NOT_RUN。外置结构化结果 `/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`；研究源码 `research/adaptive_ndt_20261210/fa3/`。
