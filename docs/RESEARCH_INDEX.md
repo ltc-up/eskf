@@ -1,6 +1,24 @@
 # Localization Research Index
 
-Last updated: 2026-12-11. This is the first-stop index for research in
+## Frontend Phase FA4 (2026-12-14)
+
+FA4 independently rechecked the FA3 native-NDT-supported local surface
+candidate. It found that the old H2 implementation's infinite Seed-support
+guard invalidated its outer acceptance test: every one of seven native NDT and
+same-Header GT endpoints was rejected despite a finite declared outlier cost.
+Removing the guard allowed real objective decreases, but H2-B/C/D achieved
+0/7 qualified convergence, so the method remains `INSUFFICIENT_EVIDENCE` and
+full E1/T8/holdout/damage runs were correctly not started. The same-map raw
+`yas_north_0911.pcd` density audit confirms the 0.8 m map downsample removes
+substantial local detail, without yet proving pose-accuracy benefit. The FA3
+space-block influence sign was confirmed; its correlation remains a local
+sensitivity result, not calibrated covariance.
+
+See [FA4 results](adaptive_ndt_20261210/FA4_NDT_SURFACE_QUALIFICATION.md) and
+external archive
+[`phase_fa4_ndt_surface_2026-12-14`](</media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/REPORT.md>).
+
+Last updated: 2026-12-14. This is the first-stop index for research in
 `eskf_localizer`; read it before repeating a data audit, replay, or rejected
 candidate. It points to reports and structured evidence rather than duplicating
 their full conclusions. External-volume paths refer to the mounted research

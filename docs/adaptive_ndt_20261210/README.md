@@ -109,3 +109,6 @@ FA1 独立于 NM8，研究源码位于 `research/adaptive_ndt_20261210/fa1/`，�
 ## Phase FA3：NDT 表面几何配准与优化资格验证（2026-12-14）
 
 [FA3 实测报告](FA3_NDT_SURFACE_RESULTS.md)在新分支复核了FA2七帧的原生NDT基线、Python DIRECT7 score adapter、信赖域优化器、H1完整`s·G`目标及H2 Gaussian支持下的局部平面目标。原生NDT基线七帧精确重放；研究求解器在动态DIRECT7边界七帧均未达到资格收敛，因此H1-T/N2端点不作精度结论。H1完整乘积存在离面极值反例；H2候选真实外层更新被保守支持约束全部拒绝。原生NDT删块影响分析形成方向敏感性代理，但未获协方差标定资格。七帧门未通过，因此全E1/T8、独立留出弯、缺失数据及工程化阶段NOT_RUN。外置结构化结果 `/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`；研究源码 `research/adaptive_ndt_20261210/fa3/`。
+# FA4后续结果
+
+FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支持硬门会拒绝正常 NDT/GT 终点；移除后仍未达到七帧合法收敛门，因此未进入完整序列。详见[FA4资格结果](FA4_NDT_SURFACE_QUALIFICATION.md)及其外置结构化证据。
