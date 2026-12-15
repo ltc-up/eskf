@@ -124,3 +124,7 @@ FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支�
 ## Phase FA6-R：评价资格与跨方法误差归因（2026-12-15）
 
 [FA6-R 报告](FA6R_FRONTEND_AUDIT.md)基于 FA6 的独立分支，并纳入用户提交 `14f50b1` 的方向诊断和稀疏回退修复。修复后重算69帧终点，G0支持计数修正6帧，但位姿、G1-B精度及工程资格不变。原生NDT冻结输入重放两次逐帧一致；Same-event raw innovation 支持 XY-only Prior 代理核验，完整Prior姿态仍缺失。85.8 s直道相对NDT的约10 cm横向收益只是回到Seed/Prior附近；三个高速弯未见G1-B一致收益。现有证据未形成非GT在线可识别的互补机制，所以联合目标、T8完整扩展及独立弯验证均未运行。完整逐帧结果、summary、图表和SHA256在 `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/`。
+
+## FA7
+
+See [FA7 spatial bias, complementarity and motion model results](FA7_SPATIAL_BIAS_RESULTS.md).

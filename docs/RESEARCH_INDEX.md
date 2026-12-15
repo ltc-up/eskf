@@ -1,3 +1,7 @@
+## Phase FA7: spatial bias, objective complementarity and motion model checks (2026-12-15)
+
+FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B gradients/profiles on 40 frozen frames, and tests 108 seed perturbations on three bends and a straight. 118.6/197.7 s are one physical bend; no non-GT online-identifiable complementarity was found, so no joint matcher was promoted. A same-origin raw map vs 0.8m ROI nearest-distance check shows representation-density effects but is not an oracle map. FA7-M verifies the production EKF planar equations and converter path; open-loop M-A/M-B shows mixed scene/horizon effects, while native 15D vy-only ablation and motion-Seed-to-NDT remain NOT_RUN. See [FA7 report](adaptive_ndt_20261210/FA7_SPATIAL_BIAS_RESULTS.md), [FA7 source](../research/adaptive_ndt_20261210/fa7/README.md), and [external archive](</media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15/REPORT.md>).
+
 # Localization Research Index
 
 ## FA6-R: continuous geometry implementation audit (2026-12-15)
