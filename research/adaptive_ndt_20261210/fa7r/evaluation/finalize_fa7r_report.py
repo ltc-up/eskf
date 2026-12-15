@@ -191,7 +191,7 @@ def main():
 
 - **Corrected SIM-1 lever arm:** {motion_text}
 - Converter Kistler vx/vy and Bosch wz are paired by message Header. The converter path forwards filtered raw Kistler x/y with wheel fallback and does not apply lever-arm correction. This audit does not select extrinsics using GT.
-- The endpoint interpolator previously wrote a filename claiming “native ESKF”; the data actually came from `/localization/pose_twist_fusion_filter/kinematic_state`. It is now named `kinematic_state_endpoint_interpolation.csv` and records the source topic. Position is interpolated at target time and orientation uses Slerp; the old upper-neighbor state is retained only as a diagnostic comparison.
+- Source tracing confirms `/localization/pose_twist_fusion_filter/kinematic_state` is the ESKF odometry output: `ekf_localizer_fly_eagle.launch.xml` remaps `ekf_odom` to its `output_odom_name`. The corrected endpoint table is named `kinematic_state_endpoint_interpolation.csv`, records the exact source topic, interpolates position at target Header time and uses Slerp for orientation; upper-neighbor sampling remains only as the diagnostic comparison.
 - FA7's historical `finalize_fa7.py` contained hard-coded counts and an invalid `{{:.3g}}` f-string. The numeric count fields were made data-derived and the generator now compiles. Its historical FA7 archive was not regenerated or overwritten in this FA7-R run.
 - E1 Prior reconstruction remains keyed by exact Scan Header and observation id. E1 method tables keep all endpoints, own-valid sets, pairwise common sets, and strict NDT/G1-B/UDF intersection distinct; sign convention is `abs(NDT)-abs(candidate)` (positive means lower candidate absolute lateral error).
 
