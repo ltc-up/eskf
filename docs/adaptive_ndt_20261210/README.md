@@ -120,3 +120,7 @@ FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支�
 ## Phase FA6：连续几何场结构与实际精度验证（2026-12-15）
 
 [FA6 结果](FA6_GEOMETRIC_FIELD_RESULTS.md)复核 FA5 结构传递合并、几何资格与优化数值敏感性。G1-B 在双层桥接合成例中移除了中间虚假低谷，但对 E1 全部 69 帧的诊断扩筛未显示高速弯横向收益可复现；直道和静止改善伴随多个弯窗回退。原始同源高密度地图扩大结构覆盖，七帧精度结果混合。未进入 T8 全序列、独立弯、缺失数据、CUDA 或 ESKF。完整结构化记录位于外置归档 `/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/`，代码位于 `research/adaptive_ndt_20261210/fa6/`。
+
+## Phase FA6-R：评价资格与跨方法误差归因（2026-12-15）
+
+[FA6-R 报告](FA6R_FRONTEND_AUDIT.md)基于 FA6 的独立分支，并纳入用户提交 `14f50b1` 的方向诊断和稀疏回退修复。修复后重算69帧终点，G0支持计数修正6帧，但位姿、G1-B精度及工程资格不变。原生NDT冻结输入重放两次逐帧一致；Same-event raw innovation 支持 XY-only Prior 代理核验，完整Prior姿态仍缺失。85.8 s直道相对NDT的约10 cm横向收益只是回到Seed/Prior附近；三个高速弯未见G1-B一致收益。现有证据未形成非GT在线可识别的互补机制，所以联合目标、T8完整扩展及独立弯验证均未运行。完整逐帧结果、summary、图表和SHA256在 `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/`。

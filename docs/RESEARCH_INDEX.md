@@ -334,3 +334,7 @@ FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF
 ## Phase FA3：NDT 表面几何配准与优化资格验证（2026-12-14）
 
 [FA3 报告](adaptive_ndt_20261210/FA3_NDT_SURFACE_RESULTS.md)在`codex/fa3-ndt-surface`独立分支执行七帧候选验证。N0原生NDT基线与FA2逐帧精确复现；Python DIRECT7 score/关联固定位姿核对通过。研究信赖域求解器在硬支持切换下未通过收敛门，因此不能把H1-T/N2终点作为精度结果；H1完整`s·G`存在离面极值反例；H2因Seed支持保护拒绝所有外层更新。原生NDT空间块删点位移与局部Hessian影响预测显示有限的方向敏感性信息，但不具标定协方差资格。未通过七帧筛选，故E1/T8完整序列、独立弯、缺失、CUDA及ESKF均NOT_RUN。代码位于`research/adaptive_ndt_20261210/fa3/`，外置逐帧和结构化证据在 `/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`。
+
+## Phase FA6-R：前端评价资格复核与跨方法误差归因（2026-12-15）
+
+[FA6-R报告](adaptive_ndt_20261210/FA6R_FRONTEND_AUDIT.md)从FA6分支继续，并以用户提交的 `14f50b1` 方向诊断/稀疏回退修复为基础；18项回归通过。修正诊断后，69个固定终点只有G0的6帧支持计数改变，G1-A/B位姿和工程资格未变。重放原生NDT 69帧两次完全一致。用同事件raw innovation恢复的XY Prior代理与NM4历史横向记录逐帧一致，但完整Prior姿态不可用。85.8 s直道的G1-B/UDF约10 cm相对NDT改善主要将误差拉回Seed/Prior附近；三个高速弯没有稳定G1-B收益，UDF成功交集为−2.42/+1.10/−0.23 cm。没有建立非GT可识别的跨场景互补机制，因此联合候选及T8扩展均NOT_RUN。逐帧数据、结构化门和图表在 `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/`，研究源码在 `research/adaptive_ndt_20261210/fa6r/`。
