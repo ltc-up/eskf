@@ -124,5 +124,103 @@ class GeometryTest(unittest.TestCase):
         self.assertLess(np.linalg.norm(fit['pose_xyz']),.05)
 
 
+def group_plane(x, y, z, normal=(0., 0., 1.)):
+    return {'mean': [x, y, z], 'normal': list(normal)}
+
+
+def bridged_layers():
+    lower = [group_plane(x, 0., -.01) for x in (0., 1., 2.1, 3.)]
+    upper = [group_plane(x, 0., .01) for x in (0., 1., 2.1, 3.)]
+    # All connecting vertices lie beyond the 2 m radius of the x=0 query.
+    bridge = [group_plane(3.3, 0., z) for z in (-.005, 0., .005)]
+    return lower + upper + bridge
+
+
+class StructureGroupingTest(unittest.TestCase):
+    def assert_gradient(self, field, x):
+        q = field.query(x[None], 'G1')
+        step = 1e-6
+        fd = np.array([(field.query((x + np.eye(3)[k]*step)[None], 'G1').cost[0]
+                        - field.query((x - np.eye(3)[k]*step)[None], 'G1').cost[0])
+                       / (2*step) for k in range(3)])
+        self.assertLess(np.linalg.norm(fd-q.gradient[0]), 1e-5)
+
+    def test_remote_bridge_cannot_merge_two_centimeter_layers(self):
+        components = bridged_layers()
+        old = ContinuousGeometryField(components)
+        self.assertTrue(np.array_equal(old.structure,
+                         ContinuousGeometryField(components, grouping='transitive').structure))
+        self.assertEqual(old.structure[0], old.structure[4])
+        fixed = ContinuousGeometryField(components, grouping='consistent')
+        for i in range(4):
+            self.assertNotEqual(fixed.structure[i], fixed.structure[i+4])
+        x = np.array([[0., 0., -.01], [0., 0., 0.], [0., 0., .01]])
+        old_cost = old.query(x, 'G1').cost
+        cost = fixed.query(x, 'G1').cost
+        self.assertLess(old_cost[1], old_cost[0])
+        self.assertLess(old_cost[1], old_cost[2])
+        self.assertLess(cost[0], cost[1])
+        self.assertLess(cost[2], cost[1])
+        self.assertAlmostEqual(cost[0], 0., places=12)
+        self.assertAlmostEqual(cost[2], 0., places=12)
+        self.assert_gradient(fixed, np.array([.2, .13, -.007]))
+
+    def test_input_order_and_coplanar_repetition(self):
+        components = bridged_layers()
+        reference = ContinuousGeometryField(components, grouping='consistent')
+        samples = np.array([[0., 0., z] for z in (-.01, -.006, .006, .01)])
+        base = reference.query(samples, 'G1')
+        rng = np.random.default_rng(612)
+        for order in (np.arange(len(components))[::-1], rng.permutation(len(components))):
+            field = ContinuousGeometryField([components[i] for i in order],
+                                            grouping='consistent')
+            labels = field.structure[np.argsort(order)]
+            self.assertTrue(np.array_equal(reference.structure[:, None] == reference.structure,
+                                           labels[:, None] == labels))
+            q = field.query(samples, 'G1')
+            np.testing.assert_allclose(q.cost, base.cost, atol=1e-15, rtol=0.)
+            np.testing.assert_allclose(q.gradient, base.gradient, atol=1e-14, rtol=0.)
+
+        same = [group_plane(x, 0., 0.) for x in (0., .8, 1.6)]
+        for components in (same, same + same):
+            field = ContinuousGeometryField(components, grouping='consistent')
+            self.assertEqual(field.n_structures, 1)
+            x = np.array([.4, .1, .03])
+            self.assertAlmostEqual(field.query(x[None], 'G1').cost[0],
+                                   CAP_M2*x[2]**2/(CAP_M2+x[2]**2), places=14)
+            self.assert_gradient(field, x)
+
+    def test_long_guardrail_slow_bend_corner_and_layer_boundary(self):
+        guardrail = [group_plane(float(x), 0., 0., (0., 1., 0.))
+                     for x in range(-5, 6)]
+        straight = ContinuousGeometryField(guardrail, grouping='consistent')
+        self.assertEqual(straight.n_structures, 1)
+        self.assert_gradient(straight, np.array([.37, .08, .12]))
+
+        radius = 80.
+        bend = [group_plane(float(x), x*x/(2*radius), 0., (-x/radius, 1., 0.))
+                for x in range(-5, 6)]
+        curved = ContinuousGeometryField(bend, grouping='consistent')
+        path = np.linspace(-3.5, 3.5, 71)
+        queries = np.column_stack((path, path*path/(2*radius), np.zeros(len(path))))
+        result = curved.query(queries, 'G1')
+        self.assertTrue(result.supported.all())
+        self.assertLess(result.cost.max(), 3e-5)
+        self.assertLess(np.max(np.abs(np.diff(result.cost))), 1e-5)
+        self.assert_gradient(curved, np.array([.37, .37**2/(2*radius)+.03, .1]))
+
+        corner = ContinuousGeometryField([group_plane(0., 0., 0., (1., 0., 0.)),
+                                          group_plane(0., 0., 0., (0., 1., 0.))],
+                                         grouping='consistent')
+        self.assertEqual(corner.n_structures, 2)
+
+        layers = ContinuousGeometryField(bridged_layers(), grouping='consistent')
+        z = np.linspace(-.002, .002, 41)
+        boundary = layers.query(np.column_stack((np.zeros(len(z)),
+                                                  np.zeros(len(z)), z)), 'G1')
+        self.assertLess(np.max(np.abs(np.diff(boundary.cost))), 1e-5)
+        self.assert_gradient(layers, np.array([.1, .07, -.004]))
+        self.assert_gradient(layers, np.array([.1, .07, .004]))
+
 if __name__=='__main__':
     unittest.main()

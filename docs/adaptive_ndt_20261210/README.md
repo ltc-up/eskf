@@ -116,3 +116,7 @@ FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支�
 ## Phase FA5：连续几何场与稀疏降级（2026-12-14）
 
 [FA5 结果](FA5_CONTINUOUS_GEOMETRY_RESULTS.md)基于 FA4 独立分支，在相同七帧冻结输入上检验了普通点面、归一化连续表面、Gaussian 引导及真实地图点降级。合成数学门通过，但七帧机制门无候选通过；原始高密度同图消融只做两帧机制诊断。外置完整逐帧数据和 SHA256 在 `/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/`，研究源码在 `research/adaptive_ndt_20261210/fa5/`。未进入 E1/T8 全序列、独立高速弯、CUDA 或 ESKF。
+
+## Phase FA6：连续几何场结构与实际精度验证（2026-12-15）
+
+[FA6 结果](FA6_GEOMETRIC_FIELD_RESULTS.md)复核 FA5 结构传递合并、几何资格与优化数值敏感性。G1-B 在双层桥接合成例中移除了中间虚假低谷，但对 E1 全部 69 帧的诊断扩筛未显示高速弯横向收益可复现；直道和静止改善伴随多个弯窗回退。原始同源高密度地图扩大结构覆盖，七帧精度结果混合。未进入 T8 全序列、独立弯、缺失数据、CUDA 或 ESKF。完整结构化记录位于外置归档 `/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/`，代码位于 `research/adaptive_ndt_20261210/fa6/`。

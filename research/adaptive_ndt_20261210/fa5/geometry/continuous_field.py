@@ -45,7 +45,7 @@ def _smoothstep(s):
     return h, dh
 
 
-def _structures(centers, metrics, kinds):
+def _structures_transitive(centers, metrics, kinds):
     """Conservative map-only local connectivity; distinct parallel layers stay apart."""
     n = len(centers)
     parent = np.arange(n)
@@ -81,9 +81,97 @@ def _structures(centers, metrics, kinds):
     return np.unique(roots, return_inverse=True)[1]
 
 
+def _structures_consistent(centers, metrics, kinds):
+    """Connect local elements without merging incompatible co-supported geometry.
+
+    A query can see two centers less than 2*RADIUS_M apart.  Local edge
+    compatibility alone is not transitive: a path outside that query can join
+    two distinct layers.  Keep every such incompatible pair in separate groups.
+    """
+    n = len(centers)
+    if n == 0:
+        return np.empty(0, int)
+
+    # Canonical geometry order makes the constrained merges independent of the
+    # caller's component order.  Exact duplicates are one vertex but retain all
+    # their original terms in the field query.
+    axes = metrics.copy()
+    major = np.argmax(np.abs(axes), axis=1)
+    axes *= np.where(axes[np.arange(n), major] < 0., -1., 1.)[:, None]
+    rows, original_to_vertex = np.unique(
+        np.column_stack((kinds, centers, axes)), axis=0, return_inverse=True)
+    vertex_kinds = rows[:, 0].astype(np.int8)
+    vertex_centers = rows[:, 1:4]
+    vertex_axes = rows[:, 4:7]
+    count = len(rows)
+    parent = np.arange(count)
+    members = [{i} for i in range(count)]
+    forbidden = [set() for _ in range(count)]
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def compatible(ia, ib):
+        if vertex_kinds[ia] != vertex_kinds[ib]:
+            return False
+        delta = vertex_centers[ia] - vertex_centers[ib]
+        if vertex_kinds[ia] == 0:
+            na, nb = vertex_axes[ia], vertex_axes[ib]
+            dot = abs(float(na @ nb))
+            if dot < .95:
+                return False
+            return max(abs(float(na @ delta)), abs(float(nb @ delta))) < .01
+        else:
+            ua, ub = vertex_axes[ia], vertex_axes[ib]
+            if abs(float(ua @ ub)) < .95:
+                return False
+            return max(np.linalg.norm(delta - (delta@ua)*ua),
+                       np.linalg.norm(delta - (delta@ub)*ub)) < .05
+
+    edges = []
+    tree = cKDTree(vertex_centers)
+    for ia, ib in tree.query_pairs(2.*RADIUS_M, output_type='ndarray'):
+        distance = float(np.linalg.norm(vertex_centers[ia]-vertex_centers[ib]))
+        if distance >= 2.*RADIUS_M or vertex_kinds[ia] != vertex_kinds[ib]:
+            continue
+        if compatible(ia, ib):
+            if distance <= RADIUS_M:
+                edges.append((distance, int(ia), int(ib)))
+        else:
+            forbidden[ia].add(int(ib))
+            forbidden[ib].add(int(ia))
+
+    for _, ia, ib in sorted(edges):
+        ra, rb = find(ia), find(ib)
+        if ra == rb or not forbidden[ra].isdisjoint(members[rb]):
+            continue
+        if len(members[ra]) < len(members[rb]):
+            ra, rb = rb, ra
+        parent[rb] = ra
+        members[ra].update(members[rb])
+        forbidden[ra].update(forbidden[rb])
+        members[rb].clear()
+        forbidden[rb].clear()
+
+    roots = np.asarray([find(i) for i in original_to_vertex])
+    return np.unique(roots, return_inverse=True)[1]
+
+
+def _structures(centers, metrics, kinds, grouping='transitive'):
+    if grouping == 'transitive':
+        return _structures_transitive(centers, metrics, kinds)
+    if grouping == 'consistent':
+        return _structures_consistent(centers, metrics, kinds)
+    raise ValueError(f'unknown structure grouping: {grouping}')
+
+
 class ContinuousGeometryField:
     """Components are actual map-fitted planes/lines; optional real-map point fallback."""
-    def __init__(self, components, native_export=None, map_points=None, add_lines=False):
+    def __init__(self, components, native_export=None, map_points=None, add_lines=False,
+                 grouping='transitive'):
         start = time.perf_counter()
         c = [dict(z) for z in components]
         if add_lines and map_points is not None:
@@ -93,7 +181,7 @@ class ContinuousGeometryField:
         self.axes = np.asarray([z.get('normal', z.get('line_axis')) for z in c], float).reshape(-1, 3)
         if len(self.axes):
             self.axes /= np.linalg.norm(self.axes, axis=1)[:, None]
-        self.structure = _structures(self.centers, self.axes, self.kinds)
+        self.structure = _structures(self.centers, self.axes, self.kinds, grouping)
         self.tree = cKDTree(self.centers) if len(c) else None
         self.n_structures = int(self.structure.max()+1) if len(c) else 0
         self.native_mean = np.zeros_like(self.centers)
