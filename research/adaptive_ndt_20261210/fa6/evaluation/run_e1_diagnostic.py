@@ -13,7 +13,7 @@ from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels import errors
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose,scale_and_bounds
-from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField,_compact
+from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 
 BASE=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt')
@@ -33,38 +33,29 @@ def get_pose(row,prefix):
  return t,Rotation.from_quat(q).as_matrix()
 def header_windows(manifest,header):
  return [i for i,(a,b) in enumerate(manifest['capture_header_windows_ns']) if int(a)<=int(header)<=int(b)]
-def geom_status(field,source,seed_t,seed_R,z):
- L=field_L(source);x,_=_pose(source,seed_t,seed_R,z,L);q=field.query(x,'G1');valid=q.supported;n=int(valid.sum())
- if n==0:return {'status':'NO_GEOMETRIC_CONSTRAINT','supported':0,'supported_fraction':0.,'observable_rank':0,'eigenvalues_scaled':[]}
- # A residual gradient is zero at a good fit and is not an information matrix.
- # Build rows from the winning local plane direction, then map them through
- # the same scaled SE(3) pose Jacobian.
- _,P=_pose(source,seed_t,seed_R,z,L);rows=[]
- if field.tree is not None:
-  nbs=field.tree.query_ball_point(x[valid],2.0)
-  for xi,js in zip(x[valid],nbs):
-   if not js:continue
-   js=np.asarray(js,int);d=xi-field.centers[js];b,_=_compact(d,2.0);keep=b>0
-   if not np.any(keep):continue
-   js=js[keep];b=b[keep];rr=np.einsum('ij,ij->i',d[keep],field.axes[js]);loss=rr*rr
-   labels=field.structure[js];scores=[]
-   for label in np.unique(labels):
-    m=labels==label;den=float(b[m].sum())
-    if den>0:scores.append((float(np.dot(b[m],loss[m])/den),int(label),m,den))
-   if not scores:continue
-   _,_,m,den=min(scores,key=lambda a:(a[0],a[1]));axes=field.axes[js[m]];base=axes[0]
-   axes=axes*np.where((axes@base)<0.,-1.,1.)[:,None];normal=np.einsum('i,ij->j',b[m],axes)/den
-   norm=np.linalg.norm(normal)
-   if norm>1e-12:rows.append(normal/norm)
- rows=np.asarray(rows,float)
- if not len(rows):return {'status':'NO_GEOMETRIC_INFORMATION','supported':n,'supported_fraction':n/len(source),'observable_rank':0,'eigenvalues_scaled':[]}
- ids=np.flatnonzero(valid)[:len(rows)];A=np.einsum('ni,nij->nj',rows,P[ids]);H=A.T@A/max(1,len(A));ev=np.linalg.eigvalsh(.5*(H+H.T));top=max(float(ev[-1]),1e-30);rank=int(np.sum(ev>top*1e-8));pts=x[valid]
- # Rank is descriptive only: a partial set of directions remains reportable.
- return {'status':'PARTIAL_DIRECTIONAL_INFORMATION' if rank<6 else 'MULTIDIRECTIONAL_INFORMATION',
-  'supported':n,'supported_fraction':n/len(source),'effective_plane_rows':len(rows),
-  'spatial_extent_m':(pts.max(0)-pts.min(0)).tolist(),'observable_rank':rank,
-  'eigenvalues_scaled':ev.tolist()}
-def field_L(source):return max(1e-6,float(np.sqrt(np.mean(np.sum((source-source.mean(0))**2,axis=1)))))
+def geom_status(field, source, seed_t, seed_R, z, arm='G1'):
+    """Frozen-association directional proxy, not the full objective Hessian."""
+    L, _ = scale_and_bounds(source)
+    x, P = _pose(source, seed_t, seed_R, z, L)
+    q = field.query(x, arm, plane_diagnostics=True)
+    n = int(q.supported.sum())
+    result = {'supported': n, 'supported_fraction': n/len(source), 'observable_rank': 0,
+              'eigenvalues_scaled': []}
+    if n == 0:
+        return {**result, 'status': 'NO_GEOMETRIC_CONSTRAINT'}
+    if q.plane_terms is None or len(q.plane_terms[0]) == 0:
+        return {**result, 'status': 'NO_GEOMETRIC_INFORMATION'}
+    ids, normals, weights = q.plane_terms
+    A = np.einsum('ni,nij->nj', normals, P[ids])
+    H = (A.T*weights) @ A / n
+    ev = np.linalg.eigvalsh(.5*(H+H.T))
+    rank = int(np.sum(ev > max(float(ev[-1]), 1e-30)*1e-8))
+    status = ('NO_GEOMETRIC_INFORMATION' if rank == 0 else
+              'PARTIAL_DIRECTIONAL_INFORMATION' if rank < 6 else 'MULTIDIRECTIONAL_INFORMATION')
+    return {**result, 'status': status, 'effective_plane_rows': len(A),
+            'spatial_extent_m': np.ptp(x[np.unique(ids)], axis=0).tolist(),
+            'observable_rank': rank, 'eigenvalues_scaled': ev.tolist(),
+            'direction_information_scaled': H.tolist()}
 
 class PointPlaneICP:
  def __init__(self,source,target,seed_t,seed_R):
@@ -130,7 +121,7 @@ def main():
   fits={}
   rows.append({'dataset':'E1','event_id':int(row['event_id']),'frame':int(row['physical_frame_id']),'header_ns':h,'window':window,'speed_mps':float(g['speed_mps']),'curvature_inv_m':float(g['curvature_inv_m']),'method':'N0','status':'captured_native_converged' if row['converged']=='1' else 'captured_native_not_converged','numerical_convergence':row['converged']=='1','engineering_qualification':row['converged']=='1','iterations':None,'evaluations':None,'cost':None,'supported':None,'supported_fraction':None,'lateral_m':n0e['lateral_m'],'longitudinal_m':n0e['longitudinal_m'],'xy_m':n0e['xy_m'],'yaw_deg':n0e['yaw_deg'],'elapsed_ms':None})
   for name,field,arm in [('G0',a,'G0'),('G1A',a,'G1'),('G1B',b,'G1')]:
-   reg=Registration(field,source,seed_t,seed_R,arm);fit=reg.solve(60);T=np.array(fit['pose_xyz']);R=Rotation.from_quat(fit['pose_qxyzw']).as_matrix();fit['gt_error']=errors(T,R,gt_t,gt_R);fit['numerical_convergence']=bool(fit['converged']);fit['geometry']=geom_status(field,source,seed_t,seed_R,np.asarray(fit['z_scaled_m']));fit['engineering_qualification']=bool(fit['numerical_convergence'] and fit['geometry']['status'] not in ('NO_GEOMETRIC_CONSTRAINT','NO_GEOMETRIC_INFORMATION') and not fit['at_bounds'] and fit['iterations']<60);fit['diagnostic_expansion']=True;fit['candidate_promotion']='NOT_EVALUATED';fits[name]=fit
+   reg=Registration(field,source,seed_t,seed_R,arm);fit=reg.solve(60);T=np.array(fit['pose_xyz']);R=Rotation.from_quat(fit['pose_qxyzw']).as_matrix();fit['gt_error']=errors(T,R,gt_t,gt_R);fit['numerical_convergence']=bool(fit['converged']);fit['geometry']=geom_status(field,source,seed_t,seed_R,np.asarray(fit['z_scaled_m']),arm=arm);fit['engineering_qualification']=bool(fit['numerical_convergence'] and fit['geometry']['status'] not in ('NO_GEOMETRIC_CONSTRAINT','NO_GEOMETRIC_INFORMATION') and not fit['at_bounds'] and fit['iterations']<60);fit['diagnostic_expansion']=True;fit['candidate_promotion']='NOT_EVALUATED';fits[name]=fit
    er=fit['gt_error'];rows.append({'dataset':'E1','event_id':base['event_id'],'frame':base['frame'],'header_ns':h,'window':window,'speed_mps':base['speed_mps'],'curvature_inv_m':base['curvature_inv_m'],'method':name,'status':fit['status'],'numerical_convergence':fit['numerical_convergence'],'engineering_qualification':fit['engineering_qualification'],'iterations':fit['iterations'],'evaluations':fit['evaluations'],'cost':fit['cost'],'supported':fit['supported'],'supported_fraction':fit['supported']/len(source),'lateral_m':er['lateral_m'],'longitudinal_m':er['longitudinal_m'],'xy_m':er['xy_m'],'yaw_deg':er['yaw_deg'],'elapsed_ms':fit['elapsed_ms']})
   # Independent standard nearest raw point/local PCA normal point-to-plane baseline.
   pp=PointPlaneICP(source,target,seed_t,seed_R).solve(60);pp['gt_error']=errors(np.asarray(pp['pose_xyz']),Rotation.from_quat(pp['pose_qxyzw']).as_matrix(),gt_t,gt_R);pp['geometry_qualification']='PARTIAL_DIRECTIONAL_INFORMATION' if pp['supported'] else 'NO_GEOMETRIC_CONSTRAINT';fits['P0']=pp

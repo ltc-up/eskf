@@ -112,6 +112,31 @@ class GeometryTest(unittest.TestCase):
         self.assertAlmostEqual(p.cost[0],s.cost[0],places=12)
         self.assertFalse(s.point_used[0])
 
+    def test_sparse_gate_does_not_jump_at_residual_winner_switch(self):
+        components = [plane((0.,0.,1.)),plane((1.9499233891109777,0.,0.))]
+        x=np.array([[-1e-8,0.,0.],[1e-8,0.,0.]])
+        for grouping in ('transitive','consistent'):
+            f=ContinuousGeometryField(components,map_points=np.zeros((1,3)),grouping=grouping)
+            old=f.query(x,'G3S_LEGACY')
+            self.assertGreater(abs(old.cost[0]-old.cost[1]),.1)
+            self.assertTrue(old.point_used[1])
+            new=f.query(x,'G3S')
+            self.assertFalse(new.point_used.any())
+            np.testing.assert_array_equal(new.cost,f.query(x,'G2').cost)
+            self.assertLess(abs(new.cost[0]-new.cost[1]),1e-6)
+
+    def test_sparse_gate_has_full_derivative_in_transition_and_no_support_cap(self):
+        f=ContinuousGeometryField([plane((1.96,0.,0.))],map_points=np.zeros((1,3)))
+        x=np.array([0.,.09,.01])
+        self.assertTrue(f.query(x[None,:],'G3S').point_used[0])
+        self.assert_fd(f,x,'G3S')
+        self.assertEqual(f.query(np.array([[0.,0.,0.]]),'G3').cost[0],0.)
+        q=f.query(np.array([[-1.,0.,0.],[-5.,0.,0.]]),'G3S')
+        np.testing.assert_array_equal(q.cost,[CAP_M2,CAP_M2])
+        np.testing.assert_array_equal(q.gradient,np.zeros((2,3)))
+        f=ContinuousGeometryField([],map_points=np.zeros((1,3)))
+        self.assertEqual(f.query(np.zeros((1,3)),'G3S').cost[0],0.)
+
     def test_known_rigid_perturbation_with_true_map_points(self):
         rng=np.random.default_rng(17)
         map_points=rng.uniform(-.4,.4,size=(35,3))

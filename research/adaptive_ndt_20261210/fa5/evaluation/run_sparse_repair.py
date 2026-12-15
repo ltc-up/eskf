@@ -18,13 +18,14 @@ ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/nativ
 OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results')
 def main():
     rows=[]
+    # Reproduce the historical FA5 arm; the corrected G3S is not a FA5 result.
     for e in json.loads(BASE.read_text())['events']:
         ds,frame=e['dataset'],int(e['frame'])
         source=pcd.read_pcd_xyz(e['source_path']);target=pcd.read_pcd_xyz(e['map_path'])
         native=json.loads((ARCH/f'native_{ds.lower()}_{frame}.json').read_text())
         components,_=build_components(target)
         field=ContinuousGeometryField(components,native,target,add_lines=True)
-        reg=Registration(field,source,np.asarray(e['seed_xyz']),Rotation.from_quat(e['seed_qxyzw']).as_matrix(),'G3S')
+        reg=Registration(field,source,np.asarray(e['seed_xyz']),Rotation.from_quat(e['seed_qxyzw']).as_matrix(),'G3S_LEGACY')
         fit=reg.solve()
         gt_t,gt_R,_=gt_pose(ds,frame,int(e['header_ns']))
         fit['gt_error']=errors(np.asarray(fit['pose_xyz']),Rotation.from_quat(fit['pose_qxyzw']).as_matrix(),gt_t,gt_R)

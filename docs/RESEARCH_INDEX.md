@@ -1,5 +1,12 @@
 # Localization Research Index
 
+## FA6-R: continuous geometry implementation audit (2026-12-15)
+
+The direction proxy now uses the correspondences that actually win the G0/G1
+objective. G3S now gates the point fallback on geometric support rather than
+the residual winner. Neither fix establishes a new accuracy result; FA6
+promotion is unchanged. See [audit and regression evidence](adaptive_ndt_20261210/FA6R_GEOMETRY_IMPLEMENTATION_AUDIT.md).
+
 ## Frontend Phase FA6 (2026-12-15)
 
 FA6 independently rechecked FA5 G1's 60-step labels, geometric qualification,

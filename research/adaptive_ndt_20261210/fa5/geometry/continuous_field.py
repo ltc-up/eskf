@@ -24,6 +24,8 @@ class QueryResult:
     point_used: np.ndarray
     pair_count: int
     query_ms: float
+    # Optional (source indices, selected plane normals, normalized weights).
+    plane_terms: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
 
 
 def _compact(delta, radius):
@@ -226,7 +228,12 @@ class ContinuousGeometryField:
         ci=np.fromiter((j for row in neighbors for j in row),int,count=int(counts.sum()))
         return pi,ci
 
-    def query(self, x, arm='G2'):
+    def query(self, x, arm='G2', *, plane_diagnostics=False):
+        if arm not in ('G0', 'G1', 'G2', 'G3', 'G3S', 'G3S_LEGACY', 'G4'):
+            raise ValueError(f'unknown geometry arm: {arm}')
+        if plane_diagnostics and arm not in ('G0', 'G1'):
+            raise ValueError('plane diagnostics require G0 or G1')
+        terms = None
         start=time.perf_counter()
         x=np.asarray(x,float).reshape(-1,3)
         n=len(x)
@@ -267,9 +274,12 @@ class ContinuousGeometryField:
                     gout[pi[chosen]]=hc[:,None]*dc[:,None]*grad_loss[chosen]+((lc-CAP_M2)*dhc)[:,None]*gb[chosen]
                     supported[pi[chosen]]=hc>=1-1e-12
                     plane_used[pi[chosen]]=True
+                    if plane_diagnostics:
+                        full=hc>=1-1e-12
+                        terms=(pi[chosen[full]],self.axes[ci[chosen[full]]],np.ones(np.count_nonzero(full)))
             else:
                 a=b.copy();ga=gb.copy()
-                if arm in ('G2','G3','G3S','G4') and self.has_native.any():
+                if arm in ('G2','G3','G3S','G3S_LEGACY','G4') and self.has_native.any():
                     valid=self.has_native[ci]
                     delta=x[pi[valid]]-self.native_mean[ci[valid]]
                     idelta=np.einsum('nij,nj->ni',self.native_icov[ci[valid]],delta)
@@ -304,13 +314,28 @@ class ContinuousGeometryField:
                     out[gi[selected]]=ec[selected]
                     gout[gi[selected]]=gc[selected]
                     supported[gi[selected]]=h[selected]>=1-1e-12
-                    best_h[gi[selected]]=h[selected]
-                    best_gh[gi[selected]]=dh[selected,None]*support_dS[selected]
+                    if arm == 'G3S_LEGACY':
+                        best_h[gi[selected]]=h[selected]
+                        best_gh[gi[selected]]=dh[selected,None]*support_dS[selected]
+                    elif arm == 'G3S' and self.point_tree is not None:
+                        # Independently evaluate the best-supported structure.
+                        # Max of continuous masses is continuous, unlike the
+                        # mass of the minimum-loss structure. Do not pool
+                        # incompatible weak structures into one strong one.
+                        by_support=np.lexsort((-support_S,gi))
+                        strongest=by_support[np.unique(gi[by_support],return_index=True)[1]]
+                        best_h[gi[strongest]]=h[strongest]
+                        best_gh[gi[strongest]]=dh[strongest,None]*support_dS[strongest]
                     # Attribute selected structure to its first component type.
                     first=np.full(count,len(ci),int);np.minimum.at(first,inv,np.arange(len(ci)))
                     plane_used[gi[selected]]=self.kinds[ci[first[selected]]]==0
                     line_used[gi[selected]]=self.kinds[ci[first[selected]]]==1
-        if arm in ('G3','G3S','G4') and self.point_tree is not None:
+                    if plane_diagnostics:
+                        groups=np.zeros(count,bool)
+                        groups[selected]=supported[gi[selected]] & plane_used[gi[selected]]
+                        keep=groups[inv]
+                        terms=(pi[keep],self.axes[ci[keep]],a[keep]/S[inv[keep]])
+        if arm in ('G3','G3S','G3S_LEGACY','G4') and self.point_tree is not None:
             dist,idx=self.point_tree.query(x,k=1)
             d=x-self.map_points[idx]
             b,gb=_compact(d,POINT_RADIUS_M)
@@ -318,9 +343,10 @@ class ContinuousGeometryField:
             h,dh=_smoothstep(b);ell=_cap(q);dl=CAP_M2**2/(CAP_M2+q)**2
             pc=h*ell+(1-h)*CAP_M2
             pg=h[:,None]*dl[:,None]*2*d+((ell-CAP_M2)*dh)[:,None]*gb
-            if arm=='G3S':
-                # Sparse-aware repair: close real points contribute only as
-                # geometric support fades. The blend is C1 where its arms are.
+            if arm in ('G3S', 'G3S_LEGACY'):
+                # A fully supported structure disables the point branch.
+                # In the repaired arm, ties in the support or cost selector
+                # may still have different one-sided derivatives.
                 pg=(1-best_h)[:,None]*pg+(CAP_M2-pc)[:,None]*best_gh
                 pc=best_h*CAP_M2+(1-best_h)*pc
             choose=pc<out
@@ -328,4 +354,4 @@ class ContinuousGeometryField:
             supported[choose]=h[choose]>=1-1e-12
             plane_used[choose]=False;line_used[choose]=False;point_used[choose]=True
         return QueryResult(out,gout,supported,plane_used,line_used,point_used,int(len(pi)),
-                           (time.perf_counter()-start)*1000.)
+                           (time.perf_counter()-start)*1000.,terms)
