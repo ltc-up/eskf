@@ -128,3 +128,7 @@ FA4 修正并复核了 NDT 支持下的局部表面配准：FA3 H2 的无穷支�
 ## FA7
 
 See [FA7 spatial bias, complementarity and motion model results](FA7_SPATIAL_BIAS_RESULTS.md).
+
+## FA7-R
+
+See [FA7-R results](FA7R_RESULTS.md).

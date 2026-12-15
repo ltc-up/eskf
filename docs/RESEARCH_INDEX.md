@@ -342,3 +342,7 @@ FA1 在独立分支 `codex/fa1-frontend-qualification` 完成了真实历史 UDF
 ## Phase FA6-R：前端评价资格复核与跨方法误差归因（2026-12-15）
 
 [FA6-R报告](adaptive_ndt_20261210/FA6R_FRONTEND_AUDIT.md)从FA6分支继续，并以用户提交的 `14f50b1` 方向诊断/稀疏回退修复为基础；18项回归通过。修正诊断后，69个固定终点只有G0的6帧支持计数改变，G1-A/B位姿和工程资格未变。重放原生NDT 69帧两次完全一致。用同事件raw innovation恢复的XY Prior代理与NM4历史横向记录逐帧一致，但完整Prior姿态不可用。85.8 s直道的G1-B/UDF约10 cm相对NDT改善主要将误差拉回Seed/Prior附近；三个高速弯没有稳定G1-B收益，UDF成功交集为−2.42/+1.10/−0.23 cm。没有建立非GT可识别的跨场景互补机制，因此联合候选及T8扩展均NOT_RUN。逐帧数据、结构化门和图表在 `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/`，研究源码在 `research/adaptive_ndt_20261210/fa6r/`。
+
+## Phase FA7-R: motion contract and UDF local direction (2026-12-15)
+
+SIM-1 extrinsics were corrected to the simulator-confirmed 3.157m Kistler arm; the former 1.557m FA7-M motion attribution is superseded. Full SIM-1 NDT Header scoring shows repeat-route lateral bias, but physical surface offsets remain insufficiently supported. UDF’s 40/40 GT-oracle descent is not estimate-only correction: its own gradient lowers UDF energy without consistent lateral GT improvement. No local correction or joint matcher is admitted. See [FA7-R report](adaptive_ndt_20261210/FA7R_RESULTS.md) and [external archive](</media/ltc/新加卷/autoeagle/phase_fa7r_motion_udf_2026-12-15/REPORT.md>).
