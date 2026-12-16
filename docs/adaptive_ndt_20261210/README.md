@@ -142,3 +142,7 @@ See [FA8-R dynamic velocity ablation and static LiDAR attribution](FA8R_RESULTS.
 ## FA10
 
 See [FA10 map consistency and first-LiDAR/backend attribution](FA10_MAP_BACKEND_RESULTS.md) and the external archive `/media/ltc/新加卷/autoeagle/phase_fa10_map_error_decomposition_2026-12-16/`.
+
+## FA11
+
+See [FA11 Map-B to ESKF transfer results](FA11_MAPB_ESKF_TRANSFER.md) and the full external archive `/media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/`. FA11 performed one native continuous same-process primary/shadow replay with 785 paired Map-A/Map-B pose substitutions. ESKF XY RMSE improved 20.88 cm on the common Estimate Header grid and high-speed-bend lateral P95 improved 19.12 cm. This validates fixed-observation transfer only; closed-loop map-dependent Seed feedback, an independent physical map, and production qualification remain outstanding.

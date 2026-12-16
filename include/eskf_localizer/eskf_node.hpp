@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 
 #include <Eigen/Core>
 #include "eskf_localizer/msg/lidar_match.hpp"
@@ -103,6 +104,8 @@ private:
   /** @brief Fulfil a persistent activation request as soon as health allows. */
   bool tryActivate();
   bool addEvent(const SensorEvent& event, const std::string& source);
+  bool addEvent(const SensorEvent& event, const std::string& source,
+                const SensorEvent& shadow_event);
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
   void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
@@ -186,6 +189,8 @@ private:
   std::unique_ptr<StateEstimator> shadow_estimator_;
   std::ofstream shadow_trace_file_;
   std::ofstream shadow_event_file_;
+  std::ofstream shadow_seed_trace_file_;
+  std::ofstream map_pose_pair_passthrough_file_;
   std::string shadow_trace_path_;
   uint64_t shadow_comparison_count_ = 0;
   uint64_t shadow_mismatch_count_ = 0;
@@ -197,6 +202,28 @@ private:
   int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
   int64_t shadow_trace_period_ns_{1000000000LL};
   bool shadow_trace_every_mismatch_{true};
+  struct ResearchMapPose
+  {
+    int64_t header_ns = 0;
+    Eigen::Vector3d p = Eigen::Vector3d::Zero();
+    Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
+  };
+  struct ResearchMapPosePair
+  {
+    ResearchMapPose map_a;
+    ResearchMapPose map_b;
+  };
+  std::unordered_map<uint64_t, ResearchMapPosePair> research_map_pose_pairs_;
+  int64_t research_map_pose_start_ns_ = 0;
+  int64_t research_map_pose_end_ns_ = 0;
+  uint64_t research_map_pose_applied_primary_ = 0;
+  uint64_t research_map_pose_applied_shadow_ = 0;
+  uint64_t research_map_pose_missing_ = 0;
+  uint64_t research_map_pose_passthrough_ = 0;
+  int64_t research_map_pose_expected_passthrough_ = -1;
+  int64_t shadow_event_trace_start_ns_ = 0;
+  int64_t shadow_event_trace_end_ns_ = 0;
+  int64_t last_shadow_seed_trace_ns_ = 0;
   std::unique_ptr<OutputPredictor> output_predictor_;
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
