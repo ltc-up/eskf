@@ -143,6 +143,11 @@ def _qos_checked_topics(config: dict[str, Any]) -> list[str]:
     return [topic for topic in config["subscription_topics"] if topic != init_topic]
 
 
+def _required_stack_nodes(config: dict[str, Any]) -> set[str]:
+    """Normalize explicit non-target nodes that must finish construction pre-playback."""
+    return {str(name).rstrip("/") for name in config.get("expected_stack_nodes", [])}
+
+
 def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     import rosbag2_py
     from rclpy.serialization import deserialize_message
@@ -276,7 +281,8 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def _prepare_barrier_bag(config: dict[str, Any], output: Path,
+                         source_audit: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Copy selected records and place the init record after a source /clock tick.
 
     The CDR payload and Header are byte-identical. Only the derived bag record
@@ -290,6 +296,69 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
 
     source = Path(config["bag_path"]).resolve()
     destination = output / "prepared_barrier_input"
+    reuse_path = config.get("reuse_prepared_input_path")
+    if reuse_path:
+        # Resume a completed streaming preparation after an interrupted runner
+        # bookkeeping step. Re-qualify both bags and payload fingerprints below;
+        # the reused input is never trusted from its filename alone.
+        destination = Path(reuse_path).resolve()
+        if not destination.is_dir() or not (destination / "metadata.yaml").is_file():
+            raise RuntimeError(f"reuse_prepared_input_path is not a complete MCAP bag: {destination}")
+        if source_audit is None:
+            raise RuntimeError("prepared-input reuse requires the source input audit")
+        init = source_audit["init"]
+        window_start_ns, window_end_ns = (source_audit["record_window_start_ns"],
+                                          source_audit["record_window_end_ns"])
+        eligible = sorted((row[0], row[2]) for row in source_audit["rows"]
+                          if row[1] == config.get("clock_topic", "/clock") and
+                          row[0] >= init["record_ns"] and row[2] is not None and
+                          row[2] >= init["header_ns"])
+        if len(eligible) < 2:
+            raise RuntimeError("source audit lacks two original clock ticks for barrier requalification")
+        barrier_record_ns, barrier_clock_ns = eligible[0]
+        delivery_record_ns, delivery_clock_ns = eligible[1]
+        delay_ns = delivery_record_ns - init["header_ns"]
+        clock_age_limit = int(config["initialization"]["max_clock_header_age_ns"])
+        if (delivery_clock_ns < init["header_ns"] or
+                delivery_clock_ns - init["header_ns"] > clock_age_limit):
+            raise RuntimeError("reused initialization delivery clock violates freshness contract")
+        if abs(delay_ns) > int(config["initialization"].get("max_delivery_delay_ns", 20_000_000)):
+            raise RuntimeError("reused initialization record delay violates production delivery contract")
+        source_payloads = _payload_fingerprints(Path(config["bag_path"]).resolve(), config["topics"],
+                                                config.get("storage_id", "mcap"),
+                                                window_start_ns, window_end_ns)
+        derived_payloads = _payload_fingerprints(destination, config["topics"],
+                                                 config.get("storage_id", "mcap"))
+        if source_payloads != derived_payloads:
+            raise RuntimeError("reused prepared input payload fingerprints differ from the selected source window")
+        manifest = {
+            "status": "PREPARED_REUSED_AND_REQUALIFIED",
+            "source_bag": str(Path(config["bag_path"]).resolve()),
+            "source_bag_sha256": source_audit["bag_sha256"],
+            "derived_bag": str(destination), "derived_bag_sha256": _bag_sha256(destination),
+            "initialization_topic": config["initialization"]["topic"],
+            "initialization_payload_unchanged": True,
+            "initialization_payload_sha256": init["payload_sha256"],
+            "initialization_header_ns": init["header_ns"], "source_record_ns": init["record_ns"],
+            "derived_record_ns": delivery_record_ns, "delivery_delay_ns": delay_ns,
+            "initialization_clock_age_ns": delivery_clock_ns - init["header_ns"],
+            "barrier_clock_payload_ns": barrier_clock_ns,
+            "initialization_delivery_clock_payload_ns": delivery_clock_ns,
+            "transformation": "reused runner-prepared input; selected payload fingerprints rechecked; only initialization record time is moved",
+            "selected_topic_payloads_unchanged": True,
+            "record_window_start_ns": window_start_ns, "record_window_end_ns": window_end_ns,
+            "selected_event_count": sum(item["count"] for item in derived_payloads.values()),
+            "selected_payload_fingerprints_source": source_payloads,
+            "selected_payload_fingerprints_derived": derived_payloads,
+        }
+        (output / "prepared_input_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        derived_config = dict(config)
+        derived_config["bag_path"] = str(destination)
+        derived_config["record_window_start_ns"] = window_start_ns
+        derived_config["record_window_end_ns"] = window_end_ns
+        derived_config["initialization"] = dict(config["initialization"])
+        derived_config["initialization"]["max_record_header_delta_ns"] = abs(delay_ns)
+        return derived_config, manifest
     if destination.exists():
         raise RuntimeError(f"refusing to overwrite prepared input: {destination}")
     reader = rosbag2_py.SequentialReader()
@@ -301,7 +370,6 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
     init_topic = config["initialization"]["topic"]
     init_header_ns = None
     init_record_ns = None
-    messages: list[tuple[int, int, str, bytes]] = []
     candidate_clocks: list[tuple[int, int, int]] = []
     index = 0
     while reader.has_next():
@@ -316,12 +384,10 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
         elif topic == config.get("clock_topic", "/clock"):
             msg = deserialize_message(payload, clock_class)
             candidate_clocks.append((record_ns, stamp_ns(msg.clock), index))
-        messages.append((record_ns, index, topic, bytes(payload)))
         index += 1
     if init_header_ns is None or init_record_ns is None:
         raise RuntimeError("cannot prepare barrier bag without one initialization event")
     window_start_ns, window_end_ns = _window_bounds(config, init_record_ns)
-    messages = [item for item in messages if window_start_ns <= item[0] <= window_end_ns]
     candidate_clocks = [item for item in candidate_clocks
                         if window_start_ns <= item[0] <= window_end_ns]
     eligible = sorted((record, clock, source_index) for record, clock, source_index in candidate_clocks
@@ -329,7 +395,7 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
     if len(eligible) < 2:
         raise RuntimeError("two recorded /clock events are required to establish a distinct init barrier")
     barrier_record_ns, barrier_clock_ns, barrier_source_index = eligible[0]
-    delivery_record_ns, delivery_clock_ns, _ = eligible[1]
+    delivery_record_ns, delivery_clock_ns, delivery_source_index = eligible[1]
     clock_age_limit = int(config["initialization"]["max_clock_header_age_ns"])
     if delivery_clock_ns < init_header_ns or delivery_clock_ns - init_header_ns > clock_age_limit:
         raise RuntimeError(f"initialization /clock payload age violates production timing contract: "
@@ -338,22 +404,11 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
     if abs(delay_ns) > int(config["initialization"].get("max_delivery_delay_ns", 20_000_000)):
         raise RuntimeError(f"next eligible recorded /clock is {delay_ns} ns after init Header")
 
-    # Sort only by the recorded timeline; retain input order for equal-time
-    # records, except the barrier clock must precede the relocated init record.
-    out_rows = []
-    init_source_index = None
-    for record_ns, source_index, topic, payload in messages:
-        if topic == init_topic:
-            init_source_index = source_index
-            record_ns = delivery_record_ns
-            rank = 2
-        elif topic == config.get("clock_topic", "/clock") and source_index == barrier_source_index:
-            rank = 0
-        else:
-            rank = 1
-        out_rows.append((record_ns, rank, source_index, topic, payload))
-    out_rows.sort(key=lambda row: (row[0], row[1], row[2]))
-
+    # Stream the selected window into the derived bag. The previous version
+    # retained every serialized message in a Python list before writing; for
+    # multi-hundred-second point-cloud runs that duplicated many gigabytes in
+    # RAM. Only the single initialization payload is buffered. It is written
+    # immediately after the second eligible original /clock event.
     writer = rosbag2_py.SequentialWriter()
     writer.open(rosbag2_py.StorageOptions(uri=str(destination), storage_id=config.get("storage_id", "mcap")),
                 rosbag2_py.ConverterOptions("", ""))
@@ -363,8 +418,44 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
             id=topic_id, name=metadata.name, type=metadata.type,
             serialization_format=metadata.serialization_format,
             offered_qos_profiles=getattr(metadata, "offered_qos_profiles", [])))
-    for record_ns, _, _, topic, payload in out_rows:
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(source), storage_id=config.get("storage_id", "mcap")),
+                rosbag2_py.ConverterOptions("", ""))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=config["topics"]))
+    pending_init: bytes | None = None
+    init_payload_sha256 = None
+    selected_count = 0
+    first_written_ns = None
+    last_written_ns = None
+    source_index = 0
+    while reader.has_next():
+        topic, payload, record_ns = reader.read_next()
+        record_ns = int(record_ns)
+        current_index = source_index
+        source_index += 1
+        if record_ns < window_start_ns or record_ns > window_end_ns:
+            continue
+        if topic == init_topic:
+            if pending_init is not None:
+                raise RuntimeError("multiple initialization payloads encountered during barrier copy")
+            pending_init = bytes(payload)
+            init_payload_sha256 = hashlib.sha256(pending_init).hexdigest()
+            continue
         writer.write(topic, payload, record_ns)
+        selected_count += 1
+        first_written_ns = record_ns if first_written_ns is None else first_written_ns
+        last_written_ns = record_ns
+        if (topic == config.get("clock_topic", "/clock") and
+                current_index == delivery_source_index):
+            if pending_init is None:
+                raise RuntimeError("delivery clock appeared before the initialization payload")
+            writer.write(init_topic, pending_init, delivery_record_ns)
+            selected_count += 1
+            last_written_ns = delivery_record_ns
+    if pending_init is None or init_payload_sha256 is None:
+        raise RuntimeError("initialization payload was not found during barrier copy")
+    if last_written_ns is None or first_written_ns is None:
+        raise RuntimeError("barrier copy produced an empty selected window")
     del writer
 
     source_payloads = _payload_fingerprints(source, config["topics"], config.get("storage_id", "mcap"),
@@ -378,8 +469,7 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
         "status": "PREPARED", "source_bag": str(source), "source_bag_sha256": _bag_sha256(source),
         "derived_bag": str(destination), "derived_bag_sha256": _bag_sha256(destination),
         "initialization_topic": init_topic, "initialization_payload_unchanged": True,
-        "initialization_payload_sha256": hashlib.sha256(next(
-            row[3] for row in messages if row[2] == init_topic)).hexdigest(),
+        "initialization_payload_sha256": init_payload_sha256,
         "initialization_header_ns": init_header_ns, "source_record_ns": init_record_ns,
         "derived_record_ns": delivery_record_ns, "delivery_delay_ns": delay_ns,
         "initialization_clock_age_ns": delivery_clock_ns - init_header_ns,
@@ -389,9 +479,9 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str
         "event_order": "the first eligible original /clock record is a separate earlier player event; the initialization event follows a later original clock record",
         "selected_topic_payloads_unchanged": payloads_unchanged,
         "record_window_start_ns": window_start_ns, "record_window_end_ns": window_end_ns,
-        "selected_first_record_ns": out_rows[0][0], "selected_last_record_ns": out_rows[-1][0],
-        "selected_duration_ns": out_rows[-1][0] - out_rows[0][0],
-        "selected_event_count": len(out_rows),
+        "selected_first_record_ns": first_written_ns, "selected_last_record_ns": last_written_ns,
+        "selected_duration_ns": last_written_ns - first_written_ns,
+        "selected_event_count": selected_count,
         "selected_payload_fingerprints_source": source_payloads,
         "selected_payload_fingerprints_derived": derived_payloads,
     }
@@ -415,6 +505,7 @@ class ReplayCoordinator:
         from std_msgs.msg import String
         from diagnostic_msgs.msg import DiagnosticArray
         from rosbag2_interfaces.srv import PlayNext, TogglePaused, IsPaused
+        from std_srvs.srv import Trigger
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
 
         self.rclpy = rclpy
@@ -442,7 +533,11 @@ class ReplayCoordinator:
         self.play_next = self.node.create_client(PlayNext, "/rosbag2_player/play_next")
         self.toggle = self.node.create_client(TogglePaused, "/rosbag2_player/toggle_paused")
         self.is_paused = self.node.create_client(IsPaused, "/rosbag2_player/is_paused")
-        self._PlayNext, self._TogglePaused, self._IsPaused = PlayNext, TogglePaused, IsPaused
+        self._PlayNext, self._TogglePaused, self._IsPaused, self._Trigger = PlayNext, TogglePaused, IsPaused, Trigger
+        self.map_switch_cfg = config.get("map_switch")
+        self.map_switch_client = (self.node.create_client(Trigger, self.map_switch_cfg["service"])
+                                  if self.map_switch_cfg else None)
+        self.map_switch_result: dict[str, Any] | None = None
         self.parameters = AsyncParameterClient(self.node, config["expected_node"])
 
     def _clock_cb(self, msg: Any) -> None:
@@ -655,13 +750,45 @@ class ReplayCoordinator:
 
         deadline = time.monotonic() + float(self.config.get("playback_timeout_s", 900))
         while player.poll() is None and time.monotonic() < deadline:
-            self.rclpy.spin_once(self.node, timeout_sec=0.1)
+            self.rclpy.spin_once(self.node, timeout_sec=0.05)
             if stack.poll() is not None:
                 raise RuntimeError("ESKF process exited during continuous playback")
+            if self.map_switch_cfg and self.map_switch_result is None and self.clock_ns is not None and \
+                    self.clock_ns >= int(self.map_switch_cfg["target_clock_ns"]):
+                target = int(self.map_switch_cfg["target_clock_ns"])
+                observed = int(self.clock_ns)
+                lateness = observed - target
+                allowed = int(self.map_switch_cfg.get("max_clock_lateness_ns", 50000000))
+                if lateness < 0 or lateness > allowed:
+                    raise RuntimeError(f"map-switch clock barrier lateness {lateness} ns exceeds {allowed} ns")
+                pause_response = self._call(self.toggle, self._TogglePaused.Request(), 5.0,
+                                            "pause player at FA12 map-switch barrier")
+                paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0,
+                                    "verify player paused at FA12 map-switch barrier")
+                if not paused.paused:
+                    raise RuntimeError("rosbag2 player did not pause at FA12 map-switch barrier")
+                if not self.map_switch_client.wait_for_service(timeout_sec=30.0):
+                    raise RuntimeError("FA12 NDT map-switch service unavailable")
+                switched = self._call(self.map_switch_client, self._Trigger.Request(), 30.0,
+                                      "native NDT Map-B switch")
+                if not switched.success:
+                    raise RuntimeError(f"native NDT map switch rejected: {switched.message}")
+                self.map_switch_result = {"target_clock_ns": target, "observed_clock_ns": observed,
+                    "clock_lateness_ns": lateness, "player_pause": bool(paused.paused),
+                    "service": self.map_switch_cfg["service"], "service_message": switched.message}
+                (self.run_dir / "map_switch.json").write_text(json.dumps(self.map_switch_result, indent=2)+"\n")
+                self._call(self.toggle, self._TogglePaused.Request(), 5.0,
+                           "resume player after FA12 map switch")
+                resumed = self._call(self.is_paused, self._IsPaused.Request(), 5.0,
+                                     "verify player resumed after FA12 map switch")
+                if resumed.paused:
+                    raise RuntimeError("rosbag2 player remained paused after FA12 map switch")
         if player.poll() is None:
             raise RuntimeError("bag player failed to reach EOF within configured time")
         if player.returncode != 0:
             raise RuntimeError(f"bag player exited with {player.returncode}")
+        if self.map_switch_cfg and self.map_switch_result is None:
+            raise RuntimeError("playback completed without reaching the required FA12 map-switch barrier")
         if self.clock_backwards:
             raise RuntimeError(f"ROS /clock moved backwards {self.clock_backwards} times")
         self._wait_counts(self.audit["total_counts"],
@@ -686,6 +813,7 @@ class ReplayCoordinator:
             "clock_observed_count": self.clock_count, "clock_backwards": self.clock_backwards,
             "qos_subscriptions": qos_report, "continuous_playback_complete": True,
             "sensor_publisher_qos": sensor_publisher_qos,
+            "map_switch": self.map_switch_result,
             "player_returncode": player.returncode,
         }
 
@@ -867,6 +995,10 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         timeout = float(config.get("discovery_timeout_s", 60))
         coordinator.spin_until(lambda: config["expected_node"] in coordinator._names(), timeout,
                                f"node discovery {config['expected_node']}")
+        required_stack_nodes = _required_stack_nodes(config)
+        if required_stack_nodes:
+            coordinator.spin_until(lambda: required_stack_nodes.issubset(coordinator._names()), timeout,
+                                   f"all required stack nodes {sorted(required_stack_nodes)}")
         coordinator.spin_until(coordinator._subscriptions_visible, timeout,
                                "all configured ESKF subscriptions")
         qos_report = coordinator._check_subscriptions()
@@ -886,6 +1018,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         result = coordinator.run(player, stack, qos_report)
         result.update({"run_index": run_index, "run_dir": str(run_dir), "stack_command": command,
                        "player_command": player_command, "parameter_file": str(param) if param else None,
+                       "expected_stack_nodes": sorted(required_stack_nodes),
                        "parameter_source_sha256": sha256(Path(config["parameter_file"]).resolve())
                        if config.get("parameter_file") else None})
         (run_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -906,18 +1039,26 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         (run_dir / "result.json").write_text(json.dumps(failure, indent=2) + "\n")
         raise
     finally:
-        if coordinator is not None:
-            coordinator.rclpy.shutdown()
-        for proc in (player, stack):
-            if proc is not None and proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGINT)
-                    proc.wait(timeout=10)
-                except (subprocess.TimeoutExpired, ProcessLookupError):
+        # A Ctrl-C can shut down the rclpy context before this finally block.
+        # Never let that secondary shutdown error skip cleanup of the isolated
+        # stack and bag-player process groups.
+        try:
+            if coordinator is not None:
+                coordinator.rclpy.shutdown()
+        except Exception as shutdown_error:
+            if error is None:
+                error = f"rclpy shutdown: {type(shutdown_error).__name__}: {shutdown_error}"
+        finally:
+            for proc in (player, stack):
+                if proc is not None and proc.poll() is None:
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                        os.killpg(proc.pid, signal.SIGINT)
+                        proc.wait(timeout=10)
+                    except (subprocess.TimeoutExpired, ProcessLookupError):
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
         stack_log.close()
         player_log.close()
         (run_dir / "run_status.json").write_text(json.dumps({"status": status, "error": error}, indent=2) + "\n")
@@ -943,9 +1084,48 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
             raise RuntimeError("replay qualification requires at least three independent runs")
         source_audit = _read_bag(config)
         report["source_input_audit"] = {key: value for key, value in source_audit.items() if key != "rows"}
-        derived_config, prep_manifest = _prepare_barrier_bag(config, output)
+        certificate_path = config.get("prepared_input_certificate")
+        if certificate_path:
+            # Reuse a previously prepared barrier bag without copying and decoding
+            # its full payload a second time. The certificate is accepted only
+            # when the actual bag hash and init contract match the current input.
+            certificate_path = Path(certificate_path).resolve()
+            certificate = json.loads(certificate_path.read_text())
+            expected_bag = Path(certificate["derived_bag"]).resolve()
+            if Path(config["bag_path"]).resolve() != expected_bag:
+                raise RuntimeError("prepared input certificate does not identify the configured bag")
+            if certificate.get("status") not in {
+                    "PREPARED_REUSED_AND_REQUALIFIED", "PASS", "CERTIFIED_REUSED_INPUT"}:
+                raise RuntimeError("prepared input certificate has no passing qualification status")
+            if certificate.get("selected_topic_payloads_unchanged") is not True or \
+                    certificate.get("initialization_payload_unchanged") is not True:
+                raise RuntimeError("prepared input certificate does not preserve selected payloads")
+            if certificate.get("derived_bag_sha256") != source_audit["bag_sha256"]:
+                raise RuntimeError("prepared input bag hash differs from its qualification certificate")
+            if (int(certificate.get("record_window_start_ns", -1)) !=
+                    source_audit["record_window_start_ns"] or
+                    int(certificate.get("record_window_end_ns", -1)) !=
+                    source_audit["record_window_end_ns"]):
+                raise RuntimeError("prepared input time window differs from its qualification certificate")
+            clock_age = int(certificate.get("initialization_clock_age_ns", -1))
+            clock_limit = int(config["initialization"].get("max_clock_header_age_ns", -1))
+            if clock_age < 0 or clock_limit < 0 or clock_age > clock_limit:
+                raise RuntimeError("prepared initialization delivery clock violates the configured freshness contract")
+            if certificate.get("initialization_payload_sha256") != source_audit["init"]["payload_sha256"] or \
+                    int(certificate.get("initialization_header_ns", -1)) != source_audit["init"]["header_ns"]:
+                raise RuntimeError("prepared input initialization does not match its certificate")
+            if int(certificate.get("derived_record_ns", -1)) != source_audit["init"]["record_ns"]:
+                raise RuntimeError("prepared initialization delivery record time differs from certificate")
+            prep_manifest = dict(certificate)
+            prep_manifest.update({"status": "CERTIFIED_REUSED_INPUT",
+                                  "qualification_certificate": str(certificate_path),
+                                  "bag_hash_rechecked": True,
+                                  "initialization_header_rechecked": True})
+            derived_config, audit = config, source_audit
+        else:
+            derived_config, prep_manifest = _prepare_barrier_bag(config, output, source_audit)
+            audit = _read_bag(derived_config)
         report["prepared_input_manifest"] = prep_manifest
-        audit = _read_bag(derived_config)
         audit_summary = {key: value for key, value in audit.items() if key != "rows"}
         audit_summary.update({"status": "PASS", "source_init_record_ns": source_audit["init"]["record_ns"],
                               "source_init_header_ns": source_audit["init"]["header_ns"],

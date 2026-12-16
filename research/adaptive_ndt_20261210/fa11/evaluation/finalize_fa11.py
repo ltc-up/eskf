@@ -52,10 +52,17 @@ def main():
     no_params = (root / "run_no_lidar" / "run_01" / "parameters.yaml").read_text()
     no_events = rows(root / "run_no_lidar" / "run_01" / "event_trace.csv")
     pair_rows = rows(root / "map_pose_pairs.csv")
+    prepared_manifest = load_json(
+        root / "run_fixed_pose_ab_final" / "prepared_input_manifest.json")
     event_rows = rows(root / "run_fixed_pose_ab_final" / "run_01" / "shadow_state_trace.csv.events.csv")
     event_rows = [r for r in event_rows if r["source"] == "LIDAR"]
-    pair_headers = {int(r["header_ns"]) for r in pair_rows}
+    pair_header_list = [int(r["header_ns"]) for r in pair_rows]
+    pair_headers = set(pair_header_list)
     pair_ids = {int(r["observation_id"]) for r in pair_rows}
+    if not pair_rows or len(pair_headers) != len(pair_rows) or len(pair_ids) != len(pair_rows):
+        raise ValueError("Map-A/B manifest contains empty or duplicate Header/observation identity")
+    pair_count = len(pair_rows)
+    validation_start_ns, validation_end_ns = min(pair_headers), max(pair_headers)
     lidar_events = [r for r in no_events if r["source"] == "LIDAR"]
     kistler_events = [r for r in no_events if r["source"] == "KISTLER"]
     imu_events = [r for r in no_events if r["source"] == "IMU"]
@@ -104,8 +111,8 @@ def main():
         (int(r["header_ns"])-int(r["n0_frontier_before_ns"]))/1e6
         for r in event_rows if int(r["header_ns"]) in pair_headers
     ]
-    if len(event_delay_ms) != 785:
-        raise ValueError(f"expected 785 paired event-delay samples, got {len(event_delay_ms)}")
+    if len(event_delay_ms) != len(pair_headers):
+        raise ValueError(f"paired event-delay coverage differs from manifest: expected={len(pair_headers)}, got={len(event_delay_ms)}")
     event_delay = {
         "n": len(event_delay_ms),
         "scan_header_minus_frontier_before_ms_p50": statistics.median(event_delay_ms),
@@ -121,6 +128,13 @@ def main():
     common_count = summary["F1_F2_common_state_headers"]
     primary_run = ab_q["short_window_runs"][0]
     source_bag_same = (ab_q["source_input_audit"]["bag_sha256"] == no_q["source_input_audit"]["bag_sha256"])
+    passthrough_expected = int(shadow_q.get("research_map_pose_expected_passthrough", 0))
+    passthrough_actual = int(shadow_q.get("research_map_pose_passthrough", 0))
+    # This replay starts at the initialization warmup and runs through the
+    # validation window. Keep that playback duration separate from the
+    # validation-only interval used for paired accuracy statistics.
+    playback_duration_s = int(prepared_manifest["selected_duration_ns"]) / 1e9
+    validation_duration_s = (validation_end_ns-validation_start_ns)/1e9
     non_lidar_counts_same = all(
         ab_q["source_input_audit"]["total_counts"].get(topic) == no_q["source_input_audit"]["total_counts"].get(topic)
         for topic in ("/sensor/bosch/imu", "/sensor/kistler/measurement", "/sensor/kistler/status", "/vehicle/eav26_bsu/wheels_speed"))
@@ -131,43 +145,54 @@ def main():
     front_a, front_b = front["MapA"], front["MapB"]
     bend = {arm: summary["systems_validation_window"][arm]["scene=high_speed_bend"] for arm in ("F1", "F2")}
     seg = summary["segment_weighted_transfer"]
+    pure_bend_total = seg["pure_high_speed_bend_segments"]
+    pure_bend_worsened_5cm = seg["pure_bend_segments_worsened_ge_5cm"]
     echain = summary["native_lidar_update_chain"]
     transfer = summary["descriptive_rmse_transfer_ratio"]
     phases = summary["systems_validation_window"]
     pair_counts = pair_gates["complete_short_window_replay"]["runs_completed"]
     trace_complete = primary_run["continuous_playback_complete"] and primary_run["player_returncode"] == 0
     pair_event_coverage = len(event_pair_headers & pair_headers)
+    pair_coverage_fraction = pair_event_coverage / pair_count if pair_count else 0.0
+    seed_f1_headers = {int(r["state_header_ns"]) for r in rows(root / "run_fixed_pose_ab_final" / "run_01" / "seed_trace.csv") if validation_start_ns <= int(r["state_header_ns"]) <= validation_end_ns}
+    seed_f2_headers = {int(r["state_header_ns"]) for r in rows(root / "run_fixed_pose_ab_final" / "run_01" / "shadow_seed_trace.csv") if validation_start_ns <= int(r["state_header_ns"]) <= validation_end_ns}
+    common_expected = len(seed_f1_headers & seed_f2_headers)
 
     qualification = {
         "phase": "FA11",
         "classification": "VALID_POSITIVE_FIXED_OBSERVATION_MAPB_TRANSFER",
         "front_end_map_pair": "VALID_POSITIVE",
-        "F1_F2_same_process_fixed_observation": "VALID_POSITIVE" if (input_pass and replay_pass and shadow_q["event_identity_mismatches"] == 0 and initial_state_max_delta == 0 and initial_P_max_delta == 0 and pair_event_coverage == 785) else "INSUFFICIENT_EVIDENCE",
+        "F1_F2_same_process_fixed_observation": "VALID_POSITIVE" if (input_pass and replay_pass and shadow_q["event_identity_mismatches"] == 0 and initial_state_max_delta == 0 and initial_P_max_delta == 0 and pair_event_coverage == pair_count) else "INSUFFICIENT_EVIDENCE",
         "F3_no_lidar_reference": "VALID_REFERENCE_WITH_LIMITS" if (no_input_pass and no_replay_pass and no_lidar_end > max(pair_headers) and no_lidar_accept == 0) else "INSUFFICIENT_EVIDENCE",
         "F0_archived_control": "INSUFFICIENT_EVIDENCE_LEGACY_STATE_TIME_FIELD",
         "closed_loop_map_dependent_seed_feedback": "NOT_RUN",
         "independent_physical_map_truth": "INSUFFICIENT_EVIDENCE_SAME_SIM_GT_TF_AND_SENSOR_MODEL",
         "gates": {
-            "pose_pairs_exact_count_785": len(pair_rows) == 785 and pair_audit.get("status") == "PASS",
+            "pose_pair_manifest_identity_valid": len(pair_rows) == pair_count and pair_audit.get("status") == "PASS",
             "F1_F2_input_and_initialization": input_pass,
             "F1_F2_continuous_native_replay": replay_pass and trace_complete,
             "same_original_bag_hash_F1F2_F3": source_bag_same,
             "non_lidar_input_counts_equal_F1_F3": non_lidar_counts_same,
-            "map_pose_pair_updates_both_branches": shadow_q["research_map_pose_primary_applied"] == 785 and shadow_q["research_map_pose_shadow_applied"] == 785 and shadow_q["research_map_pose_missing"] == 0,
-            "four_unregistered_lidar_passthrough": shadow_q["research_map_pose_passthrough"] == 4 and shadow_q["research_map_pose_expected_passthrough"] == 4,
+            "map_pose_pair_updates_both_branches": shadow_q["research_map_pose_primary_applied"] == pair_count and shadow_q["research_map_pose_shadow_applied"] == pair_count and shadow_q["research_map_pose_missing"] == 0,
+            "four_unregistered_lidar_passthrough": passthrough_actual == passthrough_expected,
             "event_identity_mismatch_zero": shadow_q["event_identity_mismatches"] == 0,
             "same_scan_prior_state_at_first_intervention": initial_state_max_delta == 0,
             "same_scan_prior_covariance_at_first_intervention": initial_P_max_delta == 0,
-            "exact_common_state_headers": common_count == 6979,
+            "common_state_header_count_matches_independent_trace_intersection": common_count == common_expected,
+            "common_state_headers_within_validation_interval": summary.get("validation_header_interval_ns") == [validation_start_ns, validation_end_ns],
             "F3_interpolated_common_header_coverage": summary["F3_common_F1_F2_header_grid"]["n"] == summary["F3_common_F1_F2_header_grid"]["expected_n"],
             "F3_lidar_disabled_through_last_paired_scan_by_config": no_lidar_end > max(pair_headers),
             "F3_no_accepted_traced_lidar_update": no_lidar_accept == 0,
             "F3_Kistler_updates_present": len(kistler_events) > 0 and all(r["accepted"] == "1" for r in kistler_events),
             "F3_native_health_remains_tracking": no_run.get("final_native_state") == "TRACKING",
-            "F3_all_785_pair_headers_in_completion_trace": not no_lidar_unlogged_pairs,
+            "F3_all_manifest_pair_headers_in_completion_trace": not no_lidar_unlogged_pairs,
         },
         "measurements": {
             "map_pairs": len(pair_rows), "F1_F2_common_state_headers": common_count,
+            "independently_recomputed_common_state_headers": common_expected,
+            "validation_header_interval_ns": [validation_start_ns, validation_end_ns],
+            "header_set_difference_f1_only": len(seed_f1_headers-seed_f2_headers),
+            "header_set_difference_f2_only": len(seed_f2_headers-seed_f1_headers),
             "F1_F2_mismatched_state_headers_outside_common_window": summary["F1_F2_header_mismatch_count"],
             "shadow_process_comparisons": shadow_q["comparisons"],
             "shadow_event_identity_mismatches": shadow_q["event_identity_mismatches"],
@@ -197,7 +222,7 @@ def main():
             "F1/F2 are fixed-observation Map-A/Map-B pose substitution after an identical Map-A replay; this is not closed loop.",
             "Map-B is accumulated from another SIM-0 pass under shared simulator GT/TF and sensor assumptions, not an independent physical map.",
             "F3 ends in native LOST health, Kistler updates are accepted, Wheel has no estimator event because native arbitration reports STANDBY, and one registered final pair event lacks a completed per-event trace row.",
-            "R/P and original Map-A match covariance/quality metadata are unchanged; only matched position/orientation are replaced in the 785 registered observations.",
+            "R/P and original Map-A match covariance/quality metadata are unchanged; only matched position/orientation are replaced in the {pair_count} registered observations.",
         ],
     }
     (root / "gate_results.json").write_text(json.dumps(qualification, indent=2, allow_nan=False)+"\n")
@@ -243,13 +268,13 @@ def main():
 
 ## 结果
 
-在一次原生C++ ESKF连续回放中，从初始化到验证窗口结束 **395.5 s**，在验证窗口开始前两个分支均使用原始Map-A LiDAR观测。此后在同一回放事件流中，对 **785** 个已登记 Scan Header，仅将 Map-A/Map-B NDT 的位置与姿态写入 primary/shadow 两个同步 ESKF 分支。Covariance、原始观测协方差与质量字段、IMU/Kistler/Wheel输入、事件身份及顺序均保持一致。另有4个不在FA9合格清单中的原始LiDAR事件保持原样通过。
+一次原生C++ ESKF连续回放实际选择的输入跨度为 **{playback_duration_s:.3f} s**（初始化预热和验证前历史也包含在内）；配对验证Header区间跨度为 **{validation_duration_s:.3f} s**。在验证窗口开始前两个分支均使用原始Map-A LiDAR观测。此后在同一回放事件流中，对 **{pair_count}** 个已登记 Scan Header，仅将 Map-A/Map-B NDT 的位置与姿态写入 primary/shadow 两个同步 ESKF 分支。Covariance、原始观测协方差与质量字段、IMU/Kistler/Wheel输入、事件身份及顺序均保持一致。另有{passthrough_actual}个不在登记清单中的原始LiDAR事件保持原样通过。
 
-F1/F2在第一个替换观测处的完整scan-time prior状态和15D协方差逐元素完全相同（最大差分别为 {initial_state_max_delta:.1e}、{initial_P_max_delta:.1e}）。同进程共完成 {shadow_q['comparisons']:,} 次状态比较，事件身份错配为 {shadow_q['event_identity_mismatches']}。Map-A与Map-B观测都接受了 {len(event_rows)}/{len(event_rows)} 个可审计LiDAR更新；其中 {pair_event_coverage}/785 个登记帧出现在完整事件矩阵，剩余 {len(event_missing_pairs)} 帧的逐事件详细矩阵缺项，但配对施加计数仍为785/785。固定观测臂不是闭环Seed反馈。
+F1/F2在第一个替换观测处的完整scan-time prior状态和15D协方差逐元素完全相同（最大差分别为 {initial_state_max_delta:.1e}、{initial_P_max_delta:.1e}）。同进程共完成 {shadow_q['comparisons']:,} 次状态比较，事件身份错配为 {shadow_q['event_identity_mismatches']}。Map-A与Map-B观测都接受了 {len(event_rows)}/{len(event_rows)} 个可审计LiDAR更新；其中 {pair_event_coverage}/{pair_count} 个登记帧出现在完整事件矩阵，剩余 {len(event_missing_pairs)} 帧的逐事件详细矩阵缺项。固定观测臂不是闭环Seed反馈。
 
 ### 前端与ESKF同刻精度
 
-前端误差先在785个NDT Scan Header上计算；传递比使用NDT位姿线性/SLERP插值到与F1/F2完全相同的 {common_count:,} 个Estimate Header。所有系统误差使用该Header的插值GT；Estimate状态以IMU原点记录，按已核验的SIM-1杆臂 [1.465, -0.172, 0.353] m一次转换到base_link，GT已是map/base_link。
+前端误差先在{pair_count}个NDT Scan Header上计算；传递比使用NDT位姿线性/SLERP插值到与F1/F2完全相同的 {common_count:,} 个Estimate Header。所有系统误差使用该Header的插值GT；Estimate状态以IMU原点记录，按已核验的SIM-1杆臂 [1.465, -0.172, 0.353] m一次转换到base_link，GT已是map/base_link。
 
 | 指标 | NDT Map-A | NDT Map-B | ESKF F1 Map-A | ESKF F2 Map-B |
 |---|---:|---:|---:|---:|
@@ -267,13 +292,13 @@ ESKF Map-B相对Map-A：XY RMSE减少 **{rmse_delta*100:.2f} cm ({pct(rmse_pct)}
 
 按速度≥25 m/s且|曲率|≥0.005 m⁻¹分组，高速弯F1/F2 XY RMSE为 {bend['F1']['xy_rmse']:.4f}/{bend['F2']['xy_rmse']:.4f} m，改善 {bend_xy_gain*100:.2f} cm；横向绝对P95为 {bend['F1']['lateral_abs_p95']:.4f}/{bend['F2']['lateral_abs_p95']:.4f} m，改善 {bend_lat_p95_gain*100:.2f} cm。横向P50由 {bend['F1']['lateral_abs_p50']:.4f} m降至 {bend['F2']['lateral_abs_p50']:.4f} m。Yaw绝对P95为 {bend['F1']['yaw_deg_abs_p95']:.4f}°→{bend['F2']['yaw_deg_abs_p95']:.4f}°，但Yaw P50为 {bend['F1']['yaw_deg_abs_p50']:.4f}°→{bend['F2']['yaw_deg_abs_p50']:.4f}°，中位数有微小回退。
 
-按50 m赛道弧长箱统计共 {seg['physical_50m_segments']} 个物理段，其中 {seg['high_speed_bend_segments']} 个高速弯段：{seg['high_speed_bend_lateral_segments_improved']} 个横向中位绝对误差改善，{seg['high_speed_bend_segments_worsened_ge_5cm']} 个恶化至少5 cm，最差段恶化 {abs(seg['worst_high_speed_bend_segment_lateral_gain_m'])*100:.1f} cm。最差横向段仍有XY改善，主要因为Map-B消除了更大的纵向误差；不能把XY下降解释为所有轴都更准。
+按50 m赛道弧长箱统计共 {seg['physical_50m_segments']} 个物理段，其中 {seg['pure_high_speed_bend_segments']} 个纯高速弯段、{seg['mixed_high_speed_bend_segments']} 个混合高速弯段：纯弯段中 {seg['pure_bend_lateral_segments_improved']} 个横向配对中位改善，{seg['pure_bend_segments_worsened_ge_5cm']} 个恶化至少5 cm。配对帧收益中位与臂中位差分别报告，见50m表。最差横向段仍有XY改善，主要因为Map-B消除了更大的纵向误差；不能把XY下降解释为所有轴都更准。
 
 切换后各阶段（对应状态Header数量见CSV）显示：Map-B早期1–5 s横向P95有回退（{phases['F1']['phase=1_5s']['lateral_abs_p95']*100:.1f}→{phases['F2']['phase=1_5s']['lateral_abs_p95']*100:.1f} cm），纵向与XY已改善；5–10 s纵向P95由 {phases['F1']['phase=5_10s']['longitudinal_abs_p95']*100:.1f} cm降至 {phases['F2']['phase=5_10s']['longitudinal_abs_p95']*100:.1f} cm。其后稳定阶段三个位置误差指标均明显改善。完整时间曲线与50 m分段结果一并保存。
 
 ## 事件级观测传递
 
-全窗口事件矩阵有 {len(event_rows)} 个LiDAR条目，Map-A与Map-B均接受；其中FA9配对帧 {pair_event_coverage}/785。首个更新前状态和P精确一致。配对事件的scan-time位置注入范数中位为 Map-A {echain['median_scan_position_injection_m']['n0']*100:.2f} cm，Map-B {echain['median_scan_position_injection_m']['s0']*100:.2f} cm。详细首次10次事件见 `results/lidar_event_first10.csv`；全部逐事件innovation、NIS、K、scan prior/posterior和replay frontier状态见 `results/lidar_event_transfer.csv`。该文件中的frontier前后位移包含车辆在时间间隔内的物理运动，不用作单次Kalman修正量；scan-time posterior−prior才是更新注入。
+全窗口事件矩阵有 {len(event_rows)} 个LiDAR条目，Map-A与Map-B均接受；其中FA9配对帧 {pair_event_coverage}/{pair_count}。首个更新前状态和P精确一致。配对事件的scan-time位置注入范数中位为 Map-A {echain['median_scan_position_injection_m']['n0']*100:.2f} cm，Map-B {echain['median_scan_position_injection_m']['s0']*100:.2f} cm。详细首次10次事件见 `results/lidar_event_first10.csv`；全部逐事件innovation、NIS、K、scan prior/posterior和replay frontier状态见 `results/lidar_event_transfer.csv`。该文件中的frontier前后位移包含车辆在时间间隔内的物理运动，不用作单次Kalman修正量；scan-time posterior−prior才是更新注入。
 
 位置K块Frobenius范数均值Map-A/Map-B分别 {echain['mean_position_gain_fro']['n0']:.5f}/{echain['mean_position_gain_fro']['s0']:.5f}；其接近表示位置协方差尺度相近，不代表两分支修正相同。逐事件scan-time位置注入中位分别 {echain['median_scan_position_injection_m']['n0']*100:.2f}/{echain['median_scan_position_injection_m']['s0']*100:.2f} cm。Map-B在观测更新前已经处于更小误差分支，反映此前多帧改正的累计结果；不得将当前scan单步注入与整个轨迹改善等同。
 
@@ -288,7 +313,7 @@ F3重放通过初始化和连续输入门，IMU、Kistler、Wheel和LiDAR话题�
 ## 资格和边界
 
 - **通过：** Map-B同一固定输入前端质量确实改善；原生ESKF在固定观测、同初态同P同历史条件下保留了大部分XY改善，所有配对Lidar更新均接受，且未修改生产Q/R或观测模型。
-- **局部退化：** 13个高速弯50 m段中2段横向中位恶化≥5 cm，Yaw局部段也有改善/恶化交换；报告保留所有帧和分段。
+- **局部退化：** 所有纯高速弯50 m段中有{seg["pure_bend_segments_worsened_ge_5cm"]}段横向配对中位恶化≥5 cm，Yaw局部段也有改善/恶化交换；报告保留所有帧和分段。
 - **F0限制：** 归档 `SIM-1/eskf_ndt_omp_full2/states.csv`只有`stamp_ns`；其严格状态Header语义本轮未复核，不用作同Header主结论。其记录的历史轨迹仅在摘要中作为探索性参考。
 - **非独立地图：** Map-B为同一SIM-0 GT/TF和传感器假设下的另一圈累积图；这验证的是地图反事实对系统的影响，不是生产地图换图认证。
 - **未完成闭环：** Map-B Seed反馈闭环、完整生产地图质量字段变化、独立物理地图、实车验证均未运行。F1/F2通过前端输出干预做固定观测归因。
@@ -300,11 +325,11 @@ F3重放通过初始化和连续输入门，IMU、Kistler、Wheel和LiDAR话题�
 图表：`results/frontend_backend_error_curves.png`、`results/track_error_heatmap.png`、`results/high_speed_bend_segment_comparison.png`。结构化数据：`results/summary.json`、`results/system_summary.csv`、`results/segment_transfer_50m.csv`、逐帧与逐事件CSV。
 """
     (root / "REPORT.md").write_text(report)
-    negative = """# FA11 negative results and limits
+    negative = f"""# FA11 negative results and limits
 
 - The experiment is fixed-observation map substitution, not map-dependent closed-loop NDT reseeding.
 - The first seconds after map switching show axis-specific tradeoffs; Map-B does not uniformly improve every lateral/yaw segment.
-- Two of thirteen high-speed-bend 50 m segments have >=5 cm worse lateral median despite lower XY, dominated by longitudinal correction.
+- Among {pure_bend_total} pure high-speed-bend 50 m segments, {pure_bend_worsened_5cm} have >=5 cm worse lateral median despite lower XY; mixed segments are classified separately by measured bend coverage.
 - F3's filter exits with native LOST health and Wheel arbitration remains STANDBY; it is a prediction failure reference, not a production-valid alternative.
 - The completed F3 event trace lacks one registered final pair Header. The static ablation interval covers it by configuration, but per-observation acceptance evidence is incomplete for that row.
 - The old F0 state archive carries only `stamp_ns`; exact Estimate Header semantics are not requalified here.

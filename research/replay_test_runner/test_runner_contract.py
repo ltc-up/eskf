@@ -132,6 +132,11 @@ class ReplayRunnerContractTests(unittest.TestCase):
                   "subscription_topics": ["/initialpose3d", "/imu", "/wheel", "/lidar_match"]}
         self.assertEqual(runner._qos_checked_topics(config), ["/imu", "/wheel", "/lidar_match"])
 
+    def test_required_stack_nodes_are_explicit_and_normalized(self):
+        self.assertEqual(runner._required_stack_nodes({"expected_stack_nodes": ["/ndt", "/fusion/"]}),
+                         {"/ndt", "/fusion"})
+        self.assertEqual(runner._required_stack_nodes({}), set())
+
     def test_repeatability_checks_full_timestamped_pose_trace(self):
         with tempfile.TemporaryDirectory() as directory:
             a = Path(directory) / "a.csv"

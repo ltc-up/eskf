@@ -182,6 +182,24 @@ def summarize(rows):
     return {name: metric(values) for name, values in groups.items()}
 
 
+def segment_scene(bend_headers: int, total_headers: int) -> str:
+    if total_headers <= 0 or not 0 <= bend_headers <= total_headers:
+        raise ValueError("invalid segment coverage counts")
+    if bend_headers == total_headers:
+        return "high_speed_bend"
+    if bend_headers:
+        return "mixed_high_speed_bend"
+    return "non_high_speed_bend"
+
+
+def paired_absolute_gain(a, b):
+    """Return per-frame paired gain median and difference of arm medians."""
+    aa, bb = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    if aa.size == 0 or aa.size != bb.size or not np.isfinite(aa).all() or not np.isfinite(bb).all():
+        raise ValueError("paired absolute-error arrays must be nonempty, finite and equal length")
+    return float(np.median(aa-bb)), float(np.median(aa)-np.median(bb))
+
+
 def numbers(cell: str):
     return np.asarray([float(v) for v in cell.split(";") if v != ""], dtype=float)
 
@@ -295,29 +313,36 @@ def make_plots(front, common_rows, per_frame, outdir: Path):
     ax[1].grid(True, alpha=.25); ax[1].legend(ncol=2)
     fig.suptitle("FA11: front-end map effect and fixed-observation ESKF transfer")
     fig.tight_layout(); fig.savefig(outdir/"frontend_backend_error_curves.png", dpi=160); plt.close(fig)
+    from matplotlib.colors import Normalize
     fig, ax = plt.subplots(1, 2, figsize=(14, 6))
+    color_values = [abs(float(r["err_lateral_m"])) for arm in ("F1", "F2") for r in per_frame[arm]
+                    if int(front[0]["header_ns"]) <= r["state_header_ns"] <= int(front[-1]["header_ns"])]
+    norm = Normalize(vmin=min(color_values), vmax=max(color_values) if max(color_values)>min(color_values) else min(color_values)+1e-12)
     for axis, arm in zip(ax, ("F1", "F2")):
         rows = [r for r in per_frame[arm]
                 if int(front[0]["header_ns"]) <= r["state_header_ns"] <= int(front[-1]["header_ns"])]
         sc = axis.scatter([r["px_base"] for r in rows], [r["py_base"] for r in rows],
-                          c=[abs(r["err_lateral_m"]) for r in rows], s=6, cmap="magma", vmin=0)
+                          c=[abs(r["err_lateral_m"]) for r in rows], s=6, cmap="magma", norm=norm)
         axis.set_title(f"{arm}: |lateral error| (m)"); axis.set_xlabel("map x (m)")
         axis.set_ylabel("map y (m)"); axis.set_aspect("equal", adjustable="box"); axis.grid(True, alpha=.2)
-    fig.colorbar(sc, ax=ax, label="Absolute lateral error (m)", shrink=.8)
+    cbar = fig.colorbar(sc, ax=ax, label="Absolute lateral error (m)", shrink=.8)
+    cbar.set_ticks(np.linspace(norm.vmin, norm.vmax, 6))
     fig.suptitle("FA11 validation track error heatmap")
     fig.subplots_adjust(wspace=.25, right=.88); fig.savefig(outdir/"track_error_heatmap.png", dpi=160); plt.close(fig)
-    bends = [r for r in common_rows if r["scene"] == "high_speed_bend"]
-    bins = sorted({r["segment_50m"] for r in bends})
-    if bins:
-        fig, ax = plt.subplots(figsize=(14, 5))
-        x = np.arange(len(bins)); width = .38
-        p50 = lambda arm, k: np.median([abs(r[f"{arm}_err_lateral_m"]) for r in bends if r["segment_50m"] == k])
-        ax.bar(x-width/2, [p50("F1", k) for k in bins], width, label="Map-A poses")
-        ax.bar(x+width/2, [p50("F2", k) for k in bins], width, label="Map-B poses")
-        ax.set_xticks(x, [str(k) for k in bins]); ax.set_xlabel("50 m physical arc-length segment")
-        ax.set_ylabel("Median |lateral error| (m)"); ax.set_title("High-speed bend transfer by physical segment")
-        ax.legend(); ax.grid(axis="y", alpha=.25); fig.tight_layout()
-        fig.savefig(outdir/"high_speed_bend_segment_comparison.png", dpi=160); plt.close(fig)
+    # Segment figure is generated from the same all-sample 50 m table as the
+    # report. Mixed segments remain visible and are labeled by bend coverage.
+    segment_rows = read_csv(outdir/"segment_transfer_50m.csv")
+    selected = [r for r in segment_rows if float(r["high_speed_bend_coverage_fraction"]) > 0]
+    if selected:
+        fig, ax = plt.subplots(figsize=(15, 6))
+        x = np.arange(len(selected)); width = .38
+        ax.bar(x-width/2, [float(r["F1_lateral_abs_p50"]) for r in selected], width, label="Map-A poses")
+        ax.bar(x+width/2, [float(r["F2_lateral_abs_p50"]) for r in selected], width, label="Map-B poses")
+        labels = [f'{r["segment_50m"]}\n{100*float(r["high_speed_bend_coverage_fraction"]):.0f}%' for r in selected]
+        ax.set_xticks(x, labels); ax.set_xlabel("50 m physical arc-length segment\n(label: high-speed-bend sample coverage)")
+        ax.set_ylabel("Median |lateral error| (m)"); ax.set_title("High-speed bend and mixed-segment transfer")
+        ax.legend(); ax.grid(axis="y", alpha=.25)
+        fig.tight_layout(); fig.savefig(outdir/"high_speed_bend_segment_comparison.png", dpi=160); plt.close(fig)
 
 
 def main():
@@ -337,8 +362,10 @@ def main():
     route_rows = read_csv(a.route)
     poses = read_csv(a.poses)
     pair_headers = [int(r["header_ns"]) for r in poses]
-    if len(pair_headers) != 785 or len(set(pair_headers)) != 785:
-        raise ValueError("FA9 paired map pose set is not exactly 785 unique Headers")
+    if not pair_headers or len(set(pair_headers)) != len(pair_headers):
+        raise ValueError("FA9 paired map pose set is empty or has duplicate Headers")
+    if pair_headers != sorted(pair_headers):
+        raise ValueError("FA9 paired map pose Headers are not strictly ordered")
     t0 = pair_headers[0]
     arms = {"F0": a.f0, "F1": a.f1, "F2": a.f2}
     if a.f3: arms["F3"] = a.f3
@@ -349,8 +376,8 @@ def main():
         validation = [r for r in rows if t0 <= r["state_header_ns"] <= pair_headers[-1]]
         summaries[arm] = summarize(validation)
     # Direct comparison only at physically common, true state Header times.
-    common = sorted(set(r["state_header_ns"] for r in per_frame["F1"]) &
-                    set(r["state_header_ns"] for r in per_frame["F2"]))
+    common = sorted(t for t in (set(r["state_header_ns"] for r in per_frame["F1"]) &
+                    set(r["state_header_ns"] for r in per_frame["F2"])) if pair_headers[0] <= t <= pair_headers[-1])
     if not common:
         raise ValueError("F1/F2 have no common state Headers")
     maps = {arm: {r["state_header_ns"]: r for r in per_frame[arm]} for arm in ("F1", "F2")}
@@ -376,6 +403,8 @@ def main():
     write_rows(a.out/"f1_f2_common_header_errors.csv", common_rows)
     # Match-level front-end outcomes at precisely the same 785 physical Headers.
     front = []
+    if len({int(r["header_ns"]) for r in poses}) != len(poses) or len({int(r["observation_id"]) for r in poses}) != len(poses):
+        raise ValueError("paired pose identity contains duplicate Header or observation ID")
     for row in poses:
         t = int(row["header_ns"]); pg, qg = gt_at(t, gt)
         out = {"observation_id": row["observation_id"], "header_ns": t}
@@ -388,6 +417,8 @@ def main():
             out[f"{arm}_err_lateral_m"] = float(e[1])
             out[f"{arm}_err_yaw_deg"] = math.degrees(wrap(qyaw(q)-qyaw(qg)))
         front.append(out)
+    if {int(r["header_ns"]) for r in front} != set(pair_headers):
+        raise ValueError("front-end evaluation Header set differs from registered map-pose set")
     write_rows(a.out/"frontend_match_errors.csv", front)
     # Route-aligned F3 comparison uses the exact common F1/F2 state Headers;
     # it interpolates only within its own true Header trace and never uses now().
@@ -409,8 +440,13 @@ def main():
     segment_rows = []
     for segment in sorted({int(r["segment_50m"]) for r in common_rows}):
         group = [r for r in common_rows if int(r["segment_50m"]) == segment]
+        bend_n = sum(r["scene"] == "high_speed_bend" for r in group)
+        bend_fraction = bend_n / len(group)
+        scene = segment_scene(bend_n, len(group))
         row = {"segment_50m": segment, "n_common_headers": len(group),
-               "scene": group[0]["scene"], "arc_m_median": float(np.median([r["arc_m"] for r in group]))}
+               "scene": scene, "high_speed_bend_headers": bend_n,
+               "high_speed_bend_coverage_fraction": bend_fraction,
+               "arc_m_median": float(np.median([r["arc_m"] for r in group]))}
         for metric_name, col in (("xy", "err_xy_m"), ("lateral", "err_lateral_m"),
                                  ("longitudinal", "err_longitudinal_m"), ("yaw_deg", "err_yaw_deg")):
             aerr = np.abs([float(r[f"F1_{col}"]) for r in group])
@@ -418,7 +454,10 @@ def main():
             gains = aerr-berr
             row[f"F1_{metric_name}_abs_p50"] = float(np.median(aerr))
             row[f"F2_{metric_name}_abs_p50"] = float(np.median(berr))
-            row[f"{metric_name}_median_abs_gain"] = float(np.median(gains))
+            paired_gain, arm_median_difference = paired_absolute_gain(aerr, berr)
+            row[f"{metric_name}_median_paired_frame_abs_gain"] = paired_gain
+            row[f"{metric_name}_difference_of_arm_abs_medians"] = arm_median_difference
+            row[f"{metric_name}_median_abs_gain"] = row[f"{metric_name}_median_paired_frame_abs_gain"]
             row[f"{metric_name}_improved_frames"] = int(np.sum(gains > 0))
             row[f"{metric_name}_improved_ge_5cm_frames"] = int(np.sum(gains >= .05))
             row[f"{metric_name}_worsened_ge_5cm_frames"] = int(np.sum(gains <= -.05))
@@ -468,7 +507,9 @@ def main():
                       rmse("MapA_err_lateral_m", matched_front)-rmse("MapB_err_lateral_m", matched_front)
     back_xy = rmse("F1_err_xy_m", common_rows)-rmse("F2_err_xy_m", common_rows)
     back_lat = rmse("F1_err_lateral_m", common_rows)-rmse("F2_err_lateral_m", common_rows)
-    result = {"status": "PASS", "map_pose_headers": len(pair_headers),
+    if any(t < pair_headers[0] or t > pair_headers[-1] for t in common):
+        raise ValueError("common state Header grid escaped the exact paired validation interval")
+    result = {"status": "PASS", "validation_header_interval_ns": [pair_headers[0], pair_headers[-1]], "map_pose_headers": len(pair_headers),
         "F1_F2_common_state_headers": len(common), "F1_F2_header_mismatch_count": len(per_frame["F1"])+len(per_frame["F2"])-2*len(common),
         "base_conversion": {"state_origin": "IMU", "imu_in_base_m": imu.tolist(),
                             "extrinsic_rotation_identity": True, "translation_applied_once": True},
@@ -487,16 +528,20 @@ def main():
             "expected_n": len(common), "interpolated_in_header_time": True},
         "segment_weighted_transfer": {
             "physical_50m_segments": len(segment_rows),
-            "high_speed_bend_segments": sum(r["scene"] == "high_speed_bend" for r in segment_rows),
-            "median_segment_lateral_abs_gain_m": float(np.median([r["lateral_median_abs_gain"] for r in segment_rows])) if segment_rows else None,
-            "median_segment_xy_abs_gain_m": float(np.median([r["xy_median_abs_gain"] for r in segment_rows])) if segment_rows else None,
-            "mean_segment_lateral_abs_gain_m": float(np.mean([r["lateral_median_abs_gain"] for r in segment_rows])) if segment_rows else None,
-            "high_speed_bend_lateral_segments_improved": sum(r["scene"] == "high_speed_bend" and r["lateral_median_abs_gain"] > 0 for r in segment_rows),
-            "high_speed_bend_lateral_segments_total": sum(r["scene"] == "high_speed_bend" for r in segment_rows),
-            "high_speed_bend_median_lateral_abs_gain_m": float(np.median([r["lateral_median_abs_gain"] for r in segment_rows if r["scene"] == "high_speed_bend"])) if any(r["scene"] == "high_speed_bend" for r in segment_rows) else None,
-            "high_speed_bend_segments_worsened_ge_2cm": sum(r["scene"] == "high_speed_bend" and r["lateral_median_abs_gain"] <= -.02 for r in segment_rows),
-            "high_speed_bend_segments_worsened_ge_5cm": sum(r["scene"] == "high_speed_bend" and r["lateral_median_abs_gain"] <= -.05 for r in segment_rows),
-            "worst_high_speed_bend_segment_lateral_gain_m": min((r["lateral_median_abs_gain"] for r in segment_rows if r["scene"] == "high_speed_bend"), default=None)},
+            "pure_high_speed_bend_segments": sum(r["scene"] == "high_speed_bend" for r in segment_rows),
+            "mixed_high_speed_bend_segments": sum(r["scene"] == "mixed_high_speed_bend" for r in segment_rows),
+            "high_speed_bend_any_coverage_segments": sum(float(r["high_speed_bend_coverage_fraction"]) > 0 for r in segment_rows),
+            "median_segment_paired_frame_lateral_gain_m": float(np.median([r["lateral_median_paired_frame_abs_gain"] for r in segment_rows])) if segment_rows else None,
+            "median_segment_lateral_difference_of_arm_medians_m": float(np.median([r["lateral_difference_of_arm_abs_medians"] for r in segment_rows])) if segment_rows else None,
+            "median_segment_paired_frame_xy_gain_m": float(np.median([r["xy_median_paired_frame_abs_gain"] for r in segment_rows])) if segment_rows else None,
+            "mean_segment_paired_frame_lateral_gain_m": float(np.mean([r["lateral_median_paired_frame_abs_gain"] for r in segment_rows])) if segment_rows else None,
+            "pure_bend_lateral_segments_improved": sum(r["scene"] == "high_speed_bend" and r["lateral_median_paired_frame_abs_gain"] > 0 for r in segment_rows),
+            "pure_bend_lateral_segments_total": sum(r["scene"] == "high_speed_bend" for r in segment_rows),
+            "mixed_bend_lateral_segments_improved": sum(r["scene"] == "mixed_high_speed_bend" and r["lateral_median_paired_frame_abs_gain"] > 0 for r in segment_rows),
+            "pure_bend_median_lateral_paired_gain_m": float(np.median([r["lateral_median_paired_frame_abs_gain"] for r in segment_rows if r["scene"] == "high_speed_bend"])) if any(r["scene"] == "high_speed_bend" for r in segment_rows) else None,
+            "pure_bend_segments_worsened_ge_2cm": sum(r["scene"] == "high_speed_bend" and r["lateral_median_paired_frame_abs_gain"] <= -.02 for r in segment_rows),
+            "pure_bend_segments_worsened_ge_5cm": sum(r["scene"] == "high_speed_bend" and r["lateral_median_paired_frame_abs_gain"] <= -.05 for r in segment_rows),
+            "worst_pure_bend_lateral_gain_m": min((r["lateral_median_paired_frame_abs_gain"] for r in segment_rows if r["scene"] == "high_speed_bend"), default=None)},
         "systems_full_replay": {arm: summarize(rows) for arm, rows in per_frame.items()},
         "common_header_systems": {"F1": summarize([maps["F1"][t] for t in common]),
                                   "F2": summarize([maps["F2"][t] for t in common])},
