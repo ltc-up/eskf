@@ -56,6 +56,12 @@ def main():
     static = json.loads(args.static.read_text()); vn = json.loads(args.vn_ins.read_text())
     gates = json.loads((args.archive / "dynamic_analysis/dynamic_run_qualification.json").read_text())
     runmap = json.loads((args.archive / "runs.json").read_text())
+    control_repeatability = json.loads((args.archive / "primary_control_repeatability.json").read_text())
+    control_sentence = "; ".join(
+        f"{condition}: state and P are bit-identical over {values['shared_state_headers']} shared Headers, "
+        f"but event cutoff differs on {values['event_cutoff_mismatch_headers']} Headers "
+        f"(max ID delta {values['event_cutoff_max_abs_difference']})"
+        for condition, values in control_repeatability.items())
     run_audits = {}
     for name, run in runmap.items():
         run_dir = Path(run)
@@ -91,7 +97,7 @@ def main():
             "window_count": len({r["anchor"] for r in dynamic}),
             "same_physical_bend_repeats": ["118.6s", "197.7s"],
             "actual_observed_receive_count_qualification": all(x["receive_counts_match"] and x["native_initialized"] and x["continuous_playback_complete"] for x in run_audits.values()),
-            "separate_run_M_C_control_shared_header_max_difference": 0.0,
+            "separate_run_M_C_control_state_and_P_repeatability": control_repeatability,
             "notes": ["M-C is the unmodified primary estimator in each same-process run.", "The matched source callback is delivered to both estimators; mode M-D suppresses only Kistler y, M-E suppresses Kistler and Wheel submissions after initialization.", "This is a whole-route-from-initialization intervention, not an independently reset local 0.1–10 s drift test."]}}
     (args.output / "gate_results.json").write_text(json.dumps(gates_out, indent=2)+"\n")
     lat = np.asarray([float(r["abs_error_improvement_signed_lateral_m"]) for r in dynamic])
@@ -109,7 +115,7 @@ def main():
 
 The source bag and production parameters were not modified. Four one-run synchronized paired diagnostics were completed (M-C/M-D and M-C/M-E, each with LiDAR enabled and disabled). Each run passed native initialization, complete short-window playback, and exact source receive-count checks. The four runs share the same 5 s pre-initialization warmup and 205 s post-initialization interval. One earlier M-E startup attempt was `NOT RUN` because the shell had not sourced the isolated FA8 overlay; it did not enter playback and was not counted. No full-bag replay was used.
 
-The model branches are intentionally different, so native-vs-shadow state equality is not an acceptance criterion. The ROS callback decodes each source message once and passes the same sample to both estimator instances; M-D disables only the Kistler y row, M-E skips Kistler and Wheel velocity updates after initialization. M-C control runs on shared state Headers were bit-identical between independently launched M-D/M-E comparisons for each LiDAR condition. The C++ shadow comparator still labels expected intervention-induced event/state outcome differences as `FAIL`; its status is not used as the data-completeness result. Because modes were active from initialization, the horizon rows include accumulated divergence before each listed anchor and are not local reset-at-anchor causal drift estimates.
+The model branches are intentionally different, so native-vs-shadow state equality is not an acceptance criterion. The ROS callback decodes each source message once and passes the same sample to both estimator instances; M-D disables only the Kistler y row, M-E skips Kistler and Wheel velocity updates after initialization. M-C primary state and covariance repeatability across the independent paired runs is: {control_sentence}. The event cutoff IDs are not identical at every shared state Header; the state/P values nevertheless match exactly. The C++ shadow comparator still labels expected intervention-induced event/state outcome differences as `FAIL`; its status is not used as the data-completeness result. Because modes were active from initialization, the horizon rows include accumulated divergence before each listed anchor and are not local reset-at-anchor causal drift estimates.
 
 ## Recorded VectorNav INS at the first LiDAR event
 
