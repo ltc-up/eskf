@@ -138,3 +138,7 @@ See [FA7-R results](FA7R_RESULTS.md).
 ## FA8-R
 
 See [FA8-R dynamic velocity ablation and static LiDAR attribution](FA8R_RESULTS.md).
+
+## FA10
+
+See [FA10 map consistency and first-LiDAR/backend attribution](FA10_MAP_BACKEND_RESULTS.md) and the external archive `/media/ltc/新加卷/autoeagle/phase_fa10_map_error_decomposition_2026-12-16/`.

@@ -1,32 +1,151 @@
 #!/usr/bin/env python3
-"""Pair same-input native NDT Map-A/Map-B runs and score by physical GT arc."""
-import argparse,csv,json
+"""Strictly audit and summarize FA9 Map-A/Map-B frozen-input probes.
+
+Every manifest row is emitted. Missing, duplicate, failed, unsupported, or
+identity-mismatched arms are retained as explicit statuses and excluded only
+from the separately labeled qualified-pair statistics.
+"""
+import argparse, csv, hashlib, json
 from pathlib import Path
 import numpy as np
-from scipy.spatial.transform import Rotation,Slerp
+from scipy.spatial.transform import Rotation, Slerp
 
-def readcsv(p): return list(csv.DictReader(Path(p).open()))
-def pct(a,q): return float(np.percentile(np.asarray(a,float),q)) if len(a) else None
-def stats(a):
- a=np.asarray(a,float)
- return {'n':int(len(a)),'p50':float(np.median(a)) if len(a) else None,'p95':pct(a,95),'rmse':float(np.sqrt(np.mean(a*a))) if len(a) else None}
+
+def read_csv(path):
+    with Path(path).open(newline='') as f:
+        return list(csv.DictReader(f))
+
+
+def sha256(path):
+    h=hashlib.sha256()
+    with Path(path).open('rb') as f:
+        for block in iter(lambda:f.read(1024*1024),b''): h.update(block)
+    return h.hexdigest()
+
+
+def duplicate_values(rows, key):
+    vals=[str(r.get(key,'')) for r in rows]
+    return sorted({v for v in vals if vals.count(v)>1})
+
+
+class GT:
+    def __init__(self, rows):
+        self.t=np.asarray([int(r['header_ns']) for r in rows],np.int64)
+        self.p=np.asarray([[float(r[k]) for k in ('x','y','z')] for r in rows])
+        self.r=Rotation.from_quat([[float(r[k]) for k in ('qx','qy','qz','qw')] for r in rows])
+        self.s=Slerp(self.t.astype(float),self.r)
+    def at(self,t):
+        if t < self.t[0] or t > self.t[-1]: raise ValueError(f'GT extrapolation requested at {t}')
+        j=int(np.clip(np.searchsorted(self.t,t),1,len(self.t)-1)); u=(t-self.t[j-1])/(self.t[j]-self.t[j-1])
+        return self.p[j-1]*(1-u)+self.p[j]*u,self.s([float(t)])[0]
+
+
+def pose_error(pose,gp,gr):
+    p=np.asarray(pose['xyz'],float); q=Rotation.from_quat(pose['qxyzw'])
+    d=p-gp; forward=gr.apply([1.,0.,0.]); forward[2]=0.; forward/=np.linalg.norm(forward)
+    left=np.array([-forward[1],forward[0],0.])
+    dyaw=(gr.inv()*q).as_euler('xyz')[2]
+    return {'world_dx_m':float(d[0]),'world_dy_m':float(d[1]),'world_dz_m':float(d[2]),
+            'lateral_m':float(d@left),'longitudinal_m':float(d@forward),
+            'xy_m':float(np.linalg.norm(d[:2])),'yaw_deg':float(np.degrees(dyaw))}
+
+
+def summarize(x):
+    x=np.asarray(x,float)
+    if not len(x): return {'n':0,'p50':None,'p95':None,'rmse':None}
+    return {'n':int(len(x)),'p50':float(np.median(x)),'p95':float(np.percentile(x,95)),
+            'rmse':float(np.sqrt(np.mean(x*x)))}
+
+
+def index_records(rows, key):
+    by={}; dups=set()
+    for r in rows:
+        k=str(r.get(key,''))
+        if k in by: dups.add(k)
+        else: by[k]=r
+    return by, sorted(dups)
+
+
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--manifest',type=Path,required=True);ap.add_argument('--mapa',type=Path,required=True);ap.add_argument('--mapb',type=Path,required=True);ap.add_argument('--gt',type=Path,required=True);ap.add_argument('--outdir',type=Path,required=True);ap.add_argument('--bin-m',type=float,default=50.);a=ap.parse_args();a.outdir.mkdir(parents=True,exist_ok=True)
- man={r['label']:r for r in readcsv(a.manifest)};aa={r['label']:r for r in json.loads(a.mapa.read_text())};bb={r['label']:r for r in json.loads(a.mapb.read_text())};g=readcsv(a.gt);tn=np.asarray([int(r['header_ns']) for r in g],np.int64);pos=np.asarray([[float(r[k]) for k in ('x','y','z')] for r in g]);rot=Rotation.from_quat([[float(r[k]) for k in ('qx','qy','qz','qw')] for r in g]);slerp=Slerp(tn.astype(float),rot);dt=np.diff(tn)*1e-9;vel=np.diff(pos,axis=0)/dt[:,None];speed=np.linalg.norm(vel[:,:2],axis=1);course=np.unwrap(np.arctan2(vel[:,1],vel[:,0]));curv=np.diff(course)/(((speed[:-1]+speed[1:])*.5)*((dt[:-1]+dt[1:])*.5));curv_t=(tn[1:-1]+tn[2:])//2
- ds=np.linalg.norm(np.diff(pos[:,:2],axis=0),axis=1);arc=np.r_[0.,np.cumsum(ds)];srows=[]
- for k in sorted(set(aa)&set(bb)&set(man)):
-  x,y=aa[k],bb[k];r=man[k]
-  if not (x.get('converged_flag') and y.get('converged_flag') and x.get('iterations',0)>0 and y.get('iterations',0)>0 and x.get('coverage_fraction',0)>0 and y.get('coverage_fraction',0)>0):continue
-  h=int(r['header_ns']);j=int(np.clip(np.searchsorted(tn,h),1,len(tn)-1));u=(h-tn[j-1])/(tn[j]-tn[j-1]);s=float(arc[j-1]*(1-u)+arc[j]*u);vi=int(np.clip(np.searchsorted(tn,h),1,len(tn)-1))-1;ci=int(np.clip(np.searchsorted(curv_t,h),0,len(curv_t)-1));v=float(speed[vi]);c=float(curv[ci]);e0=x['replay_error'];e1=y['replay_error'];md=x.get('replay_to_recorded_xy_m');srows.append({'label':k,'header_ns':h,'elapsed_s':(h-tn[0])*1e-9,'arc_m':s,'arc_bin':int(s//a.bin_m),'speed_mps':v,'curvature_inv_m':c,'mapA_converged':x.get('converged_flag'),'mapB_converged':y.get('converged_flag'),'mapA_support':x.get('coverage_fraction'),'mapB_support':y.get('coverage_fraction'),'mapA_xy':e0['xy_m'],'mapB_xy':e1['xy_m'],'xy_abs_gain_m':e0['xy_m']-e1['xy_m'],'mapA_lateral':e0['lateral_m'],'mapB_lateral':e1['lateral_m'],'lateral_abs_gain_m':abs(e0['lateral_m'])-abs(e1['lateral_m']),'lateral_signed_gain_m':abs(e0['lateral_m'])-abs(e1['lateral_m']),'mapA_longitudinal':e0['longitudinal_m'],'mapB_longitudinal':e1['longitudinal_m'],'longitudinal_abs_gain_m':abs(e0['longitudinal_m'])-abs(e1['longitudinal_m']),'mapA_yaw_abs_deg':abs(e0['yaw_deg']),'mapB_yaw_abs_deg':abs(e1['yaw_deg']),'yaw_abs_gain_deg':abs(e0['yaw_deg'])-abs(e1['yaw_deg']),'mapA_replay_to_recorded_xy_m':float(md) if md is not None else None,'mapA_iterations':x.get('iterations'),'mapB_iterations':y.get('iterations'),'mapA_score':x.get('score'),'mapB_score':y.get('score')})
- fields=list(srows[0]) if srows else ['label'];
- with (a.outdir/'paired_map_results.csv').open('w',newline='') as f:w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(srows)
- groups=[]
- for name,mask in [('all',np.ones(len(srows),bool)),('speed_lt_15',np.array([z['speed_mps']<15 for z in srows])),('speed_15_25',np.array([15<=z['speed_mps']<25 for z in srows])),('speed_ge_25',np.array([z['speed_mps']>=25 for z in srows])),('curvature_ge_005',np.array([abs(z['curvature_inv_m'])>=.005 for z in srows])),('curvature_lt_005',np.array([abs(z['curvature_inv_m'])<.005 for z in srows]))]:
-  rows=[z for z,m in zip(srows,mask) if m];groups.append({'group':name,'frames':len(rows),'mapA_xy':stats([z['mapA_xy'] for z in rows]),'mapB_xy':stats([z['mapB_xy'] for z in rows]),'xy_abs_gain_m':stats([z['xy_abs_gain_m'] for z in rows]),'mapA_lateral_abs':stats([abs(z['mapA_lateral']) for z in rows]),'mapB_lateral_abs':stats([abs(z['mapB_lateral']) for z in rows]),'lateral_abs_gain_m':stats([z['lateral_abs_gain_m'] for z in rows]),'mapA_yaw_abs_deg':stats([z['mapA_yaw_abs_deg'] for z in rows]),'mapB_yaw_abs_deg':stats([z['mapB_yaw_abs_deg'] for z in rows]),'yaw_abs_gain_deg':stats([z['yaw_abs_gain_deg'] for z in rows]),'xy_improved_frames':sum(z['xy_abs_gain_m']>0 for z in rows),'lateral_improved_frames':sum(z['lateral_abs_gain_m']>0 for z in rows),'xy_ge_5cm_better':sum(z['xy_abs_gain_m']>=.05 for z in rows),'xy_ge_5cm_worse':sum(z['xy_abs_gain_m']<=-.05 for z in rows)})
- with (a.outdir/'stratified_summary.json').open('w') as f:json.dump(groups,f,indent=2);f.write('\n')
- bins=[]
- for b in sorted(set(z['arc_bin'] for z in srows)):
-  r=[z for z in srows if z['arc_bin']==b];bins.append({'arc_bin':b,'arc_center_m':(b+.5)*a.bin_m,'frames':len(r),'mapA_lateral_signed_m':float(np.median([z['mapA_lateral'] for z in r])),'mapB_lateral_signed_m':float(np.median([z['mapB_lateral'] for z in r])),'lateral_abs_gain_p50_m':float(np.median([z['lateral_abs_gain_m'] for z in r])),'xy_abs_gain_p50_m':float(np.median([z['xy_abs_gain_m'] for z in r])),'speed_p50_mps':float(np.median([z['speed_mps'] for z in r])),'curvature_abs_p50_inv_m':float(np.median(np.abs([z['curvature_inv_m'] for z in r])))})
- with (a.outdir/'physical_segment_summary.csv').open('w',newline='') as f:w=csv.DictWriter(f,fieldnames=list(bins[0]) if bins else ['arc_bin']);w.writeheader();w.writerows(bins)
- print(json.dumps({'paired_frames':len(srows),'mapA_mapB_converged_all':sum(bool(z['mapA_converged']) and bool(z['mapB_converged']) for z in srows),'mapA_control_xy_difference_p50_m':stats([z['mapA_replay_to_recorded_xy_m'] for z in srows if z['mapA_replay_to_recorded_xy_m'] is not None]),'groups':groups},indent=2))
-if __name__=='__main__':main()
+    ap=argparse.ArgumentParser(); ap.add_argument('--manifest',type=Path,required=True)
+    ap.add_argument('--mapa',type=Path,required=True); ap.add_argument('--mapb',type=Path,required=True)
+    ap.add_argument('--gt',type=Path,required=True); ap.add_argument('--outdir',type=Path,required=True)
+    ap.add_argument('--bin-m',type=float,default=50.); a=ap.parse_args(); a.outdir.mkdir(parents=True,exist_ok=True)
+    manifest=read_csv(a.manifest); aa_all=json.loads(a.mapa.read_text()); bb_all=json.loads(a.mapb.read_text())
+    # Accept either arm-specific result files or the combined raw-probe file.
+    aa_raw=[r for r in aa_all if r.get('arm')=='MapA'] or aa_all
+    bb_raw=[r for r in bb_all if r.get('arm')=='MapB'] or bb_all
+    aa,dupa=index_records(aa_raw,'label'); bb,dupb=index_records(bb_raw,'label'); mm,dupm=index_records(manifest,'label')
+    gt=GT(read_csv(a.gt)); labels=[str(r.get('label','')) for r in manifest]
+    source_paths=sorted({str(Path(r['source_pcd']).resolve()) for r in manifest if r.get('source_pcd')})
+    source_audit=[]; source_digest={}
+    for p in source_paths:
+        exists=Path(p).is_file(); digest=sha256(p) if exists else None; source_digest[p]=digest
+        source_audit.append({'source_pcd':p,'exists':exists,'sha256':digest})
+    with (a.outdir/'source_identity_audit.csv').open('w',newline='') as f:
+        w=csv.DictWriter(f,fieldnames=['source_pcd','exists','sha256']);w.writeheader();w.writerows(source_audit)
+    rows=[]; paired=[]; outcomes={}
+    for mr in manifest:
+        label=str(mr.get('label','')); x=aa.get(label); y=bb.get(label)
+        reasons=[]
+        if label in dupa or label in dupb or label in dupm: reasons.append('DUPLICATE_LABEL')
+        if x is None: reasons.append('MAPA_RESULT_MISSING')
+        if y is None: reasons.append('MAPB_RESULT_MISSING')
+        if x and int(x.get('header_ns',-1))!=int(mr['header_ns']): reasons.append('MAPA_HEADER_MISMATCH')
+        if y and int(y.get('header_ns',-1))!=int(mr['header_ns']): reasons.append('MAPB_HEADER_MISMATCH')
+        if x and y and (int(x.get('header_ns',-1))!=int(y.get('header_ns',-2))): reasons.append('ARM_HEADER_MISMATCH')
+        if x and y and int(x.get('source_n_input',-1))!=int(y.get('source_n_input',-2)): reasons.append('SOURCE_COUNT_MISMATCH')
+        for arm,z in [('MapA',x),('MapB',y)]:
+            if z:
+                if z.get('status')!='VALID_PROBE': reasons.append(f'{arm}_{z.get("status","UNKNOWN_STATUS")}')
+                if not bool(z.get('converged')): reasons.append(f'{arm}_NOT_CONVERGED')
+                if int(z.get('iterations') or 0)<=0: reasons.append(f'{arm}_ZERO_ITERATIONS')
+                if float(z.get('coverage_fraction') or 0)<=0: reasons.append(f'{arm}_NO_SUPPORT')
+                if not z.get('final_pose'): reasons.append(f'{arm}_NO_FINAL_POSE')
+        if x and y and x.get('seed_pose')!=y.get('seed_pose'): reasons.append('ARM_SEED_POSE_MISMATCH')
+        sp=str(Path(mr['source_pcd']).resolve()) if mr.get('source_pcd') else ''
+        if not source_digest.get(sp): reasons.append('SOURCE_FILE_MISSING')
+        qstatus='QUALIFIED_PAIR' if not reasons else '|'.join(sorted(set(reasons)))
+        row={'label':label,'header_ns':int(mr['header_ns']),'observation_id':mr.get('observation_id'),
+             'source_pcd':sp,'source_sha256':source_digest.get(sp),'seed_header_ns':mr.get('seed_header_ns'),
+             'seed_to_scan_ms':mr.get('seed_to_scan_ms'),'status':qstatus}
+        if x and y and not any(s.endswith('HEADER_MISMATCH') or s=='SOURCE_COUNT_MISMATCH' for s in reasons):
+            try:
+                gp,gr=gt.at(int(mr['header_ns'])); ex=pose_error(x['final_pose'],gp,gr); ey=pose_error(y['final_pose'],gp,gr)
+                for prefix,e in [('mapA',ex),('mapB',ey)]:
+                    for k,v in e.items(): row[f'{prefix}_{k}']=v
+                row['lateral_signed_gain_m']=ex['lateral_m']-ey['lateral_m']
+                row['lateral_abs_gain_m']=abs(ex['lateral_m'])-abs(ey['lateral_m'])
+                row['longitudinal_signed_gain_m']=ex['longitudinal_m']-ey['longitudinal_m']
+                row['longitudinal_abs_gain_m']=abs(ex['longitudinal_m'])-abs(ey['longitudinal_m'])
+                row['xy_abs_gain_m']=ex['xy_m']-ey['xy_m']; row['yaw_abs_gain_deg']=abs(ex['yaw_deg'])-abs(ey['yaw_deg'])
+            except Exception as e: reasons.append('GT_EVALUATION_ERROR:'+str(e)); row['status']='|'.join(sorted(set(reasons)))
+        for arm,z in [('mapA',x),('mapB',y)]:
+            row[f'{arm}_iterations']=z.get('iterations') if z else None
+            row[f'{arm}_coverage_fraction']=z.get('coverage_fraction') if z else None
+            row[f'{arm}_score']=z.get('score') if z else None
+        if row['status']=='QUALIFIED_PAIR': paired.append(row)
+        rows.append(row); outcomes[row['status']]=outcomes.get(row['status'],0)+1
+    with (a.outdir/'all_frames.csv').open('w',newline='') as f:
+        fields=list(dict.fromkeys(k for r in rows for k in r)); w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
+    expected=set(labels); resultA=set(aa); resultB=set(bb)
+    summary={'manifest_rows':len(manifest),'manifest_unique_labels':len(expected),'mapA_result_rows':len(aa_raw),
+      'mapB_result_rows':len(bb_raw),'duplicate_manifest_labels':dupm,'duplicate_mapA_labels':dupa,'duplicate_mapB_labels':dupb,
+      'missing_mapA_labels':sorted(expected-resultA),'extra_mapA_labels':sorted(resultA-expected),
+      'missing_mapB_labels':sorted(expected-resultB),'extra_mapB_labels':sorted(resultB-expected),
+      'unique_header_count':len({str(r.get('header_ns')) for r in manifest}),
+      'unique_observation_id_count':len({str(r.get('observation_id')) for r in manifest}),
+      'per_status_counts':outcomes,'qualified_paired_frames':len(paired),'source_files':len(source_paths),
+      'source_files_missing':sum(not r['exists'] for r in source_audit),'paired_statistics':{
+      'lateral_signed_gain_m':summarize([r['lateral_signed_gain_m'] for r in paired]),
+      'lateral_abs_gain_m':summarize([r['lateral_abs_gain_m'] for r in paired]),
+      'xy_abs_gain_m':summarize([r['xy_abs_gain_m'] for r in paired]),
+      'longitudinal_abs_gain_m':summarize([r['longitudinal_abs_gain_m'] for r in paired]),
+      'yaw_abs_gain_deg':summarize([r['yaw_abs_gain_deg'] for r in paired]),
+      'mapA_lateral_signed':summarize([r['mapA_lateral_m'] for r in paired]),
+      'mapB_lateral_signed':summarize([r['mapB_lateral_m'] for r in paired])}}
+    (a.outdir/'qualification_audit.json').write_text(json.dumps(summary,indent=2)+'\n')
+    print(json.dumps(summary,indent=2))
+    if dupa or dupb or dupm or resultA!=expected or resultB!=expected: raise SystemExit('FA9 identity audit failed; see qualification_audit.json; no missing records were silently dropped')
+
+if __name__=='__main__': main()
