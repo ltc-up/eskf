@@ -1,5 +1,7 @@
 # 高速先验地图定位：自适应匹配研究审查与实验设计
 
+FA9地图几何一致性结果见[FA9报告](FA9_MAP_CONSISTENCY_RESULTS.md)；报告、逐帧Map-A/Map-B反事实和哈希归档位于[外置研究目录](</media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/REPORT.md>)。
+
 日期：2026-12-10。审查基线为本地研究仓库 `39f7d71cf9938e0775e30e512472f6a8a616c648` **加当时未提交工作树**；逐文件 SHA、原始状态和参考版本见 [baseline_manifest.json](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)。本轮没有修改生产源码、原始 bag、默认配置或算法，没有构建配准器、启动节点或正式回放。仅下载原论文/官方源码、读历史报告和结构化数据、复算已有 CSV。
 
 ## 研究判断
