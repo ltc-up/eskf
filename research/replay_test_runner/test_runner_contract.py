@@ -71,6 +71,19 @@ class ReplayRunnerContractTests(unittest.TestCase):
         self.assertEqual(arms[0]["bag_path"], arms[1]["bag_path"])
         self.assertEqual(arms[1]["topics"], arms[2]["topics"])
 
+    def test_fa8_dynamic_shadow_arms_cover_continuous_route(self):
+        configs = [runner.load_config(MODULE.with_name(name)) for name in (
+            "fa8_dynamic_md_lidar.example.yaml", "fa8_dynamic_me_lidar.example.yaml",
+            "fa8_dynamic_md_no_lidar.example.yaml", "fa8_dynamic_me_no_lidar.example.yaml")]
+        self.assertTrue(all(config["single_run_diagnostic"] for config in configs))
+        self.assertTrue(all(config["event_window_after_init_ns"] == 205_000_000_000
+                            for config in configs))
+        self.assertTrue(all(config["domain_base"] == 220 for config in configs))
+        self.assertEqual([config["parameter_overrides"]["research.native_shadow_velocity_mode"]
+                          for config in configs], [1, 2, 1, 2])
+        self.assertEqual([config["parameter_overrides"]["use_lidar_pose"]
+                          for config in configs], [True, True, False, False])
+
     def test_init_smoke_window_is_short_and_bag_publishers_are_reliable(self):
         config = runner.load_config(MODULE.with_name("sim0_regression.example.yaml"))
         self.assertEqual(config["event_window_after_init_ns"], 2_000_000_000)
@@ -130,6 +143,18 @@ class ReplayRunnerContractTests(unittest.TestCase):
             b.write_text("stamp_ns,px,py\n1,0,0\n3,1,0\n")
             traces[1] = runner._load_numeric_trace(b, ["px", "py"])
             self.assertFalse(runner._trace_repeatability(traces, 1e-8)["repeatable"])
+
+    def test_state_trace_uses_header_not_ros_now(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.csv"
+            path.write_text("state_header_ns,ros_now_ns,steady_time_ns,event_cutoff_id,px,py\n"
+                            "100,150,1000,9,1,2\n200,260,2000,10,3,4\n")
+            stamps, values, columns = runner._load_numeric_trace(path)
+            self.assertEqual(stamps, ["100", "200"])
+            self.assertEqual(columns, ["event_cutoff_id", "px", "py"])
+            self.assertEqual(values[0], [9.0, 1.0, 2.0])
+            trace = runner._trace_repeatability([(stamps, values, columns)], 1e-6)
+            self.assertTrue(trace["repeatable"])
 
     def test_preflight_failure_writes_not_run_report(self):
         with tempfile.TemporaryDirectory() as directory:

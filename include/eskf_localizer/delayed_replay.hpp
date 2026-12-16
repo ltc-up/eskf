@@ -131,6 +131,9 @@ public:
   /** @brief Return the newest state after all committed events. */
   Estimate current() const;
 
+  /** ID of the newest event represented by current(), or zero at the base. */
+  uint64_t currentEventId() const { return events_.empty() ? 0 : events_.back().id; }
+
   /** @brief Return the IMU sample committed with the newest retained snapshot. */
   ImuSample currentImu() const;
 

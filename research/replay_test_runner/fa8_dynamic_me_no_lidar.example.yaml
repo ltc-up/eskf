@@ -1,0 +1,11 @@
+extends: sim0_regression.example.yaml
+event_window_after_init_ns: 205000000000
+single_run_diagnostic: true
+domain_base: 220
+parameter_overrides:
+  use_lidar_pose: false
+  research.primary_velocity_mode: 0
+  research.native_shadow_velocity_mode: 2
+  research.native_shadow_trace_period_ms: 100
+  research.native_shadow_trace_every_mismatch: false
+  research.native_shadow_expected_divergence: true

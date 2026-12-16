@@ -13,6 +13,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -572,10 +573,17 @@ class ReplayCoordinator:
             qos_report: dict[str, Any]) -> dict[str, Any]:
         timeout = float(self.config.get("discovery_timeout_s", 60))
         self.spin_until(lambda: "/rosbag2_player" in self._names(), timeout, "rosbag2 player node")
-        publishers = self._endpoints(self.config.get("clock_topic", "/clock"), publisher=True)
+        clock_topic = self.config.get("clock_topic", "/clock")
+        self.spin_until(lambda: len(self._endpoints(clock_topic, publisher=True)) == 1,
+                        timeout, "unique rosbag2 /clock publisher discovery")
+        publishers = self._endpoints(clock_topic, publisher=True)
         if len(publishers) != 1 or publishers[0].node_name != "rosbag2_player":
             raise RuntimeError(f"expected unique player /clock source, observed {[p.node_name for p in publishers]}")
-        init_publishers = [ep for ep in self._endpoints(self.config["initialization"]["topic"], publisher=True)
+        init_topic = self.config["initialization"]["topic"]
+        self.spin_until(lambda: any(ep.node_name == "rosbag2_player" for ep in
+                                    self._endpoints(init_topic, publisher=True)),
+                        timeout, "rosbag2 initialization publisher discovery")
+        init_publishers = [ep for ep in self._endpoints(init_topic, publisher=True)
                            if ep.node_name == "rosbag2_player"]
         if len(init_publishers) != 1:
             raise RuntimeError("bag player did not create exactly one initialization publisher")
@@ -585,6 +593,10 @@ class ReplayCoordinator:
             raise RuntimeError("bag initialization publisher QoS is not reliable/transient-local")
         sensor_publisher_qos = {}
         for topic in _qos_checked_topics(self.config):
+            self.spin_until(lambda topic=topic: any(ep.node_name == "rosbag2_player" and
+                                                    ep.node_namespace == "/" for ep in
+                                                    self._endpoints(topic, publisher=True)),
+                            timeout, f"rosbag2 publisher discovery for {topic}")
             publishers = [ep for ep in self._endpoints(topic, publisher=True)
                           if ep.node_name == "rosbag2_player" and ep.node_namespace == "/"]
             if len(publishers) != 1:
@@ -729,17 +741,23 @@ def _load_final_vector(path: Path, columns: list[str]) -> list[float]:
     return result
 
 
-def _load_numeric_trace(path: Path, columns: list[str]) -> tuple[list[str], list[list[float]]]:
+def _load_numeric_trace(path: Path, columns: list[str] | None = None) -> tuple[list[str], list[list[float]], list[str]]:
     if not path.is_file():
         raise RuntimeError(f"result trace missing: {path}")
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
-        if not reader.fieldnames or not set(columns).issubset(reader.fieldnames):
-            raise RuntimeError(f"result trace lacks required columns {columns}: {reader.fieldnames}")
-        time_column = "stamp_ns" if "stamp_ns" in reader.fieldnames else "timestamp_ns"
+        if not reader.fieldnames:
+            raise RuntimeError(f"result trace has no header: {path}")
+        time_column = ("state_header_ns" if "state_header_ns" in reader.fieldnames else
+                       "stamp_ns" if "stamp_ns" in reader.fieldnames else "timestamp_ns")
         if time_column not in reader.fieldnames:
             raise RuntimeError(f"result trace has no timestamp column: {path}")
         rows = list(reader)
+        if columns is None:
+            metadata = {time_column, "ros_now_ns", "steady_time_ns"}
+            columns = [name for name in reader.fieldnames if name not in metadata]
+        if not set(columns).issubset(reader.fieldnames):
+            raise RuntimeError(f"result trace lacks required columns {columns}: {reader.fieldnames}")
     if not rows:
         raise RuntimeError(f"result trace is empty: {path}")
     stamps = [row[time_column] for row in rows]
@@ -751,24 +769,64 @@ def _load_numeric_trace(path: Path, columns: list[str]) -> tuple[list[str], list
         numeric.append(values)
     if any(int(b) <= int(a) for a, b in zip(stamps, stamps[1:])):
         raise RuntimeError(f"result trace timestamps are not strictly increasing: {path}")
-    return stamps, numeric
+    return stamps, numeric, list(columns)
 
 
-def _trace_repeatability(traces: list[tuple[list[str], list[list[float]]]],
+def _trace_repeatability(traces: list[tuple[list[str], list[list[float]], list[str]]],
                          tolerance: float) -> dict[str, Any]:
-    reference_stamps, reference_values = traces[0]
-    row_counts = [len(stamps) for stamps, _ in traces]
-    if any(stamps != reference_stamps for stamps, _ in traces[1:]):
+    reference_stamps, reference_values, columns = traces[0]
+    row_counts = [len(stamps) for stamps, _, _ in traces]
+    if any(stamps != reference_stamps for stamps, _, _ in traces[1:]):
         return {"repeatable": False, "reason": "state trace timestamps differ",
                 "row_counts": row_counts, "max_state_delta": None}
-    max_delta = max((abs(value - reference_values[row][column])
-                     for _, values in traces[1:]
-                     for row, vector in enumerate(values)
-                     for column, value in enumerate(vector)), default=0.0)
+    if any(names != columns for _, _, names in traces[1:]):
+        return {"repeatable": False, "reason": "state trace columns differ",
+                "row_counts": row_counts, "max_state_delta": None}
+    max_delta, max_location = 0.0, None
+    first_divergence = None
+    for run_index, (_, values, _) in enumerate(traces[1:], start=2):
+        for row, vector in enumerate(values):
+            for column, value in enumerate(vector):
+                delta = abs(value - reference_values[row][column])
+                if delta > tolerance and first_divergence is None:
+                    first_divergence = {"run_index": run_index, "row": row,
+                                        "state_header_ns": reference_stamps[row],
+                                        "column": columns[column], "delta": delta}
+                if delta > max_delta:
+                    max_delta = delta
+                    max_location = {"run_index": run_index, "row": row,
+                                    "state_header_ns": reference_stamps[row],
+                                    "column": columns[column], "delta": delta}
+    groups = {"position": ("px", "py", "pz"), "velocity": ("vx", "vy", "vz"),
+              "attitude_components": ("qx", "qy", "qz", "qw"),
+              "gyro_bias": ("bgx", "bgy", "bgz"), "accel_bias": ("bax", "bay", "baz"),
+              "covariance_P": ()}
+    group_max = {}
+    for group, names in groups.items():
+        indices = [columns.index(name) for name in names if name in columns]
+        if group == "covariance_P": indices = [i for i, name in enumerate(columns) if name.startswith("P")]
+        group_max[group] = max((abs(values[row][i] - reference_values[row][i])
+                                for _, values, _ in traces[1:] for row in range(len(values))
+                                for i in indices), default=0.0)
+    q_names = ("qx", "qy", "qz", "qw")
+    if all(name in columns for name in q_names):
+        qi = [columns.index(name) for name in q_names]
+        attitude_max = 0.0
+        for _, values, _ in traces[1:]:
+            for row, vector in enumerate(values):
+                qa = vector[qi[0]:qi[-1] + 1]
+                qb = reference_values[row][qi[0]:qi[-1] + 1]
+                na = math.sqrt(sum(v * v for v in qa))
+                nb = math.sqrt(sum(v * v for v in qb))
+                dot = abs(sum(a * b for a, b in zip(qa, qb)) / max(na * nb, 1e-300))
+                attitude_max = max(attitude_max, 2.0 * math.acos(max(-1.0, min(1.0, dot))))
+        group_max["SO3_geodesic_rad"] = attitude_max
     return {"repeatable": max_delta <= tolerance,
             "reason": None if max_delta <= tolerance else "state trajectory differs beyond tolerance",
             "row_counts": row_counts, "max_state_delta": max_delta,
-            "timestamp_count": len(reference_stamps), "trace_tolerance": tolerance}
+            "max_delta_location": max_location, "first_divergence": first_divergence,
+            "group_max_delta": group_max, "timestamp_count": len(reference_stamps),
+            "trace_tolerance": tolerance}
 
 
 def _run_once(config: dict[str, Any], output: Path, run_index: int,
@@ -879,9 +937,10 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                                   "complete_short_window_replay": {"status": "NOT_RUN"},
                                   "multi_run_repeatability": {"status": "NOT_RUN"}}}
     try:
-        if runs < 3:
-            raise RuntimeError("replay qualification requires at least three independent runs")
         config = load_config(config_path)
+        single_run_diagnostic = runs == 1 and bool(config.get("single_run_diagnostic", False))
+        if runs < 3 and not single_run_diagnostic:
+            raise RuntimeError("replay qualification requires at least three independent runs")
         source_audit = _read_bag(config)
         report["source_input_audit"] = {key: value for key, value in source_audit.items() if key != "rows"}
         derived_config, prep_manifest = _prepare_barrier_bag(config, output)
@@ -924,16 +983,16 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
             rel = config["result_file"].replace("${run_dir}/", "")
             trace = output / f"run_{index:02d}" / rel
             vectors.append(_load_final_vector(trace, columns))
-            stamps, trajectory = _load_numeric_trace(trace, columns)
-            trajectory_data.append((stamps, trajectory))
+            stamps, trajectory, trace_columns = _load_numeric_trace(trace)
+            trajectory_data.append((stamps, trajectory, trace_columns))
             trace_rows = len(stamps)
             traces.append({"path": str(trace), "sha256": sha256(trace), "rows": trace_rows,
                            "complete": trace_rows > 0})
         report["phase"] = "three_run_repeatability"
         tolerance = float(config.get("repeatability_tolerance", 1e-8))
         reference = vectors[0]
-        max_delta = max(abs(value - reference[i]) for vector in vectors[1:]
-                        for i, value in enumerate(vector))
+        max_delta = max((abs(value - reference[i]) for vector in vectors[1:]
+                         for i, value in enumerate(vector)), default=0.0)
         event_order = [item["event_order"] for item in results]
         receive_counts = [item["final_receive_counts"] for item in results]
         init_headers = [item["init"]["header_ns"] for item in results]
@@ -961,13 +1020,13 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                 "runs_completed": len(results), "runs_requested": runs,
                 "input_counts_match": all(counts == audit["total_counts"] for counts in receive_counts)},
             "multi_run_repeatability": {
-                "status": "PASS" if repeatable else "NOT_RUN",
+                "status": "NOT_RUN" if single_run_diagnostic else "PASS" if repeatable else "NOT_RUN",
                 "max_final_vector_delta": max_delta, "trajectory": trajectory_check,
                 "initialization_headers_identical": len(set(init_headers)) == 1,
                 "initialization_payloads_identical": len(set(init_hashes)) == 1,
                 "per_run_input_counts_identical": all(counts == audit["total_counts"]
                                                         for counts in receive_counts)}}
-        report.update({"status": "PASS" if repeatable else "NOT_RUN",
+        report.update({"status": "DIAGNOSTIC_ONLY" if single_run_diagnostic else "PASS" if repeatable else "NOT_RUN",
                        "init_header_ns": init_headers, "init_payload_sha256": init_hashes,
                        "event_order_by_run": event_order, "final_receive_counts_by_run": receive_counts,
                        "native_init_logs": [item["native_init_log"] for item in results],
@@ -976,7 +1035,7 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                        "trajectory_repeatability": trajectory_check,
                        "repeatability_tolerance": tolerance, "repeatable": repeatable,
                        "input_bag_sha256": audit["bag_sha256"]})
-        if not repeatable:
+        if not repeatable and not single_run_diagnostic:
             raise RuntimeError("three-run initialization, delivery, event order, trace, or final vector differs")
         return report
     except Exception as exc:

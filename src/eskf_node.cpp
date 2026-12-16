@@ -62,11 +62,17 @@ EskfNode::~EskfNode()
                               std::ios::out | std::ios::trunc);
   if (!qualification) return;
   qualification << "{\n  \"status\": \""
-      << (shadow_gain_mode_ != 0 ? "ABLATION" :
-          (shadow_mismatch_count_ == 0 && shadow_comparison_count_ > 0 ? "PASS" : "FAIL"))
+      << (shadow_expected_divergence_ ?
+          (shadow_event_mismatch_count_ == 0 && shadow_comparison_count_ > 0 ?
+              "DIAGNOSTIC_DIVERGENCE" : "FAIL") :
+          (shadow_gain_mode_ != 0 ? "ABLATION" :
+           (shadow_mismatch_count_ == 0 && shadow_comparison_count_ > 0 ? "PASS" : "FAIL")))
       << "\",\n  \"shadow_gain_mode\": " << shadow_gain_mode_
       << ",\n  \"comparisons\": " << shadow_comparison_count_
       << ",\n  \"mismatches\": " << shadow_mismatch_count_
+      << ",\n  \"state_mismatches\": " << shadow_state_mismatch_count_
+      << ",\n  \"event_identity_mismatches\": " << shadow_event_mismatch_count_
+      << ",\n  \"expected_divergence\": " << (shadow_expected_divergence_ ? "true" : "false")
       << ",\n  \"first_mismatch\": \"" << shadow_first_mismatch_ << "\"\n}\n";
 }
 
@@ -86,6 +92,9 @@ void EskfNode::declareParameters()
   declare_parameter("research.native_shadow_path", std::string(""));
   declare_parameter("research.native_shadow_kistler_gain_mode", 0);
   declare_parameter("research.native_shadow_velocity_mode", 0);
+  declare_parameter("research.native_shadow_trace_period_ms", 1000);
+  declare_parameter("research.native_shadow_trace_every_mismatch", true);
+  declare_parameter("research.native_shadow_expected_divergence", false);
   declare_parameter("research.primary_velocity_mode", 0);
   declare_parameter("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_parameter("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
@@ -519,7 +528,7 @@ void EskfNode::configureCore()
   if (!state_trace_path.empty()) {
     state_trace_file_.open(state_trace_path, std::ios::out | std::ios::trunc);
     if (!state_trace_file_) throw std::runtime_error("cannot open research.state_trace_path");
-    state_trace_file_ << "stamp_ns,px,py,pz,vx,vy,vz,qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz";
+    state_trace_file_ << "state_header_ns,ros_now_ns,steady_time_ns,event_cutoff_id,px,py,pz,vx,vy,vz,qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz";
     for (int i = 0; i < 15; ++i)
       for (int j = 0; j < 15; ++j) state_trace_file_ << ",P" << i << '_' << j;
     state_trace_file_ << '\n';
@@ -558,6 +567,12 @@ void EskfNode::configureCore()
   }
   shadow_trace_path_ = get_parameter("research.native_shadow_path").as_string();
   shadow_gain_mode_ = get_parameter("research.native_shadow_kistler_gain_mode").as_int();
+  shadow_expected_divergence_ = get_parameter("research.native_shadow_expected_divergence").as_bool();
+  const int shadow_trace_period_ms = get_parameter("research.native_shadow_trace_period_ms").as_int();
+  shadow_trace_every_mismatch_ = get_parameter("research.native_shadow_trace_every_mismatch").as_bool();
+  if (shadow_trace_period_ms <= 0)
+    throw std::runtime_error("research.native_shadow_trace_period_ms must be positive");
+  shadow_trace_period_ns_ = static_cast<int64_t>(shadow_trace_period_ms) * 1'000'000LL;
   const int shadow_velocity_mode = get_parameter("research.native_shadow_velocity_mode").as_int();
   if (shadow_gain_mode_ < 0 || shadow_gain_mode_ > 3)
     throw std::runtime_error("research.native_shadow_kistler_gain_mode must be 0..3");
@@ -1403,7 +1418,8 @@ void EskfNode::compareShadowState(const std::string& source, uint64_t event_id,
       attitude_error <= 1e-6 && bias_error <= 1e-6 && p_fro <= 1e-6;
   ++shadow_comparison_count_;
   if (!state_match && shadow_gain_mode_ == 0) {
-    ++shadow_mismatch_count_;
+    ++shadow_state_mismatch_count_;
+    if (!shadow_expected_divergence_) ++shadow_mismatch_count_;
     if (shadow_first_mismatch_.empty()) {
       std::ostringstream first;
       first << source << ":" << event_id << "@" << n0.x.stamp_ns
@@ -1413,11 +1429,10 @@ void EskfNode::compareShadowState(const std::string& source, uint64_t event_id,
     }
   }
   // Full P snapshots are expensive. Compare every submission in memory, but
-  // persist one checkpoint per simulated second (and every mismatch).
-  constexpr int64_t kShadowTracePeriodNs = 1000000000LL;
+  // persist on a configurable simulated-time cadence and optionally on mismatch.
   const bool checkpoint_due = shadow_last_trace_stamp_ns_ == std::numeric_limits<int64_t>::min() ||
-      std::llabs(n0.x.stamp_ns - shadow_last_trace_stamp_ns_) >= kShadowTracePeriodNs;
-  if (!checkpoint_due && (state_match || shadow_gain_mode_ != 0)) return;
+      std::llabs(n0.x.stamp_ns - shadow_last_trace_stamp_ns_) >= shadow_trace_period_ns_;
+  if (!checkpoint_due && (!shadow_trace_every_mismatch_ || state_match || shadow_gain_mode_ != 0)) return;
   shadow_last_trace_stamp_ns_ = n0.x.stamp_ns;
   shadow_trace_file_ << std::setprecision(17) << source << ',' << event_id << ','
       << (accepted ? 1 : 0) << ',' << reason << ',' << n0.x.stamp_ns << ','
@@ -1447,7 +1462,7 @@ void EskfNode::compareShadowSubmissions(const std::string& source,
 {
   if (!shadow_estimator_) return;
   bool outcomes_match = primary.size() == shadow.size();
-  const bool enforce_equivalence = shadow_gain_mode_ == 0;
+  const bool enforce_equivalence = shadow_gain_mode_ == 0 && !shadow_expected_divergence_;
   const size_t count = std::min(primary.size(), shadow.size());
   for (size_t i = 0; i < count; ++i) {
     if (enforce_equivalence)
@@ -1524,6 +1539,7 @@ void EskfNode::compareShadowSubmissions(const std::string& source,
     compareShadowState(source, 0, primary[i].accepted, primary[i].deferred_reason);
   }
   if (!outcomes_match) {
+    ++shadow_event_mismatch_count_;
     ++shadow_mismatch_count_;
     if (shadow_first_mismatch_.empty()) shadow_first_mismatch_ = source + ":event outcome mismatch";
   }
@@ -2263,19 +2279,25 @@ void EskfNode::publishStatus()
                                        activation_wait_reason_);
     if (state_trace_file_ && estimator_->initialized() &&
         (last_state_trace_ns_ == 0 || now_ns - last_state_trace_ns_ >= 100'000'000)) {
-      last_state_trace_ns_ = now_ns;
       const Estimate e = estimator_->current();
-      const Eigen::Quaterniond q(e.x.R);
-      state_trace_file_ << now_ns
-                        << ',' << e.x.p.x() << ',' << e.x.p.y() << ',' << e.x.p.z()
-                        << ',' << e.x.v.x() << ',' << e.x.v.y() << ',' << e.x.v.z()
-                        << ',' << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w()
-                        << ',' << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z()
-                        << ',' << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z();
-      for (int i = 0; i < 15; ++i)
-        for (int j = 0; j < 15; ++j) state_trace_file_ << ',' << e.P(i, j);
-      state_trace_file_ << '\n';
-      state_trace_file_.flush();
+      if (e.x.stamp_ns > last_state_trace_header_ns_) {
+        last_state_trace_ns_ = now_ns;
+        last_state_trace_header_ns_ = e.x.stamp_ns;
+        const Eigen::Quaterniond q(e.x.R);
+        const auto steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            steady_now.time_since_epoch()).count();
+        state_trace_file_ << e.x.stamp_ns << ',' << now_ns << ',' << steady_ns << ','
+                          << estimator_->currentEventId()
+                          << ',' << e.x.p.x() << ',' << e.x.p.y() << ',' << e.x.p.z()
+                          << ',' << e.x.v.x() << ',' << e.x.v.y() << ',' << e.x.v.z()
+                          << ',' << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w()
+                          << ',' << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z()
+                          << ',' << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z();
+        for (int i = 0; i < 15; ++i)
+          for (int j = 0; j < 15; ++j) state_trace_file_ << ',' << e.P(i, j);
+        state_trace_file_ << '\n';
+        state_trace_file_.flush();
+      }
     }
     report.lidar_policy_phase=lidar_preserve_invalid_ ?
         LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns)) : "LEGACY";

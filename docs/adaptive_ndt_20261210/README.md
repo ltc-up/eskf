@@ -132,3 +132,7 @@ See [FA7 spatial bias, complementarity and motion model results](FA7_SPATIAL_BIA
 ## FA7-R
 
 See [FA7-R results](FA7R_RESULTS.md).
+
+## FA8-R
+
+See [FA8-R dynamic velocity ablation and static LiDAR attribution](FA8R_RESULTS.md).

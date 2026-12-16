@@ -46,6 +46,7 @@ public:
     return replay_.lidarPhaseAt(now_ns);
   }
   Estimate current() const { return replay_.current(); }
+  uint64_t currentEventId() const { return replay_.currentEventId(); }
   ImuSample currentImu() const { return replay_.currentImu(); }
   bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }
   bool outputAt(int64_t stamp_ns, Estimate& out, ImuSample* held = nullptr) const {

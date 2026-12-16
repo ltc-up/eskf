@@ -189,9 +189,14 @@ private:
   std::string shadow_trace_path_;
   uint64_t shadow_comparison_count_ = 0;
   uint64_t shadow_mismatch_count_ = 0;
+  uint64_t shadow_state_mismatch_count_ = 0;
+  uint64_t shadow_event_mismatch_count_ = 0;
   int shadow_gain_mode_ = 0;
+  bool shadow_expected_divergence_{false};
   std::string shadow_first_mismatch_;
   int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
+  int64_t shadow_trace_period_ns_{1000000000LL};
+  bool shadow_trace_every_mismatch_{true};
   std::unique_ptr<OutputPredictor> output_predictor_;
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
@@ -213,6 +218,7 @@ private:
   std::ofstream seed_trace_file_;
   std::uint64_t seed_trace_sequence_ = 0;
   int64_t last_state_trace_ns_ = 0;
+  int64_t last_state_trace_header_ns_ = 0;
   // I10-P3 fixed-input diagnostic only; disabled in every production configuration.
   std::string static_lidar_ablation_ = "off";
   int64_t static_lidar_start_ns_ = 0;

@@ -50,7 +50,9 @@ def evaluate_trace(trace_path: Path, parameter_path: Path, gt_stamps: np.ndarray
     rows = read_csv(trace_path)
     if not rows:
         raise RuntimeError(f"empty estimator trace: {trace_path}")
-    stamps = np.asarray([int(row["stamp_ns"]) for row in rows], dtype=np.int64)
+    if "state_header_ns" not in rows[0]:
+        raise RuntimeError("state trace lacks state_header_ns; ROS now is not a valid substitute")
+    stamps = np.asarray([int(row["state_header_ns"]) for row in rows], dtype=np.int64)
     if np.any(np.diff(stamps) <= 0):
         raise RuntimeError(f"state trace Header timestamps are not strictly increasing: {trace_path}")
     if stamps[0] < gt_stamps[0] or stamps[-1] > gt_stamps[-1]:
@@ -86,6 +88,10 @@ def evaluate_trace(trace_path: Path, parameter_path: Path, gt_stamps: np.ndarray
             "arm": arm, "run_index": run_index, "qualification_status": qualification,
             "lidar_enabled": lidar_enabled, "init_header_ns": init_header_ns,
             "state_header_ns": int(stamps[i]), "elapsed_from_init_s": (int(stamps[i]) - init_header_ns) * 1e-9,
+            "ros_now_ns": int(row["ros_now_ns"]),
+            "ros_now_minus_state_header_ns": int(row["ros_now_ns"]) - int(stamps[i]),
+            "steady_time_ns": int(row["steady_time_ns"]),
+            "event_cutoff_id": int(row["event_cutoff_id"]),
             "base_x_m": float(position_base[i, 0]), "base_y_m": float(position_base[i, 1]),
             "base_z_m": float(position_base[i, 2]),
             "gt_x_m": float(gt_position[i, 0]), "gt_y_m": float(gt_position[i, 1]),
@@ -148,6 +154,9 @@ def main() -> int:
                         "qualification_status": report["status"], "requested_horizon_s": horizon,
                         "selected_header_ns": selected["state_header_ns"],
                         "selected_elapsed_s": selected["elapsed_from_init_s"],
+                        "requested_horizon_error_s": selected["elapsed_from_init_s"] - horizon,
+                        "ros_now_minus_state_header_ns": selected["ros_now_minus_state_header_ns"],
+                        "event_cutoff_id": selected["event_cutoff_id"],
                         "signed_lateral_error_cm": selected["signed_lateral_error_m"] * 100,
                         "signed_longitudinal_error_cm": selected["signed_longitudinal_error_m"] * 100,
                         "xy_error_cm": selected["xy_error_m"] * 100,
