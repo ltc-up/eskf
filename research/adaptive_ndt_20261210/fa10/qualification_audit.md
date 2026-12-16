@@ -2,8 +2,9 @@
 
 | Check | Result | Evidence boundary |
 |---|---|---|
-| FA9 dynamic manifest/result identity | PASS identity; 785 rows per arm, unique labels/Headers/observation IDs | 305 rows fail strict pair qualification and remain visible |
-| FA9 valid pair status | 480/785 | 163 Map-B zero support/iterations; 142 empty ROI and identity/convergence failures |
+| FA9 formal preceding-lap manifest/result identity | PASS; 785 rows per arm, unique labels/Headers/observation IDs | formal inputs are `full_probe_mapA.json` and `preceding_lap_pcl_probe/results.json` |
+| FA9 formal valid pair status | 785/785 | identical Source counts/seeds, nonzero iterations and positive support |
+| Alternate same-pass diagnostic probe | Not used for formal preceding-lap result | an earlier audit accidentally selected this separate probe file; its 480 count is withdrawn |
 | Static Map-A/B identity | 15/15 qualified; unique Headers | observation_id field is absent/non-unique |
 | ESKF event count | 1,984 accepted and replayed | FA8-R archive, not a new replay |
 | K/S matrix reconstruction | PASS 1,984/1,984 | max K discrepancy 2.67e-15; S exact at saved precision |

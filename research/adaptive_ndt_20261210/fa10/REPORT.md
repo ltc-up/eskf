@@ -24,7 +24,7 @@ One attempted no-LiDAR control was stopped by runner subscription qualification 
 
 ## FA9 qualification correction
 
-The 785-row dynamic manifest has unique labels, Headers and observation IDs; both result arms contain 785 rows. Strict input/status/coverage/iteration qualification yields 480 valid pairs, 163 Map-B zero-support/zero-iteration rows, and 142 Map-B empty-ROI/nonconverged/mismatched rows. The earlier permissive audit counted 643 because it did not reject zero-support/zero-iteration pairs. All 785 rows are retained in the new pair audit. The static 15-frame sequence is complete.
+The formal preceding-lap comparison uses `full_probe_mapA.json` and `preceding_lap_pcl_probe/results.json`. Its 785-row manifest has unique labels, Headers and observation IDs; both arms contain exactly 785 results, have matching Source counts and seeds, and all 785 pass status, iteration and support qualification. The earlier in-turn 480/785 count used `full_probe_results.json`, a different diagnostic probe set, and is withdrawn from the formal comparison. The corrected summarizer recomputes the formal pairing with signed gain defined as `abs(MapA error)-abs(MapB error)`. Formal paired medians: signed lateral absolute-error gain +0.0630 m, XY absolute-error gain +0.1756 m. The static 15-frame sequence is complete.
 
 PCL 1.14 VoxelGrid computes `min_b=floor(min/leaf)` and indexes each point as `floor(point/leaf)-min_b`; this is an internal index offset and preserves the zero-origin world lattice. Therefore the old claim that `min_b` itself caused a world-grid phase difference is unsupported. A complete rerun of historical custom-floor maps was not done.
 

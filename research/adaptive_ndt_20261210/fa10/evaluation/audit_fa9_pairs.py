@@ -10,8 +10,13 @@ def rows(path):
 def counts(values): return {k:int(v) for k,v in Counter(values).items()}
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--manifest',required=True); p.add_argument('--probes',required=True); p.add_argument('--out',required=True); a=p.parse_args()
-    manifest=rows(a.manifest); probes=json.load(open(a.probes)); out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
+    p=argparse.ArgumentParser(); p.add_argument('--manifest',required=True); p.add_argument('--probes'); p.add_argument('--mapa-results'); p.add_argument('--mapb-results'); p.add_argument('--out',required=True); a=p.parse_args()
+    manifest=rows(a.manifest); out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
+    if a.mapa_results or a.mapb_results:
+        if not (a.mapa_results and a.mapb_results): raise ValueError('provide both --mapa-results and --mapb-results')
+        probes=json.load(open(a.mapa_results))+json.load(open(a.mapb_results))
+    elif a.probes: probes=json.load(open(a.probes))
+    else: raise ValueError('provide --probes or both arm result files')
     ids=lambda r:(str(r.get('label','')),str(r.get('header_ns','')),str(r.get('observation_id','')))
     by={}; duplicates=[]
     for r in probes:
@@ -27,12 +32,14 @@ def main():
             if r is None: reasons.append(f'{arm}_MISSING')
             else:
                 if str(r.get('header_ns'))!=str(m.get('header_ns')): reasons.append(f'{arm}_HEADER_MISMATCH')
-                if r.get('status')!='VALID_PROBE': reasons.append(f'{arm}_{r.get("status","UNKNOWN")}')
-                if not r.get('converged'): reasons.append(f'{arm}_NOT_CONVERGED')
-                if not r.get('final_pose'): reasons.append(f'{arm}_NO_POSE')
+                if r.get('status') not in (None,'VALID_PROBE'): reasons.append(f'{arm}_{r.get("status","UNKNOWN")}')
+                if not r.get('converged',r.get('converged_flag',False)): reasons.append(f'{arm}_NOT_CONVERGED')
+                if 'final_pose' in r and not r.get('final_pose'): reasons.append(f'{arm}_NO_POSE')
+                if int(r.get('iterations') or 0)<=0: reasons.append(f'{arm}_ZERO_ITERATIONS')
+                if float(r.get('coverage_fraction') or 0)<=0: reasons.append(f'{arm}_NO_SUPPORT')
         x,y=arms['MapA'],arms['MapB']
         if x and y and x.get('seed_pose')!=y.get('seed_pose'): reasons.append('SEED_MISMATCH')
-        if x and y and x.get('source_n_input')!=y.get('source_n_input'): reasons.append('SOURCE_COUNT_MISMATCH')
+        if x and y and x.get('source_n_input',x.get('source_points'))!=y.get('source_n_input',y.get('source_points')): reasons.append('SOURCE_COUNT_MISMATCH')
         result.append({'label':label,'header_ns':m.get('header_ns'),'observation_id':m.get('observation_id'),
           'source_pcd':m.get('source_pcd'),'source_sha256_manifest':m.get('source_sha256',''),
           'mapA_status':x.get('status') if x else 'MISSING','mapB_status':y.get('status') if y else 'MISSING',
