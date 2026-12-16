@@ -4,6 +4,10 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## Phase FA8: fixed-map cross-lap bias predictability (2026-12-16)
+
+FA8 rechecks the full SIM-1 scan-header NDT archive and raw innovation identity, audits repeated-route statistics with physical-bin/lap weighting, random-location controls, and block bootstrap, and runs leave-one-lap prediction. A ground-truth-arc lookup predicts same-route error strongly, but remains a supervised route-bias upper bound; it neither identifies a map cause nor provides a deployable correction. Same-origin raw-map/0.8 m ROI plane comparisons have low valid surface coverage. Fitness and score are duplicate fields, and full-run direction curvature/correspondence support is unavailable, so no calibrated uncertainty or map candidate is promoted. The initial FA8 same-event Kistler `vy` ablation attempt failed replay startup qualification and remains excluded. A corrected unified runner later qualified three independent 5 s warmup + 2 s post-init SIM-0 replays, and continued the 10 s FA8 arms. The no-LiDAR M-C and M-E arms passed; M-D remains `NOT_RUN` for the frozen trajectory repeatability gate. This nearly stationary startup window does not test physical bends. See [FA8 report](adaptive_ndt_20261210/FA8_SPATIAL_BIAS_RESULTS.md), [runner repair](adaptive_ndt_20261210/FA8_REPLAY_RUNNER_REPAIR.md), [FA8 source](../research/adaptive_ndt_20261210/fa8/README.md), and [external archive](/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/REPORT.md).
+
 ## FA6-R: continuous geometry implementation audit (2026-12-15)
 
 The direction proxy now uses the correspondences that actually win the G0/G1

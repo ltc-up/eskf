@@ -28,6 +28,45 @@ These rules apply to every research phase in this repository.
 
 ## Bag replay and map identity
 
+- All offline experiments involving `/initialpose3d`, NDT initialization, or ESKF
+  initialization MUST use `research/replay_test_runner/replay_test_runner.py`.
+  Experiment-specific scripts may provide only the input bag, parameter/config
+  file, initialization event selection, and output directory; they must not
+  reimplement playback timing or initialization delivery.
+- Never publish `/initialpose3d` with `ros2 topic pub`, inject an initialization
+  message from a one-off helper, add fixed sleeps as readiness gates, or change
+  playback rate interactively to make initialization pass. Historical scripts
+  that do so are archival evidence only and are not valid replay entry points.
+- Keep MCAP record time, each message's Header time, and ROS `/clock` time as
+  separate values in preflight and run reports. Do not rewrite Headers, fabricate
+  current timestamps, relax production freshness limits, or disable
+  `use_sim_time` to bypass initialization checks. A derived bag is allowed only
+  when created by a documented deterministic preparation step; retain the source
+  bag read-only and record source hashes, payload/header preservation, and the
+  exact record-time transformation.
+- Before playback, the unified runner must verify node discovery, expected
+  subscriptions and QoS compatibility, use of simulated time, absence of a
+  competing `/clock` publisher, and a single controlled clock source. It must
+  hold playback at the initialization boundary, verify the required sensor
+  history and time ordering, then confirm native ESKF initialization through
+  the state/diagnostic output and the native `ESKF_INITIALIZED` event before
+  resuming continuous playback. Message publication, DDS delivery, and
+  `ros2 topic echo` output alone do not qualify as acceptance.
+- Any failed preflight, discovery, QoS, time, initialization, or completeness
+  gate stops that run immediately and records `NOT RUN` with the concrete reason.
+  Do not bypass production state-machine behavior or treat partial output as a
+  completed replay.
+- Every initialization replay must declare both a pre-initialization warmup
+  duration and a post-initialization duration. Copy and play only this interval,
+  including its necessary original `/clock` ticks. Check per-topic minimum
+  history counts and Header freshness in the selected warmup. A short-window
+  failure must remain `NOT RUN`; never fall back to the remainder of the source
+  bag to make an initialization test pass.
+- The runner's regression suite must execute the same configured replay at least
+  three independent times and compare initialization ordering, Headers, native
+  acceptance, full playback completion, input delivery counts, and final result
+  consistency. Future initialization experiments must reuse this runner; update
+  its config/test coverage rather than creating another timing path.
 - Replay raw recorded sensor bags with ROS `use_sim_time=true` and a `/clock`
   derived from that same bag. Header stamps can differ substantially from host
   wall time; wall-time replay can make Wheel and Deskew data appear stale and
@@ -46,32 +85,10 @@ These rules apply to every research phase in this repository.
   external research volume, change only its configuration-path binding, keep the
   matcher algorithm unchanged, and verify the runtime log reports the intended
   map before replay begins.
-- For ordinary tests and replays, initialize the ESKF by publishing a pose with
-  `ros2 topic pub` to its configured initial-pose topic. Use a suitable recorded
-  EKF pose from the input package/bag. If initialization needs sensor history,
-  start the bag and pre-roll only until required velocity and IMU candidates are
-  available; then publish once with a stamp in the active replay clock domain
-  before continuing the same playback. Never use a host wall-clock stamp for a
-  bag replay. Match the subscriber's
-  QoS exactly (including reliability, durability, and history depth) and wait for
-  a matched subscription before publishing once. Do not start the `global_init`
-  module unless the user explicitly asks for it; it performs global map
-  initialization and is not the default ESKF initializer. If `global_init` is
-  explicitly used, verify its effective map path and identity independently,
-  just as for every matching node.
-- Use the established ESKF/NDT manual startup order instead of re-deriving it
-  from source on every run: start the LiDAR pose/deskew and NDT matching nodes,
-  then `base_observer_node`; publish the initial pose once; only after that
-  publication call the ESKF trigger; then start or resume bag playback. If the
-  initialization requires sensor history, perform a short bag pre-roll before
-  publishing and continue the same player afterward. Do not
-  run the trigger before the initial-pose publication. Confirm the ESKF reports
-  initialization and active output, and that the LiDAR match publisher and map
-  are ready, before treating the replay as valid. `mode-eskf-ndt.sh` is the
-  reference for the sensor-mode, trigger, and observer-selection operations;
-  keep the required initial-pose publication ahead of the trigger. Use the
-  existing `rosbag_play.sh` helper when its topic list and timing options fit the
-  replay, and ensure it publishes `/clock` with `use_sim_time=true`.
+- Do not start the `global_init` module unless the user explicitly asks for it;
+  it performs global map initialization and is not the default ESKF initializer.
+  If explicitly used, configure and qualify it through the unified replay
+  runner, including its effective map path and identity.
 - For the normal Wheel-to-Kistler startup handover, allow the validated Wheel
   velocity to seed initialization while Kistler status is invalid. Keep the
   normal Kistler validity checks active; its measurements may take over only

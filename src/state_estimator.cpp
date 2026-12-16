@@ -330,8 +330,15 @@ void StateEstimator::dispatchVelocity(const VelocitySelection& selection,
 {
   for (const auto& event : selection.events) {
     if (const auto* optical = std::get_if<OpticalVelocityMeasurement>(&event)) {
-      reports.reports.push_back(submit({optical->stamp_ns, nextEventId(), *optical}, "KISTLER"));
+      if (research_velocity_mode_ == 2) continue;
+      auto selected = *optical;
+      if (research_velocity_mode_ == 1) selected.use_y = false;
+      // A y-only low-speed event becomes empty in the vx-only arm; do not
+      // submit an ill-defined zero-row observation to the replay timeline.
+      if (!selected.use_x && !selected.use_y) continue;
+      reports.reports.push_back(submit({selected.stamp_ns, nextEventId(), selected}, "KISTLER"));
     } else if (const auto* wheel = std::get_if<WheelVelocityMeasurement>(&event)) {
+      if (research_velocity_mode_ == 2) continue;
       reports.reports.push_back(submit({wheel->stamp_ns, nextEventId(), *wheel}, "WHEEL"));
     }
   }

@@ -85,6 +85,8 @@ void EskfNode::declareParameters()
   declare_parameter("research.lidar_header_yaw_path", std::string(""));
   declare_parameter("research.native_shadow_path", std::string(""));
   declare_parameter("research.native_shadow_kistler_gain_mode", 0);
+  declare_parameter("research.native_shadow_velocity_mode", 0);
+  declare_parameter("research.primary_velocity_mode", 0);
   declare_parameter("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_parameter("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_parameter("topics.legacy_wheel_source",
@@ -547,13 +549,20 @@ void EskfNode::configureCore()
   m.use_wheel_fallback = get_parameter("use_wheel_fallback").as_bool();
   use_legacy_wheel_twist_.store(get_parameter("use_legacy_wheel_twist").as_bool());
   std::string why;
+  const int primary_velocity_mode = get_parameter("research.primary_velocity_mode").as_int();
+  if (primary_velocity_mode < 0 || primary_velocity_mode > 2)
+    throw std::runtime_error("research.primary_velocity_mode must be 0..2");
+  estimator_->setResearchVelocityMode(static_cast<uint8_t>(primary_velocity_mode));
   if (!estimator_->setModes(m, why)) {
     throw std::runtime_error(why);
   }
   shadow_trace_path_ = get_parameter("research.native_shadow_path").as_string();
   shadow_gain_mode_ = get_parameter("research.native_shadow_kistler_gain_mode").as_int();
+  const int shadow_velocity_mode = get_parameter("research.native_shadow_velocity_mode").as_int();
   if (shadow_gain_mode_ < 0 || shadow_gain_mode_ > 3)
     throw std::runtime_error("research.native_shadow_kistler_gain_mode must be 0..3");
+  if (shadow_velocity_mode < 0 || shadow_velocity_mode > 2)
+    throw std::runtime_error("research.native_shadow_velocity_mode must be 0..2");
   if (!shadow_trace_path_.empty()) {
     shadow_estimator_ = std::make_unique<StateEstimator>(
         imu_config, ImuNoise{}, imu_in_base_, antenna.translation() - imu.translation(),
@@ -564,6 +573,7 @@ void EskfNode::configureCore()
     shadow_estimator_->setResearchKistlerGainZeroRows(
         (shadow_gain_mode_ & 1 ? attitude_rows : 0) |
         (shadow_gain_mode_ & 2 ? bias_rows : 0));
+    shadow_estimator_->setResearchVelocityMode(static_cast<uint8_t>(shadow_velocity_mode));
     shadow_estimator_->sim8Config() = sc;
     shadow_estimator_->setReliabilityFirstLowSpeed(
         get_parameter("kistler.reliability_first_low_speed").as_bool());

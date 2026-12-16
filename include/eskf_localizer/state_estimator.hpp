@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 #include <limits>
+#include <cstdint>
+#include <stdexcept>
 
 #include "eskf_localizer/delayed_replay.hpp"
 #include "eskf_localizer/manager/imu_input_manager.hpp"
@@ -28,6 +30,11 @@ public:
   void configureLidar(const LidarObservationManager::Config& c) { replay_.configureLidar(c); }
   void setResearchKistlerGainZeroRows(uint16_t rows) {
     replay_.setResearchKistlerGainZeroRows(rows);
+  }
+  /** Research-only Kistler measurement intervention; set before the event epoch. */
+  void setResearchVelocityMode(uint8_t mode) {
+    if (mode > 2) throw std::invalid_argument("research velocity mode must be 0..2");
+    research_velocity_mode_ = mode;
   }
 
   /** @brief Mutable SIM-8 supervisor configuration entry, set once before events. */
@@ -300,6 +307,8 @@ private:
                 const ObservationUpdateTrace* header_update = nullptr);
   FrontierSnapshot captureTraceBefore() const;
   bool event_trace_enabled_ = false;
+  // 0: native vx/vy; 1: Kistler vx only; 2: no Kistler or wheel update.
+  uint8_t research_velocity_mode_ = 0;
 };
 
 } // namespace eskf_localizer

@@ -1,0 +1,1017 @@
+#!/usr/bin/env python3
+"""Deterministic ROS 2 replay with a native ESKF initialization barrier.
+
+Sensor and initialization messages come only from the configured bag. The
+player starts paused, advances through the exact record-time sequence to the
+initialization event, and remains paused until the production state machine
+reports initialized. The same player then continues to EOF. No Header or
+production freshness/state-machine rule is modified.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stamp_ns(stamp: Any) -> int:
+    return int(stamp.sec) * 1_000_000_000 + int(stamp.nanosec)
+
+
+def qos_label(value: Any, category: str) -> str:
+    labels = {
+        "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
+        "durability": {1: "TRANSIENT_LOCAL", 2: "VOLATILE"},
+        "history": {1: "KEEP_LAST", 2: "KEEP_ALL"},
+    }
+    try:
+        return labels[category].get(int(value), f"UNKNOWN_{value}")
+    except (TypeError, ValueError):
+        return str(value).upper()
+
+
+def header_for(topic: str, message: Any, path: str = "header") -> Any:
+    value = message
+    try:
+        for component in path.split("."):
+            value = getattr(value, component)
+    except AttributeError as exc:
+        raise ValueError(f"configured Header path {path!r} is invalid for {topic}") from exc
+    if not hasattr(value, "stamp") or not hasattr(value, "frame_id"):
+        raise ValueError(f"configured Header path {path!r} is invalid for {topic}")
+    return value
+
+
+def _bag_sha256(bag: Path) -> str:
+    if bag.is_file():
+        return sha256(bag)
+    metadata = yaml.safe_load((bag / "metadata.yaml").read_text())
+    info = metadata["rosbag2_bagfile_information"]
+    files = [bag / (row["path"] if isinstance(row, dict) else row)
+             for row in info["relative_file_paths"]]
+    h = hashlib.sha256()
+    for path in files:
+        h.update(path.name.encode())
+        h.update(bytes.fromhex(sha256(path)))
+    return h.hexdigest()
+
+
+def _payload_fingerprints(bag: Path, topics: list[str], storage_id: str,
+                          record_start_ns: int | None = None,
+                          record_end_ns: int | None = None) -> dict[str, dict[str, Any]]:
+    import rosbag2_py
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=storage_id),
+                rosbag2_py.ConverterOptions("", ""))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
+    accum = {topic: hashlib.sha256() for topic in topics}
+    counts = {topic: 0 for topic in topics}
+    while reader.has_next():
+        topic, payload, record_ns = reader.read_next()
+        if (record_start_ns is not None and int(record_ns) < record_start_ns) or \
+                (record_end_ns is not None and int(record_ns) > record_end_ns):
+            continue
+        raw = bytes(payload)
+        accum[topic].update(len(raw).to_bytes(8, "little"))
+        accum[topic].update(raw)
+        counts[topic] += 1
+    return {topic: {"count": counts[topic], "sha256": accum[topic].hexdigest()} for topic in topics}
+
+
+def _window_bounds(config: dict[str, Any], init_record_ns: int) -> tuple[int, int]:
+    warmup = int(config["pre_init_warmup_ns"])
+    after = int(config["event_window_after_init_ns"])
+    if warmup <= 0 or after <= 0:
+        raise RuntimeError("pre_init_warmup_ns and event_window_after_init_ns must be positive")
+    return init_record_ns - warmup, init_record_ns + after
+
+
+def _check_header_history(config: dict[str, Any], init_header_ns: int,
+                          histories: dict[str, list[int]]) -> dict[str, Any]:
+    limits = config["initialization"].get("sensor_header_max_age_ns", {})
+    default_max_age = config["initialization"].get("max_sensor_header_age_ns")
+    report = {}
+    for topic in config["required_sensor_topics"]:
+        if topic in config.get("headerless_sensor_topics", []):
+            continue
+        stamps = histories.get(topic, [])
+        max_age = limits.get(topic, default_max_age)
+        if max_age is None:
+            raise RuntimeError(f"no production Header freshness limit configured for required topic {topic}")
+        max_age = int(max_age)
+        eligible = [stamp for stamp in stamps if stamp <= init_header_ns]
+        nearest = max(eligible) if eligible else None
+        report[topic] = {"history_count": len(stamps), "eligible_history_count": len(eligible),
+                         "nearest_preceding_header_ns": nearest,
+                         "nearest_age_ns": init_header_ns - nearest if nearest is not None else None}
+        if nearest is None:
+            raise RuntimeError(f"no preceding sensor Header for {topic}: {report[topic]}")
+        if init_header_ns - nearest > max_age:
+            raise RuntimeError(f"sensor Header is stale for {topic}: {report[topic]}; max_age_ns={max_age}")
+    return report
+
+
+def _check_qos_compatible(offered: dict[str, str], requested: dict[str, str], topic: str) -> None:
+    if requested["reliability"] == "RELIABLE" and offered["reliability"] != "RELIABLE":
+        raise RuntimeError(f"publisher/subscriber reliability incompatible on {topic}: {offered}, {requested}")
+    if requested["durability"] == "TRANSIENT_LOCAL" and offered["durability"] != "TRANSIENT_LOCAL":
+        raise RuntimeError(f"publisher/subscriber durability incompatible on {topic}: {offered}, {requested}")
+
+
+def _qos_checked_topics(config: dict[str, Any]) -> list[str]:
+    init_topic = config["initialization"]["topic"]
+    return [topic for topic in config["subscription_topics"] if topic != init_topic]
+
+
+def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+
+    bag = Path(config["bag_path"]).resolve()
+    if not bag.exists():
+        raise RuntimeError(f"bag does not exist: {bag}")
+    topics = list(config["topics"])
+    init_topic = config["initialization"]["topic"]
+    clock_topic = config.get("clock_topic", "/clock")
+    if clock_topic not in topics:
+        raise RuntimeError("playback must include the single recorded /clock source")
+    if init_topic not in topics:
+        raise RuntimeError("initialization topic must be selected from the input bag")
+
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=config.get("storage_id", "mcap")),
+                rosbag2_py.ConverterOptions("", ""))
+    topic_types = {item.name: item.type for item in reader.get_all_topics_and_types()}
+    missing = sorted(set(topics + [clock_topic]) - set(topic_types))
+    if missing:
+        raise RuntimeError(f"bag lacks required topics: {missing}")
+    init_type = config["initialization"].get("type", topic_types[init_topic])
+    if init_type != topic_types[init_topic]:
+        raise RuntimeError(f"initialization type mismatch: config={init_type}, bag={topic_types[init_topic]}")
+
+    init_class = get_message(init_type)
+    clock_class = get_message(topic_types[clock_topic])
+    required_topics = list(config.get("required_sensor_topics", []))
+    header_topics = set(required_topics) - set(config.get("headerless_sensor_topics", []))
+    header_classes = {topic: get_message(topic_types[topic]) for topic in header_topics if topic in topic_types}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
+    rows: list[tuple[int, str, int | None]] = []
+    clock_rows: list[tuple[int, int]] = []
+    init_events: list[dict[str, Any]] = []
+    last_record = -1
+    max_clock_record_delta = 0
+    while reader.has_next():
+        topic, payload, record_ns = reader.read_next()
+        record_ns = int(record_ns)
+        if record_ns < last_record:
+            raise RuntimeError("selected bag events are not monotone in MCAP record time")
+        last_record = record_ns
+        if topic == clock_topic:
+            msg = deserialize_message(payload, clock_class)
+            clock_ns = stamp_ns(msg.clock)
+            if clock_rows and clock_ns < clock_rows[-1][1]:
+                raise RuntimeError("recorded /clock payload moves backwards")
+            clock_rows.append((record_ns, clock_ns))
+            max_clock_record_delta = max(max_clock_record_delta, abs(record_ns - clock_ns))
+            rows.append((record_ns, topic, clock_ns))
+            continue
+        header_ns = None
+        if topic == init_topic:
+            msg = deserialize_message(payload, init_class)
+            header = header_for(topic, msg, config["initialization"].get("header_path", "header"))
+            header_ns = stamp_ns(header.stamp)
+            init_events.append({
+                "header_ns": header_ns,
+                "record_ns": record_ns,
+                "frame_id": header.frame_id,
+                "payload_sha256": hashlib.sha256(bytes(payload)).hexdigest(),
+            })
+        elif topic in header_classes:
+            msg = deserialize_message(payload, header_classes[topic])
+            header_ns = stamp_ns(header_for(topic, msg).stamp)
+        rows.append((record_ns, topic, header_ns))
+
+    if len(init_events) != 1:
+        raise RuntimeError(f"expected exactly one initialization event in bag, found {len(init_events)}")
+    init = init_events[0]
+    if init["frame_id"] != config["initialization"].get("frame_id", "map"):
+        raise RuntimeError(f"initialization frame_id={init['frame_id']!r} violates configured frame contract")
+    if abs(init["record_ns"] - init["header_ns"]) > int(
+            config["initialization"].get("max_record_header_delta_ns", 5_000_000)):
+        raise RuntimeError("initialization MCAP record time and unchanged Header time are misaligned")
+    if not clock_rows:
+        raise RuntimeError("bag contains no recorded /clock source to qualify against")
+    if max_clock_record_delta > int(config.get("max_clock_record_delta_ns", 5_000_000)):
+        raise RuntimeError("recorded /clock payload differs from its MCAP record timeline")
+
+    window_start_ns, window_end_ns = _window_bounds(config, init["record_ns"])
+    window_start_ns = int(config.get("record_window_start_ns", window_start_ns))
+    window_end_ns = int(config.get("record_window_end_ns", window_end_ns))
+    rows = [row for row in rows if window_start_ns <= row[0] <= window_end_ns]
+    clock_rows = [row for row in clock_rows if window_start_ns <= row[0] <= window_end_ns]
+    if not rows or not clock_rows:
+        raise RuntimeError("selected short window has no events or /clock samples")
+
+    init_index = next(i for i, row in enumerate(rows)
+                      if row[0] == init["record_ns"] and row[1] == init_topic)
+    before_counts = {topic: 0 for topic in required_topics}
+    total_counts = {topic: 0 for topic in config.get("diagnostic_source_map", {})}
+    if not set(total_counts).issubset(topics):
+        raise RuntimeError("every diagnostic-count topic must be selected for playback")
+    for index, (_, topic, _) in enumerate(rows):
+        if topic in total_counts:
+            total_counts[topic] += 1
+        if index < init_index and topic in before_counts:
+            before_counts[topic] += 1
+    minimums = config["pre_init_min_counts"]
+    if set(minimums) != set(required_topics) or any(int(count) <= 0 for count in minimums.values()):
+        raise RuntimeError("pre_init_min_counts must give a positive count for every required sensor topic")
+    shortfall = {topic: {"observed": count, "minimum": int(minimums[topic])}
+                 for topic, count in before_counts.items() if count < int(minimums[topic])}
+    if shortfall:
+        raise RuntimeError(f"required sensor history is insufficient in short warmup window: {shortfall}")
+
+    histories: dict[str, list[int]] = {topic: [] for topic in header_topics}
+    for _, topic, h_ns in rows[:init_index]:
+        if topic in histories:
+            histories[topic].append(h_ns)
+            if h_ns > init["header_ns"]:
+                raise RuntimeError(f"pre-initialization sensor Header exceeds init Header: {topic} "
+                                   f"{h_ns} > {init['header_ns']}")
+    header_history = _check_header_history(config, init["header_ns"], histories)
+
+    return {
+        "bag_path": str(bag), "bag_sha256": _bag_sha256(bag), "topic_types": topic_types,
+        "rows": rows, "init_index": init_index, "init": init,
+        "pre_init_counts": before_counts, "total_counts": total_counts,
+        "sensor_header_history": header_history,
+        "recorded_clock_count": len(clock_rows), "max_clock_record_delta_ns": max_clock_record_delta,
+        "first_record_ns": rows[0][0], "last_record_ns": rows[-1][0],
+        "record_window_start_ns": window_start_ns, "record_window_end_ns": window_end_ns,
+        "selected_duration_ns": rows[-1][0] - rows[0][0],
+        "selected_event_count": len(rows),
+        "pre_init_warmup_ns": int(config["pre_init_warmup_ns"]),
+        "event_window_after_init_ns": int(config["event_window_after_init_ns"]),
+    }
+
+
+def _prepare_barrier_bag(config: dict[str, Any], output: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Copy selected records and place the init record after a source /clock tick.
+
+    The CDR payload and Header are byte-identical. Only the derived bag record
+    time changes, to the second recorded clock tick whose ROS time is at or after
+    the event Header. The first tick is therefore a distinct earlier player
+    event which the coordinator can observe before stepping initialization.
+    """
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+
+    source = Path(config["bag_path"]).resolve()
+    destination = output / "prepared_barrier_input"
+    if destination.exists():
+        raise RuntimeError(f"refusing to overwrite prepared input: {destination}")
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(source), storage_id=config.get("storage_id", "mcap")),
+                rosbag2_py.ConverterOptions("", ""))
+    all_metadata = {item.name: item for item in reader.get_all_topics_and_types()}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=config["topics"]))
+    clock_class = get_message(all_metadata[config.get("clock_topic", "/clock")].type)
+    init_topic = config["initialization"]["topic"]
+    init_header_ns = None
+    init_record_ns = None
+    messages: list[tuple[int, int, str, bytes]] = []
+    candidate_clocks: list[tuple[int, int, int]] = []
+    index = 0
+    while reader.has_next():
+        topic, payload, record_ns = reader.read_next()
+        record_ns = int(record_ns)
+        if topic == init_topic:
+            cls = get_message(all_metadata[topic].type)
+            msg = deserialize_message(payload, cls)
+            h = header_for(topic, msg, config["initialization"].get("header_path", "header"))
+            init_header_ns = stamp_ns(h.stamp)
+            init_record_ns = record_ns
+        elif topic == config.get("clock_topic", "/clock"):
+            msg = deserialize_message(payload, clock_class)
+            candidate_clocks.append((record_ns, stamp_ns(msg.clock), index))
+        messages.append((record_ns, index, topic, bytes(payload)))
+        index += 1
+    if init_header_ns is None or init_record_ns is None:
+        raise RuntimeError("cannot prepare barrier bag without one initialization event")
+    window_start_ns, window_end_ns = _window_bounds(config, init_record_ns)
+    messages = [item for item in messages if window_start_ns <= item[0] <= window_end_ns]
+    candidate_clocks = [item for item in candidate_clocks
+                        if window_start_ns <= item[0] <= window_end_ns]
+    eligible = sorted((record, clock, source_index) for record, clock, source_index in candidate_clocks
+                      if record >= init_record_ns and clock >= init_header_ns)
+    if len(eligible) < 2:
+        raise RuntimeError("two recorded /clock events are required to establish a distinct init barrier")
+    barrier_record_ns, barrier_clock_ns, barrier_source_index = eligible[0]
+    delivery_record_ns, delivery_clock_ns, _ = eligible[1]
+    clock_age_limit = int(config["initialization"]["max_clock_header_age_ns"])
+    if delivery_clock_ns < init_header_ns or delivery_clock_ns - init_header_ns > clock_age_limit:
+        raise RuntimeError(f"initialization /clock payload age violates production timing contract: "
+                           f"age_ns={delivery_clock_ns - init_header_ns}, limit_ns={clock_age_limit}")
+    delay_ns = delivery_record_ns - init_header_ns
+    if abs(delay_ns) > int(config["initialization"].get("max_delivery_delay_ns", 20_000_000)):
+        raise RuntimeError(f"next eligible recorded /clock is {delay_ns} ns after init Header")
+
+    # Sort only by the recorded timeline; retain input order for equal-time
+    # records, except the barrier clock must precede the relocated init record.
+    out_rows = []
+    init_source_index = None
+    for record_ns, source_index, topic, payload in messages:
+        if topic == init_topic:
+            init_source_index = source_index
+            record_ns = delivery_record_ns
+            rank = 2
+        elif topic == config.get("clock_topic", "/clock") and source_index == barrier_source_index:
+            rank = 0
+        else:
+            rank = 1
+        out_rows.append((record_ns, rank, source_index, topic, payload))
+    out_rows.sort(key=lambda row: (row[0], row[1], row[2]))
+
+    writer = rosbag2_py.SequentialWriter()
+    writer.open(rosbag2_py.StorageOptions(uri=str(destination), storage_id=config.get("storage_id", "mcap")),
+                rosbag2_py.ConverterOptions("", ""))
+    for topic_id, topic in enumerate(config["topics"], start=1):
+        metadata = all_metadata[topic]
+        writer.create_topic(rosbag2_py.TopicMetadata(
+            id=topic_id, name=metadata.name, type=metadata.type,
+            serialization_format=metadata.serialization_format,
+            offered_qos_profiles=getattr(metadata, "offered_qos_profiles", [])))
+    for record_ns, _, _, topic, payload in out_rows:
+        writer.write(topic, payload, record_ns)
+    del writer
+
+    source_payloads = _payload_fingerprints(source, config["topics"], config.get("storage_id", "mcap"),
+                                            window_start_ns, window_end_ns)
+    derived_payloads = _payload_fingerprints(destination, config["topics"], config.get("storage_id", "mcap"))
+    payloads_unchanged = source_payloads == derived_payloads
+    if not payloads_unchanged:
+        raise RuntimeError("derived bag changed a selected topic payload or per-topic message order")
+
+    manifest = {
+        "status": "PREPARED", "source_bag": str(source), "source_bag_sha256": _bag_sha256(source),
+        "derived_bag": str(destination), "derived_bag_sha256": _bag_sha256(destination),
+        "initialization_topic": init_topic, "initialization_payload_unchanged": True,
+        "initialization_payload_sha256": hashlib.sha256(next(
+            row[3] for row in messages if row[2] == init_topic)).hexdigest(),
+        "initialization_header_ns": init_header_ns, "source_record_ns": init_record_ns,
+        "derived_record_ns": delivery_record_ns, "delivery_delay_ns": delay_ns,
+        "initialization_clock_age_ns": delivery_clock_ns - init_header_ns,
+        "barrier_clock_payload_ns": barrier_clock_ns,
+        "initialization_delivery_clock_payload_ns": delivery_clock_ns,
+        "transformation": "only initialization MCAP record time moved to the second original /clock record whose payload time is >= its unchanged Header; all other payloads and record times are retained",
+        "event_order": "the first eligible original /clock record is a separate earlier player event; the initialization event follows a later original clock record",
+        "selected_topic_payloads_unchanged": payloads_unchanged,
+        "record_window_start_ns": window_start_ns, "record_window_end_ns": window_end_ns,
+        "selected_first_record_ns": out_rows[0][0], "selected_last_record_ns": out_rows[-1][0],
+        "selected_duration_ns": out_rows[-1][0] - out_rows[0][0],
+        "selected_event_count": len(out_rows),
+        "selected_payload_fingerprints_source": source_payloads,
+        "selected_payload_fingerprints_derived": derived_payloads,
+    }
+    (output / "prepared_input_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    derived_config = dict(config)
+    derived_config["bag_path"] = str(destination)
+    derived_config["record_window_start_ns"] = window_start_ns
+    derived_config["record_window_end_ns"] = window_end_ns
+    derived_config["initialization"] = dict(config["initialization"])
+    derived_config["initialization"]["max_record_header_delta_ns"] = abs(delay_ns)
+    return derived_config, manifest
+
+
+class ReplayCoordinator:
+    def __init__(self, config: dict[str, Any], run_dir: Path, domain_id: int,
+                 bag_audit: dict[str, Any], stack_log: Path):
+        import rclpy
+        from rclpy.node import Node
+        from rclpy.parameter_client import AsyncParameterClient
+        from rosgraph_msgs.msg import Clock
+        from std_msgs.msg import String
+        from diagnostic_msgs.msg import DiagnosticArray
+        from rosbag2_interfaces.srv import PlayNext, TogglePaused, IsPaused
+        from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
+
+        self.rclpy = rclpy
+        self.config = config
+        self.run_dir = run_dir
+        self.domain_id = domain_id
+        self.audit = bag_audit
+        self.event_log = stack_log
+        self.init_header = bag_audit["init"]["header_ns"]
+        rclpy.init(args=None)
+        self.node = Node("replay_test_runner")
+        self.clock_ns: int | None = None
+        self.clock_first_ns: int | None = None
+        self.clock_count = 0
+        self.clock_backwards = 0
+        self.states: list[str] = []
+        self.diag: dict[str, dict[str, str]] = {}
+        clock_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
+                               reliability=ReliabilityPolicy.BEST_EFFORT,
+                               durability=DurabilityPolicy.VOLATILE)
+        self.node.create_subscription(Clock, config.get("clock_topic", "/clock"), self._clock_cb, clock_qos)
+        self.node.create_subscription(String, config.get("state_topic", "/eskf_state"), self._state_cb, 100)
+        self.node.create_subscription(DiagnosticArray, config.get("diagnostics_topic", "/diagnostics"),
+                                      self._diag_cb, 100)
+        self.play_next = self.node.create_client(PlayNext, "/rosbag2_player/play_next")
+        self.toggle = self.node.create_client(TogglePaused, "/rosbag2_player/toggle_paused")
+        self.is_paused = self.node.create_client(IsPaused, "/rosbag2_player/is_paused")
+        self._PlayNext, self._TogglePaused, self._IsPaused = PlayNext, TogglePaused, IsPaused
+        self.parameters = AsyncParameterClient(self.node, config["expected_node"])
+
+    def _clock_cb(self, msg: Any) -> None:
+        value = stamp_ns(msg.clock)
+        if self.clock_first_ns is None:
+            self.clock_first_ns = value
+        if self.clock_ns is not None and value < self.clock_ns:
+            self.clock_backwards += 1
+        self.clock_ns = value
+        self.clock_count += 1
+
+    def _state_cb(self, msg: Any) -> None:
+        self.states.append(msg.data)
+
+    def _diag_cb(self, msg: Any) -> None:
+        for status in msg.status:
+            self.diag[status.name] = {item.key: item.value for item in status.values}
+            self.diag[status.name]["message"] = status.message
+
+    def spin_until(self, predicate, timeout: float, what: str) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.rclpy.spin_once(self.node, timeout_sec=0.05)
+            if predicate():
+                return
+        raise RuntimeError(f"timed out waiting for {what}")
+
+    def _call(self, client: Any, request: Any, timeout: float, name: str) -> Any:
+        self.spin_until(client.service_is_ready, timeout, f"service {name}")
+        future = client.call_async(request)
+        self.spin_until(future.done, timeout, f"service response {name}")
+        response = future.result()
+        if response is None:
+            raise RuntimeError(f"service {name} returned no response")
+        return response
+
+    def _names(self) -> set[str]:
+        return {f"{namespace.rstrip('/')}/{name}" if namespace != "/" else f"/{name}"
+                for name, namespace in self.node.get_node_names_and_namespaces()}
+
+    def _endpoints(self, topic: str, publisher: bool = False) -> list[Any]:
+        fn = self.node.get_publishers_info_by_topic if publisher else self.node.get_subscriptions_info_by_topic
+        return list(fn(topic))
+
+    def _target_endpoints(self, topic: str) -> list[Any]:
+        target = self.config["expected_node"].rstrip("/")
+        return [ep for ep in self._endpoints(topic)
+                if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == target]
+
+    def _subscriptions_visible(self) -> bool:
+        return all(self._target_endpoints(topic) for topic in self.config["subscription_topics"])
+
+    def _check_subscriptions(self) -> dict[str, Any]:
+        qos_report = {}
+        overrides = yaml.safe_load(Path(self.config["qos_override_file"]).read_text())
+        for topic in self.config["subscription_topics"]:
+            eps = self._target_endpoints(topic)
+            if not eps:
+                raise RuntimeError(f"expected node has no subscription on {topic}")
+            profiles = [ep.qos_profile for ep in eps]
+            qos_report[topic] = [{"reliability": qos_label(p.reliability, "reliability"),
+                                  "durability": qos_label(p.durability, "durability"),
+                                  "history": qos_label(p.history, "history"), "depth": int(p.depth)}
+                                 for p in profiles]
+            if topic == self.config["initialization"]["topic"]:
+                if any(p["reliability"] != "RELIABLE" or p["durability"] != "TRANSIENT_LOCAL"
+                       for p in qos_report[topic]):
+                    raise RuntimeError(f"initial pose subscription QoS mismatch: {qos_report[topic]}")
+            if topic in _qos_checked_topics(self.config):
+                offered = overrides.get(topic)
+                if not offered:
+                    raise RuntimeError(f"required sensor publisher has no explicit QoS override: {topic}")
+                offered_labels = {key: str(offered[key]).upper() for key in ("reliability", "durability")}
+                for requested in qos_report[topic]:
+                    _check_qos_compatible(offered_labels, requested, topic)
+        return qos_report
+
+    def _check_sim_time(self) -> None:
+        future = self.parameters.get_parameters(["use_sim_time"])
+        self.spin_until(future.done, 5.0, "use_sim_time parameter")
+        values = future.result().values
+        if len(values) != 1 or not values[0].bool_value:
+            raise RuntimeError("ESKF target does not have use_sim_time=true")
+        clock_subs = self._target_endpoints(self.config.get("clock_topic", "/clock"))
+        if not clock_subs:
+            raise RuntimeError("target has no /clock subscription")
+
+    def _counts(self) -> dict[str, int]:
+        values = {}
+        for topic, source in self.config.get("diagnostic_source_map", {}).items():
+            row = self.diag.get(f"eskf_localizer/receive/{source}", {})
+            if "received" in row:
+                values[topic] = int(row["received"])
+        return values
+
+    def _wait_counts(self, expected: dict[str, int], timeout: float) -> None:
+        mapping = self.config.get("diagnostic_source_map", {})
+        def matched() -> bool:
+            actual = self._counts()
+            return all(topic in actual and actual[topic] == count
+                       for topic, count in expected.items() if topic in mapping)
+        try:
+            self.spin_until(matched, timeout, f"sensor delivery counts {expected}")
+        except RuntimeError as exc:
+            actual = self._counts()
+            mismatch = {topic: {"expected": count, "actual": actual.get(topic),
+                                "source": mapping.get(topic)}
+                        for topic, count in expected.items()
+                        if topic in mapping and actual.get(topic) != count}
+            raise RuntimeError(f"{exc}; native receive-count mismatch={mismatch}") from exc
+        actual = self._counts()
+        mismatch = {topic: {"expected": count, "actual": actual.get(topic)}
+                    for topic, count in expected.items() if topic in mapping and actual.get(topic) != count}
+        if mismatch:
+            raise RuntimeError(f"native input callback counts do not match bag events: {mismatch}")
+
+    def _wait_init(self, timeout: float) -> str:
+        def initialized() -> bool:
+            return self.diag.get("eskf_localizer/state", {}).get("initialized") == "true"
+        self.spin_until(initialized, timeout, "native initialization diagnostic")
+        pattern = re.compile(rf"ESKF_INITIALIZED pose_header_ns={self.init_header}(?:\s|$)")
+        self.spin_until(lambda: self.event_log.exists() and pattern.search(self.event_log.read_text(errors="replace")),
+                        timeout, "native ESKF_INITIALIZED event")
+        return next(line.strip() for line in self.event_log.read_text(errors="replace").splitlines()
+                    if f"ESKF_INITIALIZED pose_header_ns={self.init_header}" in line)
+
+    def run(self, player: subprocess.Popen[str], stack: subprocess.Popen[str],
+            qos_report: dict[str, Any]) -> dict[str, Any]:
+        timeout = float(self.config.get("discovery_timeout_s", 60))
+        self.spin_until(lambda: "/rosbag2_player" in self._names(), timeout, "rosbag2 player node")
+        publishers = self._endpoints(self.config.get("clock_topic", "/clock"), publisher=True)
+        if len(publishers) != 1 or publishers[0].node_name != "rosbag2_player":
+            raise RuntimeError(f"expected unique player /clock source, observed {[p.node_name for p in publishers]}")
+        init_publishers = [ep for ep in self._endpoints(self.config["initialization"]["topic"], publisher=True)
+                           if ep.node_name == "rosbag2_player"]
+        if len(init_publishers) != 1:
+            raise RuntimeError("bag player did not create exactly one initialization publisher")
+        init_qos = init_publishers[0].qos_profile
+        if qos_label(init_qos.reliability, "reliability") != "RELIABLE" or \
+                qos_label(init_qos.durability, "durability") != "TRANSIENT_LOCAL":
+            raise RuntimeError("bag initialization publisher QoS is not reliable/transient-local")
+        sensor_publisher_qos = {}
+        for topic in _qos_checked_topics(self.config):
+            publishers = [ep for ep in self._endpoints(topic, publisher=True)
+                          if ep.node_name == "rosbag2_player" and ep.node_namespace == "/"]
+            if len(publishers) != 1:
+                raise RuntimeError(f"expected one bag publisher for required sensor {topic}, found {len(publishers)}")
+            profile = publishers[0].qos_profile
+            offered = {"reliability": qos_label(profile.reliability, "reliability"),
+                       "durability": qos_label(profile.durability, "durability")}
+            sensor_publisher_qos[topic] = offered
+            for requested in qos_report[topic]:
+                _check_qos_compatible(offered, requested, topic)
+        if not self.play_next.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError("rosbag2 play_next control service unavailable")
+        paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused")
+        if not paused.paused:
+            raise RuntimeError("player failed to start paused")
+
+        rows = self.audit["rows"]
+        init_index = int(self.audit["init_index"])
+        expected = {topic: 0 for topic in self.config.get("diagnostic_source_map", {})}
+        batch_size = int(self.config.get("pre_roll_batch_size", 64))
+        batch = 0
+        for index, (_, topic, _) in enumerate(rows[:init_index]):
+            response = self._call(self.play_next, self._PlayNext.Request(), 10.0, "player play_next")
+            if not response.success:
+                raise RuntimeError(f"player refused pre-initialization event {index}")
+            if topic in expected:
+                expected[topic] += 1
+                batch += 1
+            if batch >= batch_size:
+                self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                batch = 0
+            if stack.poll() is not None:
+                raise RuntimeError("ESKF process exited during pre-roll")
+        self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+        self.spin_until(lambda: self.clock_ns is not None and self.clock_ns >= self.init_header,
+                        float(self.config.get("initialization_timeout_s", 15)),
+                        "ROS /clock reaches the original initialization Header")
+        clock_age_limit = int(self.config["initialization"]["max_clock_header_age_ns"])
+        if self.clock_ns - self.init_header > clock_age_limit:
+            raise RuntimeError(f"live /clock passed initialization Header by {self.clock_ns - self.init_header} ns; "
+                               f"production limit is {clock_age_limit} ns")
+
+        # Deliver the unchanged bag event; do not advance the same player past
+        # this point until the native state machine confirms initialization.
+        if not self._call(self.play_next, self._PlayNext.Request(), 10.0, "player initialization step").success:
+            raise RuntimeError("player refused initialization event")
+        init_log = self._wait_init(float(self.config.get("initialization_timeout_s", 15)))
+        paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused after init")
+        if not paused.paused:
+            raise RuntimeError("player was not paused after initialization event")
+        self._call(self.toggle, self._TogglePaused.Request(), 5.0, "player resume")
+        paused_after_resume = self._call(self.is_paused, self._IsPaused.Request(), 5.0,
+                                         "player is_paused after resume")
+        if paused_after_resume.paused:
+            raise RuntimeError("rosbag2 toggle service returned but the player remains paused")
+
+        deadline = time.monotonic() + float(self.config.get("playback_timeout_s", 900))
+        while player.poll() is None and time.monotonic() < deadline:
+            self.rclpy.spin_once(self.node, timeout_sec=0.1)
+            if stack.poll() is not None:
+                raise RuntimeError("ESKF process exited during continuous playback")
+        if player.poll() is None:
+            raise RuntimeError("bag player failed to reach EOF within configured time")
+        if player.returncode != 0:
+            raise RuntimeError(f"bag player exited with {player.returncode}")
+        if self.clock_backwards:
+            raise RuntimeError(f"ROS /clock moved backwards {self.clock_backwards} times")
+        self._wait_counts(self.audit["total_counts"],
+                          float(self.config.get("completion_barrier_timeout_s", 30)))
+        self.spin_until(lambda: self.clock_ns is not None and self.clock_ns >=
+                        self.audit["last_record_ns"] - int(self.config.get("clock_eof_tolerance_ns", 100_000_000)),
+                        float(self.config.get("completion_barrier_timeout_s", 30)), "final /clock")
+        return {
+            "status": "PASS", "domain_id": self.domain_id, "init": self.audit["init"],
+            "init_index": init_index, "native_init_log": init_log,
+            "short_window": {key: self.audit[key] for key in (
+                "record_window_start_ns", "record_window_end_ns", "first_record_ns",
+                "last_record_ns", "selected_duration_ns", "selected_event_count")},
+            "event_order": {"init_index": init_index,
+                            "barrier_clock_index": max(i for i, row in enumerate(rows[:init_index])
+                                                       if row[1] == self.config.get("clock_topic", "/clock"))},
+            "native_initialized": self.diag.get("eskf_localizer/state", {}).get("initialized"),
+            "final_native_state": self.states[-1] if self.states else None,
+            "pre_init_receive_counts": expected, "final_receive_counts": self._counts(),
+            "expected_total_counts": self.audit["total_counts"],
+            "clock_first_ns": self.clock_first_ns, "clock_final_ns": self.clock_ns,
+            "clock_observed_count": self.clock_count, "clock_backwards": self.clock_backwards,
+            "qos_subscriptions": qos_report, "continuous_playback_complete": True,
+            "sensor_publisher_qos": sensor_publisher_qos,
+            "player_returncode": player.returncode,
+        }
+
+
+def _set_dotted(mapping: dict[str, Any], key: str, value: str) -> None:
+    # ROS parameter names may contain dots; these YAML files store that full
+    # parameter name as a literal key rather than nested maps.
+    mapping[key] = value
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    document = yaml.safe_load(path.read_text())
+    parent = document.pop("extends", None)
+    if parent is None:
+        return document
+    base = load_config((path.parent / parent).resolve())
+    def merge(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+        result = dict(left)
+        for key, value in right.items():
+            if isinstance(value, dict) and isinstance(result.get(key), dict):
+                result[key] = merge(result[key], value)
+            else:
+                result[key] = value
+        return result
+    return merge(base, document)
+
+
+def _prepare_parameters(config: dict[str, Any], run_dir: Path) -> Path | None:
+    source = config.get("parameter_file")
+    if not source:
+        return None
+    source_path = Path(source).resolve()
+    doc = yaml.safe_load(source_path.read_text())
+    for key, relative in config.get("trace_parameter_overrides", {}).items():
+        _set_dotted(doc["/**"]["ros__parameters"], key, str((run_dir / relative).resolve()))
+    for key, value in config.get("parameter_overrides", {}).items():
+        _set_dotted(doc["/**"]["ros__parameters"], key, value)
+    target = run_dir / "parameters.yaml"
+    target.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return target
+
+
+def _load_final_vector(path: Path, columns: list[str]) -> list[float]:
+    if not path.is_file():
+        raise RuntimeError(f"final result trace missing: {path}")
+    with path.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows:
+        raise RuntimeError(f"final result trace is empty: {path}")
+    result = [float(rows[-1][column]) for column in columns]
+    if any(not (value == value and abs(value) != float("inf")) for value in result):
+        raise RuntimeError("final result trace contains NaN/Inf")
+    return result
+
+
+def _load_numeric_trace(path: Path, columns: list[str]) -> tuple[list[str], list[list[float]]]:
+    if not path.is_file():
+        raise RuntimeError(f"result trace missing: {path}")
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        if not reader.fieldnames or not set(columns).issubset(reader.fieldnames):
+            raise RuntimeError(f"result trace lacks required columns {columns}: {reader.fieldnames}")
+        time_column = "stamp_ns" if "stamp_ns" in reader.fieldnames else "timestamp_ns"
+        if time_column not in reader.fieldnames:
+            raise RuntimeError(f"result trace has no timestamp column: {path}")
+        rows = list(reader)
+    if not rows:
+        raise RuntimeError(f"result trace is empty: {path}")
+    stamps = [row[time_column] for row in rows]
+    numeric = []
+    for row in rows:
+        values = [float(row[column]) for column in columns]
+        if any(not (value == value and abs(value) != float("inf")) for value in values):
+            raise RuntimeError(f"result trace contains NaN/Inf: {path}")
+        numeric.append(values)
+    if any(int(b) <= int(a) for a, b in zip(stamps, stamps[1:])):
+        raise RuntimeError(f"result trace timestamps are not strictly increasing: {path}")
+    return stamps, numeric
+
+
+def _trace_repeatability(traces: list[tuple[list[str], list[list[float]]]],
+                         tolerance: float) -> dict[str, Any]:
+    reference_stamps, reference_values = traces[0]
+    row_counts = [len(stamps) for stamps, _ in traces]
+    if any(stamps != reference_stamps for stamps, _ in traces[1:]):
+        return {"repeatable": False, "reason": "state trace timestamps differ",
+                "row_counts": row_counts, "max_state_delta": None}
+    max_delta = max((abs(value - reference_values[row][column])
+                     for _, values in traces[1:]
+                     for row, vector in enumerate(values)
+                     for column, value in enumerate(vector)), default=0.0)
+    return {"repeatable": max_delta <= tolerance,
+            "reason": None if max_delta <= tolerance else "state trajectory differs beyond tolerance",
+            "row_counts": row_counts, "max_state_delta": max_delta,
+            "timestamp_count": len(reference_stamps), "trace_tolerance": tolerance}
+
+
+def _run_once(config: dict[str, Any], output: Path, run_index: int,
+              audit: dict[str, Any]) -> dict[str, Any]:
+    run_dir = output / f"run_{run_index:02d}"
+    run_dir.mkdir(parents=True, exist_ok=False)
+    (run_dir / "ros_home").mkdir()
+    (run_dir / "ros_log").mkdir()
+    param = _prepare_parameters(config, run_dir)
+    domain = int(config.get("domain_base", 180)) + run_index - 1
+    if not 0 <= domain <= 232:
+        raise RuntimeError(f"ROS_DOMAIN_ID outside CycloneDDS supported range: {domain}")
+    env = os.environ.copy()
+    env.update({"ROS_DOMAIN_ID": str(domain), "RMW_IMPLEMENTATION": "rmw_cyclonedds_cpp",
+                "ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST", "ROS_HOME": str(run_dir / "ros_home"),
+                "ROS_LOG_DIR": str(run_dir / "ros_log"), "RCUTILS_COLORIZED_OUTPUT": "0"})
+    # The coordinator uses rclpy in this process while the stack/player use
+    # subprocesses. Isolating only the children leaves the coordinator in the
+    # caller's domain and makes discovery nondeterministic or impossible.
+    parent_ros_env = {key: os.environ.get(key) for key in (
+        "ROS_DOMAIN_ID", "RMW_IMPLEMENTATION", "ROS_AUTOMATIC_DISCOVERY_RANGE",
+        "ROS_HOME", "ROS_LOG_DIR", "RCUTILS_COLORIZED_OUTPUT")}
+    os.environ.update({key: env[key] for key in parent_ros_env})
+    command = [str(item).replace("${param_file}", str(param or "")).replace("${run_dir}", str(run_dir))
+               for item in config["stack_command"]]
+    if param is None and any("${param_file}" in item for item in config["stack_command"]):
+        raise RuntimeError("stack_command requires ${param_file} but no parameter_file was configured")
+    stack_log_path = run_dir / "stack.log"
+    player_log_path = run_dir / "player.log"
+    stack_log = stack_log_path.open("w")
+    player_log = player_log_path.open("w")
+    stack = player = coordinator = None
+    status, error = "NOT_RUN", None
+    try:
+        stack = subprocess.Popen(command, env=env, stdout=stack_log, stderr=subprocess.STDOUT,
+                                 start_new_session=True, text=True)
+        coordinator = ReplayCoordinator(config, run_dir, domain, audit, stack_log_path)
+        timeout = float(config.get("discovery_timeout_s", 60))
+        coordinator.spin_until(lambda: config["expected_node"] in coordinator._names(), timeout,
+                               f"node discovery {config['expected_node']}")
+        coordinator.spin_until(coordinator._subscriptions_visible, timeout,
+                               "all configured ESKF subscriptions")
+        qos_report = coordinator._check_subscriptions()
+        coordinator._check_sim_time()
+        if coordinator._endpoints(config.get("clock_topic", "/clock"), publisher=True):
+            raise RuntimeError("a /clock publisher already exists before playback")
+        qos_override = Path(config["qos_override_file"]).resolve()
+        if not qos_override.is_file():
+            raise RuntimeError(f"QoS override file not found: {qos_override}")
+        player_command = ["ros2", "bag", "play", audit["bag_path"], "--start-paused",
+                          "--disable-keyboard-controls", "--rate", str(config.get("rate", 1.0)),
+                          "--wait-for-all-acked",
+                          str(config.get("wait_for_all_acked_ms", 1000)),
+                          "--qos-profile-overrides-path", str(qos_override), "--topics", *config["topics"]]
+        player = subprocess.Popen(player_command, env=env, stdout=player_log,
+                                  stderr=subprocess.STDOUT, start_new_session=True, text=True)
+        result = coordinator.run(player, stack, qos_report)
+        result.update({"run_index": run_index, "run_dir": str(run_dir), "stack_command": command,
+                       "player_command": player_command, "parameter_file": str(param) if param else None,
+                       "parameter_source_sha256": sha256(Path(config["parameter_file"]).resolve())
+                       if config.get("parameter_file") else None})
+        (run_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        status = "PASS"
+        return result
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        failure = {"status": "NOT_RUN", "run_index": run_index,
+            "run_dir": str(run_dir), "reason": error, "stack_command": command,
+            "input_audit": {key: value for key, value in audit.items() if key != "rows"},
+            "expected_total_counts": audit["total_counts"],
+            "player_command": player_command if player is not None else None}
+        if coordinator is not None:
+            failure["native_receive_counts_at_failure"] = coordinator._counts()
+            failure["native_diagnostics_at_failure"] = coordinator.diag
+            failure["ros_clock_at_failure_ns"] = coordinator.clock_ns
+            failure["player_returncode_at_failure"] = player.returncode if player is not None else None
+        (run_dir / "result.json").write_text(json.dumps(failure, indent=2) + "\n")
+        raise
+    finally:
+        if coordinator is not None:
+            coordinator.rclpy.shutdown()
+        for proc in (player, stack):
+            if proc is not None and proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGINT)
+                    proc.wait(timeout=10)
+                except (subprocess.TimeoutExpired, ProcessLookupError):
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        stack_log.close()
+        player_log.close()
+        (run_dir / "run_status.json").write_text(json.dumps({"status": status, "error": error}, indent=2) + "\n")
+        for key, value in parent_ros_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
+    output.mkdir(parents=True, exist_ok=False)
+    report: dict[str, Any] = {"status": "NOT_RUN", "runs_requested": runs,
+                              "runs_passed": 0, "phase": "input_preflight",
+                              "gates": {
+                                  "input_and_initialization_qualification": {"status": "NOT_RUN"},
+                                  "complete_short_window_replay": {"status": "NOT_RUN"},
+                                  "multi_run_repeatability": {"status": "NOT_RUN"}}}
+    try:
+        if runs < 3:
+            raise RuntimeError("replay qualification requires at least three independent runs")
+        config = load_config(config_path)
+        source_audit = _read_bag(config)
+        report["source_input_audit"] = {key: value for key, value in source_audit.items() if key != "rows"}
+        derived_config, prep_manifest = _prepare_barrier_bag(config, output)
+        report["prepared_input_manifest"] = prep_manifest
+        audit = _read_bag(derived_config)
+        audit_summary = {key: value for key, value in audit.items() if key != "rows"}
+        audit_summary.update({"status": "PASS", "source_init_record_ns": source_audit["init"]["record_ns"],
+                              "source_init_header_ns": source_audit["init"]["header_ns"],
+                              "source_short_window": {key: source_audit[key] for key in (
+                                  "first_record_ns", "last_record_ns", "selected_duration_ns",
+                                  "selected_event_count", "record_window_start_ns", "record_window_end_ns")}})
+        (output / "input_preflight.json").write_text(json.dumps(audit_summary, indent=2) + "\n")
+        report.update({"phase": "short_window_playback", "input_preflight": audit_summary,
+                       "prepared_input_manifest": prep_manifest})
+        report["gates"]["input_and_initialization_qualification"] = {
+            "status": "PASS", "window_start_ns": audit["record_window_start_ns"],
+            "window_end_ns": audit["record_window_end_ns"],
+            "pre_init_warmup_ns": audit["pre_init_warmup_ns"],
+            "post_init_window_ns": audit["event_window_after_init_ns"],
+            "pre_init_counts": audit["pre_init_counts"],
+            "sensor_header_history": audit["sensor_header_history"],
+            "clock_payload_age_ns": prep_manifest["initialization_clock_age_ns"],
+            "production_clock_age_limit_ns": config["initialization"]["max_clock_header_age_ns"]}
+        results = []
+        vectors = []
+        traces = []
+        trajectory_data = []
+        columns = config["result_columns"]
+        for index in range(1, runs + 1):
+            try:
+                result = _run_once(config, output, index, audit)
+            except Exception:
+                failed = output / f"run_{index:02d}" / "result.json"
+                if failed.exists():
+                    report.setdefault("short_window_runs", []).append(json.loads(failed.read_text()))
+                raise
+            results.append(result)
+            report["runs_passed"] = len(results)
+            report["short_window_runs"] = results
+            rel = config["result_file"].replace("${run_dir}/", "")
+            trace = output / f"run_{index:02d}" / rel
+            vectors.append(_load_final_vector(trace, columns))
+            stamps, trajectory = _load_numeric_trace(trace, columns)
+            trajectory_data.append((stamps, trajectory))
+            trace_rows = len(stamps)
+            traces.append({"path": str(trace), "sha256": sha256(trace), "rows": trace_rows,
+                           "complete": trace_rows > 0})
+        report["phase"] = "three_run_repeatability"
+        tolerance = float(config.get("repeatability_tolerance", 1e-8))
+        reference = vectors[0]
+        max_delta = max(abs(value - reference[i]) for vector in vectors[1:]
+                        for i, value in enumerate(vector))
+        event_order = [item["event_order"] for item in results]
+        receive_counts = [item["final_receive_counts"] for item in results]
+        init_headers = [item["init"]["header_ns"] for item in results]
+        init_hashes = [item["init"]["payload_sha256"] for item in results]
+        repeatable = (max_delta <= tolerance and len(set(init_headers)) == 1 and
+                      len(set(init_hashes)) == 1 and all(order == event_order[0] for order in event_order) and
+                      all(counts == audit["total_counts"] for counts in receive_counts) and
+                      all(item["native_initialized"] == "true" and item["continuous_playback_complete"]
+                          for item in results) and all(item["complete"] for item in traces))
+        trajectory_check = _trace_repeatability(trajectory_data, tolerance)
+        repeatable = repeatable and trajectory_check["repeatable"]
+        report["gates"] = {
+            "input_and_initialization_qualification": {
+                "status": "PASS", "window_start_ns": audit["record_window_start_ns"],
+                "window_end_ns": audit["record_window_end_ns"],
+                "pre_init_warmup_ns": audit["pre_init_warmup_ns"],
+                "post_init_window_ns": audit["event_window_after_init_ns"],
+                "pre_init_counts": audit["pre_init_counts"],
+                "sensor_header_history": audit["sensor_header_history"],
+                "clock_payload_age_ns": prep_manifest["initialization_clock_age_ns"],
+                "production_clock_age_limit_ns": config["initialization"]["max_clock_header_age_ns"]},
+            "complete_short_window_replay": {
+                "status": "PASS" if len(results) == runs and all(
+                    item["continuous_playback_complete"] for item in results) else "NOT_RUN",
+                "runs_completed": len(results), "runs_requested": runs,
+                "input_counts_match": all(counts == audit["total_counts"] for counts in receive_counts)},
+            "multi_run_repeatability": {
+                "status": "PASS" if repeatable else "NOT_RUN",
+                "max_final_vector_delta": max_delta, "trajectory": trajectory_check,
+                "initialization_headers_identical": len(set(init_headers)) == 1,
+                "initialization_payloads_identical": len(set(init_hashes)) == 1,
+                "per_run_input_counts_identical": all(counts == audit["total_counts"]
+                                                        for counts in receive_counts)}}
+        report.update({"status": "PASS" if repeatable else "NOT_RUN",
+                       "init_header_ns": init_headers, "init_payload_sha256": init_hashes,
+                       "event_order_by_run": event_order, "final_receive_counts_by_run": receive_counts,
+                       "native_init_logs": [item["native_init_log"] for item in results],
+                       "final_traces": traces, "final_result_columns": columns,
+                       "final_result_vectors": vectors, "max_final_result_delta": max_delta,
+                       "trajectory_repeatability": trajectory_check,
+                       "repeatability_tolerance": tolerance, "repeatable": repeatable,
+                       "input_bag_sha256": audit["bag_sha256"]})
+        if not repeatable:
+            raise RuntimeError("three-run initialization, delivery, event order, trace, or final vector differs")
+        return report
+    except Exception as exc:
+        report["status"] = "NOT_RUN"
+        report["reason"] = f"{type(exc).__name__}: {exc}"
+        if report["gates"]["input_and_initialization_qualification"]["status"] == "PASS":
+            if report["gates"]["complete_short_window_replay"]["status"] != "PASS":
+                report["gates"]["complete_short_window_replay"] = {
+                    "status": "NOT_RUN", "runs_completed": report.get("runs_passed", 0),
+                    "runs_requested": runs, "reason": report["reason"]}
+            report["gates"]["multi_run_repeatability"].update(
+                {"status": "NOT_RUN", "reason": report["reason"]})
+        else:
+            report["gates"]["input_and_initialization_qualification"] = {
+                "status": "NOT_RUN", "reason": report["reason"]}
+        if report["phase"] == "input_preflight":
+            (output / "input_preflight.json").write_text(json.dumps(report, indent=2) + "\n")
+        raise
+    finally:
+        (output / "qualification.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--runs", type=int, default=3)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(qualify(args.config.resolve(), args.output.resolve(), args.runs), indent=2))
+        return 0
+    except Exception as exc:
+        print(f"NOT RUN: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
