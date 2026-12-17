@@ -330,6 +330,12 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pose Header and payload"):
             runner._runtime_contract(self.config)
 
+    def test_topic_pub_sensor_history_stops_at_exact_delivery_event(self):
+        self.assertEqual(runner.preinit_history_end("topic_pub", 12, 18), 13)
+        self.assertEqual(runner.preinit_history_end("native", None, 18), 19)
+        with self.assertRaisesRegex(RuntimeError, "no recorded delivery event"):
+            runner.preinit_history_end("topic_pub", None, 18)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {

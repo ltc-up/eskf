@@ -5,8 +5,12 @@ that delivers `/initialpose3d`, an NDT initialization event, or ESKF startup.
 Run it after sourcing ROS Jazzy and the exact message/node overlays recorded in
 the config. Each run uses a separate checked CycloneDDS domain and output folder.
 
-The config selects a bag-embedded initialization event and the exact topic list;
-the initialization payload is not synthesized or modified. Preflight separately
+The default config selects a bag-embedded initialization event and the exact topic list;
+the initialization payload is not synthesized or modified. The real-vehicle
+`topic_pub` mode is reserved for a pose payload copied from a pinned source topic
+and Header in that same bag. The runner rechecks the source CDR hash, waits for
+the bounded `/clock`/Header window, then invokes `ros2 topic pub` with the exact
+message and records the publisher endpoint and QoS. Preflight separately
 checks MCAP record time, Header time, the original `/clock` payload, initialization
 frame and QoS, and sensor Header recency. It creates a separate, hash-recorded
 derived bag that preserves all CDR payloads and sensor/clock record times while
@@ -123,7 +127,9 @@ See `sim0_regression.example.yaml`; small arm configs may use `extends` to inher
 its bag, QoS, graph and timing contract while changing only explicitly declared
 experiment parameters. The launch command may use `${param_file}`
 and `${run_dir}` placeholders. The supported default initialization event is a
-single `/initialpose3d` message embedded in the bag. Inputs that need a derived
+single `/initialpose3d` message embedded in the bag. A real-vehicle `topic_pub`
+initialization requires an explicitly pinned bag pose source and bounded Header
+timing contract. Inputs that need a derived
 sidecar event must first be created by a separately documented, hash-recorded
 bag preparation step; the runner will reject a missing or ambiguous event.
 

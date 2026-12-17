@@ -43,6 +43,15 @@ def stamp_ns_from_mapping(stamp: dict[str, Any]) -> int:
     return int(stamp.get("sec", -1)) * 1_000_000_000 + int(stamp.get("nanosec", -1))
 
 
+def preinit_history_end(mode: str, delivery_index: int | None, accepted_index: int) -> int:
+    """Exclusive row bound for proving the history available when init was delivered."""
+    if mode == "topic_pub":
+        if delivery_index is None:
+            raise RuntimeError("topic_pub initialization has no recorded delivery event")
+        return delivery_index + 1
+    return accepted_index + 1
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -894,6 +903,8 @@ class ReplayCoordinator:
         self.native_init_log: str | None = None
         self.native_init_details: dict[str, Any] | None = None
         self.external_init_publisher: dict[str, Any] | None = None
+        self.external_init_delivery_index: int | None = None
+        self.external_pre_init_counts: dict[str, int] | None = None
         rclpy.init(args=None)
         self.node = Node("replay_test_runner")
         self.clock_ns: int | None = None
@@ -1358,6 +1369,8 @@ class ReplayCoordinator:
                     if age_ns > limit_ns:
                         raise RuntimeError(f"ROS /clock passed source EKF pose Header by {age_ns} ns; "
                                            f"production limit is {limit_ns} ns")
+                    self.external_init_delivery_index = index
+                    self.external_pre_init_counts = dict(expected)
                     self.external_init_publisher = self._publish_external_initial_pose()
                     external_published = True
                 if self.diag.get("eskf_localizer/state", {}).get("initialized") == "true":
@@ -1375,12 +1388,15 @@ class ReplayCoordinator:
             missing_init_map = required - set(self.config.get("diagnostic_source_map", {}))
             if missing_init_map:
                 raise RuntimeError(f"native initialization delivery is not counted for {sorted(missing_init_map)}")
+            qualified_pre_init_counts = (self.external_pre_init_counts
+                                         if init_mode == "topic_pub" else expected)
             for topic, minimum in self.config["pre_init_min_counts"].items():
-                if topic in required and expected.get(topic, 0) < int(minimum):
+                if topic in required and qualified_pre_init_counts.get(topic, 0) < int(minimum):
                     raise RuntimeError(f"native initialization lacks pre-init delivery for {topic}: "
-                                       f"{expected.get(topic, 0)} < {minimum}")
+                                       f"{qualified_pre_init_counts.get(topic, 0)} < {minimum}")
             histories = {topic: [] for topic in required - set(self.config.get("headerless_sensor_topics", []))}
-            for _, topic, header_ns in rows[:init_index + 1]:
+            history_end = preinit_history_end(init_mode, self.external_init_delivery_index, init_index)
+            for _, topic, header_ns in rows[:history_end]:
                 if topic in histories and header_ns is not None:
                     histories[topic].append(header_ns)
             self.audit["sensor_header_history"] = _check_header_history(
@@ -1523,6 +1539,8 @@ class ReplayCoordinator:
         return {
             "status": "PASS", "domain_id": self.domain_id, "init": self.audit["init"],
             "init_index": init_index, "native_init_log": init_log,
+            "initialization_delivery_index": self.external_init_delivery_index,
+            "pre_init_receive_counts_at_delivery": self.external_pre_init_counts,
             "short_window": {key: self.audit[key] for key in (
                 "record_window_start_ns", "record_window_end_ns", "first_record_ns",
                 "last_record_ns", "selected_duration_ns", "selected_event_count")},
