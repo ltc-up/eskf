@@ -21,8 +21,8 @@ exact event Header.
 
 At pre-roll barriers, runner checks ESKF diagnostic receive counts against the
 selected bag events. At EOF it checks all configured input counts, final
-simulated time, result trace, and cross-run repeatability. Any failed condition
-produces `NOT_RUN` and terminates both processes. It never changes production
+simulated time, result trace, and cross-run repeatability. Hard-gate failures stop the run and clean up the stack/player. Completed
+nondeterministic replay is reported separately from a failed hard gate. It never changes production
 freshness rules, Headers, or the state machine.
 
 For initialization regression, set `pre_init_warmup_ns` and
@@ -54,6 +54,68 @@ The runner requires `parameter_file`, `trace_parameter_overrides`, and
 `result_columns` for three-run result equality. `parameter_overrides` is intended
 for explicit experiment arms; it is part of the run manifest and is never
 autotuned. Trace-path overrides are output-path changes only.
+
+## Before a new run
+
+First follow the repository's `AGENTS.md`: search existing results across Git
+branches, recompute from raw archives when possible, and identify the smallest
+missing condition. Reuse a barrier certificate only for the same prepared input
+and initialization contract. This does **not** reuse runtime qualification:
+every arm and repetition starts by checking the actual environment again.
+
+The current runner requires a `runtime_contract` for live execution. Older
+checked-in and archived configs are reproducibility evidence: migrate a copy to
+the current contract before any new execution. Do not edit old reports or call
+an old runner to bypass the gate. Use the verified ESKF build interface and
+source any additional message/interface dependencies in the runner's own
+environment, not only inside `stack_command`.
+
+The contract records the dataset/domain, explicit input kind and bag fingerprint, hashed
+launch/YAML/map files, expected executing/mapped ELF files, and critical ROS
+parameters to query from the live nodes. Set `input_kind: raw` for an input
+that still needs barrier preparation, or `input_kind: prepared` with the exact
+matching `prepared_input_certificate`. A directory name is not an input-kind
+certificate. Use the real values for this run:
+copying text from a prior audit, hashing a file that is not actually loaded, or
+checking package discovery alone does not qualify the stack. If a setting is
+compiled in and not a ROS parameter, use independently observable startup
+evidence and stop if its effective value cannot be established.
+
+For a static-only check, run:
+
+```sh
+python3 research/replay_test_runner/replay_test_runner.py CONFIG --output NEW_DIR --preflight-only
+```
+
+A static pass still records overall `NOT_RUN`: it starts no ROS stack or
+player, creates no derived bag, and cannot certify runtime values. A live run
+must independently validate the launched ESKF executable and its mapped
+libraries against the qualified build, read effective parameters including the
+per-run trace path, and check actual graph endpoints. For raw LiDAR, declare
+`input_subscribers` for the fusion inputs, the complete NDT→ESKF interface and
+native activation service, fingerprint the fusion/NDT YAML and map, and supply
+observed startup log literals in `startup_log_contains`. A log token that only
+says "map loaded" or gives point count cannot establish the effective path or
+hash; qualify that separately if the binary does not expose it. For example,
+the SIM-1 fusion binary refers to the staged
+`lidar_fusion_undistorition/config/lidar_fusion_undistorition_param.yaml`;
+an NDT overlay refers to its own `lidar_ndt/config/lidar_ndt_param.yaml`.
+Record the absolute paths embedded in the exact loaded libraries and the bytes
+reached through any archive compatibility links, not only the source template.
+Declare the bag publisher's live destination node in `input_subscribers` for
+each raw LiDAR topic and for any required subscription outside the ESKF node. The timestamp
+for a completed trace must be `state_header_ns` rather than wall time or row
+order. For analyses that need a minimum density or exact physical-time
+window, declare `runtime_contract.trace_coverage` limits before running:
+`min_rows`, `max_gap_ns`, `start_ns` (first state no later), and
+`end_ns` (last state no earlier). A trace's existence alone does not qualify
+its publish rate or coverage.
+
+The native ESKF node may require a brief live stream after initialization to
+reach its normal activation state. Do not bypass that gate or score output
+before publication is confirmed. The strict contract is an engineering gate,
+not a claim that the scientific comparisons, TF/reference alignment or
+performance acceptance have been proved automatically.
 
 ## Configuration shape
 

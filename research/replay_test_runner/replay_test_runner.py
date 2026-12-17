@@ -17,6 +17,7 @@ import math
 import os
 import re
 import signal
+import shlex
 import subprocess
 import sys
 import time
@@ -495,6 +496,233 @@ def _prepare_barrier_bag(config: dict[str, Any], output: Path,
     return derived_config, manifest
 
 
+_ESKF_FILES = {"eskf_node", "libeskf_ros.so", "libeskf_core.so"}
+
+
+def _file_snapshot(paths) -> dict:
+    # A barrier preparation can take minutes. Reuse hashes across repetitions
+    # only while their exact files, including symlink targets, remain unchanged.
+    snapshot = {}
+    for path in paths:
+        stat = Path(path).stat()
+        snapshot[str(path)] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return snapshot
+
+
+def _source_identity() -> dict[str, str]:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "--no-optional-locks", *args],
+                                       cwd=Path(__file__).resolve().parent, text=True).strip()
+    return {"branch": git("branch", "--show-current"), "commit": git("rev-parse", "HEAD"),
+            "status": git("status", "--porcelain"), "runner_sha256": sha256(Path(__file__))}
+
+
+def _runtime_contract(config: dict[str, Any], source_audit: dict[str, Any] | None = None) -> dict:
+    """Bind the *configured input* (not a subsequently prepared bag) to a reviewed manifest."""
+    contract = config.get("runtime_contract")
+    if not isinstance(contract, dict) or not contract:
+        raise RuntimeError("missing runtime_contract; archived configs are not execution certificates")
+    if source_audit is not None:
+        if source_audit["bag_sha256"] != contract.get("bag_sha256"):
+            raise RuntimeError("configured bag SHA256 differs from runtime_contract.bag_sha256")
+        return contract
+
+    expected_kind = "prepared" if config.get("prepared_input_certificate") else "raw"
+    if contract.get("input_kind") != expected_kind:
+        raise RuntimeError("runtime_contract.input_kind must be raw or prepared with prepared_input_certificate")
+    dataset = contract.get("dataset")
+    domain = contract.get("domain")
+    if not isinstance(dataset, str) or not dataset.strip() or domain not in ("simulation", "real_vehicle"):
+        raise RuntimeError("runtime_contract requires a dataset and domain: simulation or real_vehicle")
+    if dataset.upper().startswith("SIM-") and domain != "simulation":
+        raise RuntimeError("SIM dataset cannot use a real_vehicle contract")
+    if not re.fullmatch("[0-9a-f]{64}", str(contract.get("bag_sha256", ""))):
+        raise RuntimeError("runtime_contract.bag_sha256 must pin the configured input")
+    for group in ("artifacts", "loaded_files", "parameters"):
+        if not isinstance(contract.get(group), dict) or not contract[group]:
+            raise RuntimeError(f"runtime_contract.{group} must be a nonempty mapping")
+    target = config["expected_node"]
+    if not contract["parameters"].get(target):
+        raise RuntimeError(f"runtime_contract.parameters must pin effective parameters for {target}")
+    for node, values in contract["parameters"].items():
+        if not node.startswith("/") or not isinstance(values, dict) or any(
+                v is None or isinstance(v, dict) for v in values.values()):
+            raise RuntimeError(f"expected absolute node and dotted parameter keys: {node}")
+        if values.get("use_sim_time", True) is not True:
+            raise RuntimeError(f"{node} must use the bag clock")
+    traces = config.get("trace_parameter_overrides", {})
+    if (not traces.get("research.state_trace_path") or
+            traces["research.state_trace_path"] != config["result_file"].removeprefix("${run_dir}/") or
+            traces.keys() & config.get("parameter_overrides", {}).keys() or
+            len(set(traces.values())) != len(traces) or any(
+                not p or Path(p).is_absolute() or ".." in Path(p).parts for p in traces.values())):
+        raise RuntimeError("result_file must bind to a unique run-local research.state_trace_path")
+    if not any("${param_file}" in item for item in config["stack_command"]):
+        raise RuntimeError("stack_command does not use the generated ${param_file}")
+    artifacts = {Path(p).resolve() for p in contract["artifacts"]}
+    for key in ("qos_override_file", "parameter_file"):
+        if not config.get(key) or Path(config[key]).resolve() not in artifacts:
+            raise RuntimeError(f"runtime_contract.artifacts must include {key}")
+    command = config["stack_command"]
+    # Only inspect arguments. Never execute a shell prefix to "probe" the environment.
+    argv = shlex.split(command[-1]) if len(command) >= 3 and command[-2] in ("-c", "-lc") else command
+    launch = [Path(s) for s in argv if s.endswith(".launch.py")]
+    if len(launch) != 1 or not launch[0].is_absolute() or launch[0].resolve() not in artifacts:
+        raise RuntimeError("pin the absolute entry launch file actually named in stack_command")
+    loaded = {Path(p).name for p in contract["loaded_files"]}
+    if not _ESKF_FILES <= loaded or len(loaded) != len(contract["loaded_files"]):
+        raise RuntimeError(f"loaded_files must pin unique basenames including {sorted(_ESKF_FILES)}")
+    markers = contract.get("startup_log_contains", [])
+    if not isinstance(markers, list) or any(not isinstance(s, str) or not s.strip() for s in markers):
+        raise RuntimeError("startup_log_contains must be a list of nonempty literal strings")
+    inputs = contract.get("input_subscribers", {})
+    if not isinstance(inputs, dict) or any(
+            t not in config["topics"] or not n.startswith("/") for t, n in inputs.items()):
+        raise RuntimeError("input_subscribers must map selected bag topics to absolute node names")
+    lidar = {t for t in config["topics"] if t.endswith("/points") and "lidar" in t}
+    if lidar:
+        if (not lidar <= inputs.keys() or not config.get("activation_service") or
+                not config.get("internal_topic_checks") or
+                int(config.get("internal_source_min_counts", {}).get("LIDAR", 0)) < 1):
+            raise RuntimeError("raw LiDAR requires input_subscribers, activation and internal LiDAR checks")
+        if not markers or not any(p.suffix.lower() == ".pcd" for p in artifacts):
+            raise RuntimeError("raw LiDAR requires pinned map and startup_log_contains evidence")
+        if dataset.upper() == "SIM-1":
+            if not {"lidar_fusion_undistorition_node", "liblidar_ndt.so"} <= loaded or any(
+                    "_v1" in p for p in contract["loaded_files"]):
+                raise RuntimeError("SIM-1 requires native simulation fusion/NDT, not real-car v1")
+
+    for group in ("artifacts", "loaded_files"):
+        for name, digest in contract[group].items():
+            path = Path(name)
+            if not path.is_absolute() or not path.is_file() or sha256(path) != digest:
+                raise RuntimeError(f"runtime_contract.{group}: missing file or SHA256 mismatch: {path}")
+    if lidar and dataset.upper() == "SIM-1":
+        _check_sim1_artifacts(contract)
+    limits = contract.get("trace_coverage", {})
+    if (not isinstance(limits, dict) or set(limits) - {"min_rows", "max_gap_ns", "start_ns", "end_ns"} or
+            any(type(v) is not int or v < 0 for v in limits.values()) or
+            limits.get("start_ns", 0) > limits.get("end_ns", 2**63 - 1)):
+        raise RuntimeError("invalid runtime_contract.trace_coverage")
+    return contract
+
+
+def _verify_build(loaded_files: dict[str, str]) -> str:
+    """Reuse the workspace's commit, dependency, ROS prefix and ldd checks."""
+    workspace = "/media/ltc/新加卷/autoeagle/eskf_build/eskf-workspace"
+    check = subprocess.run(["bash", workspace, "verify"], capture_output=True, text=True, timeout=120)
+    if check.returncode or "ESKF_OVERLAY_OK" not in check.stdout.splitlines():
+        raise RuntimeError(f"eskf-workspace verify failed: {check.stderr[-1000:]}")
+    install = next(line.split("=", 1)[1] for line in check.stdout.splitlines() if line.startswith("install="))
+    prefix = Path(install) / "eskf_localizer"
+    for name in loaded_files:
+        path = Path(name)
+        if path.name in _ESKF_FILES:
+            expected = prefix / "lib" / ("eskf_localizer" if path.name == "eskf_node" else "") / path.name
+            if path.resolve() != expected.resolve():
+                raise RuntimeError(f"stale ESKF build: expected {expected}, got {path}")
+    return str(prefix)
+
+
+def _stack_processes(pid: int):
+    """Follow only our launch descendants, including children in separate process groups."""
+    pending, seen = [pid], set()
+    while pending:
+        child = pending.pop()
+        if child in seen:
+            continue
+        seen.add(child)
+        proc = Path("/proc") / str(child)
+        for children in proc.glob("task/*/children"):
+            try:
+                pending.extend(map(int, children.read_text().split()))
+            except FileNotFoundError:
+                continue  # short-lived launch thread
+        yield proc
+
+
+def _check_loaded_files(expected: dict[str, str], stack_pid: int) -> dict[str, int]:
+    """Match real mapped objects and inodes; a copy in another process is not proof."""
+    files = {Path(name).name: Path(name).resolve(strict=True) for name in expected}
+    observed: dict[str, int] = {}
+    for proc in _stack_processes(stack_pid):
+        try:
+            exe = (proc / "exe").resolve(strict=True)
+            maps = (proc / "maps").read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        for line in maps:
+            row = line.split(maxsplit=5)
+            if len(row) != 6 or not row[5].startswith("/"):
+                continue
+            name = Path(row[5].removesuffix(" (deleted)")).name
+            if name not in files:
+                continue
+            path = files[name]
+            stat = path.stat()
+            dev = tuple(int(v, 16) for v in row[3].split(":"))
+            if (Path(row[5]).resolve() != path or stat.st_ino != int(row[4]) or
+                    dev != (os.major(stat.st_dev), os.minor(stat.st_dev)) or
+                    (".so" not in name and exe != path)):
+                raise RuntimeError(f"unexpected runtime file for {name}: {row[5]} (expected {path})")
+            if observed.setdefault(name, int(proc.name)) != int(proc.name):
+                raise RuntimeError(f"multiple stack processes mapped {name}")
+    if missing := files.keys() - observed.keys():
+        raise RuntimeError(f"required runtime files not loaded by launched stack: {sorted(missing)}")
+    if len({observed[n] for n in _ESKF_FILES if n in observed}) > 1:
+        raise RuntimeError("ESKF executable and libraries are not in the same process")
+    for name, digest in expected.items():
+        if sha256(Path(name)) != digest:
+            raise RuntimeError(f"loaded file SHA256 changed: {name}")
+    return observed
+
+
+def _check_topic_types(topic: str, expected: str, endpoints: list[Any]) -> None:
+    observed = [ep.topic_type for ep in endpoints]
+    if not expected or not observed or any(value != expected for value in observed):
+        raise RuntimeError(f"topic type mismatch on {topic}: expected {expected}, got {observed}")
+
+
+def _check_sim1_artifacts(contract: dict) -> None:
+    # These native components use compiled-in YAML paths, not ROS parameters.
+    binaries = {Path(p).name: Path(p) for p in contract["loaded_files"]}
+    settings = {}
+    for library, filename in (("liblidar_fusion_undistorition.so", "lidar_fusion_undistorition_param.yaml"),
+                              ("liblidar_ndt.so", "lidar_ndt_param.yaml")):
+        paths = [p for p in contract["artifacts"] if Path(p).name == filename]
+        if (len(paths) != 1 or library not in binaries or
+                os.fsencode(paths[0]) + b"\0" not in binaries[library].read_bytes()):
+            raise RuntimeError(f"SIM-1 requires the compiled {filename} path for {library}")
+        settings[library] = yaml.safe_load(Path(paths[0]).read_text())
+    fusion, ndt = settings.values()
+    reference = Path(__file__).resolve().parents[1] / "sim1/lidar_fusion_sim.yaml"
+    sim = yaml.safe_load(reference.read_text())
+    if (fusion.get("use_undistortion") is not False or fusion.get("undistort_to_frame_end") is not False
+            or fusion.get("lidar_external") != sim["lidar_external"]):
+        raise RuntimeError("SIM-1 fusion deskew, timestamp or extrinsics mismatch")
+    if not Path(ndt["pcd_path"]).is_absolute() or Path(ndt["pcd_path"]).resolve() not in {
+            Path(p).resolve() for p in contract["artifacts"] if p.lower().endswith(".pcd")}:
+        raise RuntimeError("SIM-1 NDT configured PCD is not pinned by runtime_contract")
+
+
+def _check_trace_coverage(trace: Path, stamps: list[str], contract: dict) -> dict:
+    with trace.open(newline="") as stream:
+        fields = next(csv.reader(stream))
+    if not {"state_header_ns", "event_cutoff_id"} <= set(fields):
+        raise RuntimeError(f"native trace needs state_header_ns and event_cutoff_id: {trace}")
+    times = list(map(int, stamps))
+    coverage = {"rows": len(times), "first_header_ns": times[0], "last_header_ns": times[-1],
+                "max_gap_ns": max((b - a for a, b in zip(times, times[1:])), default=0)}
+    limits = contract.get("trace_coverage", {})
+    for key, metric in (("min_rows", "rows"), ("max_gap_ns", "max_gap_ns"),
+                        ("start_ns", "first_header_ns"), ("end_ns", "last_header_ns")):
+        if key in limits:
+            over = coverage[metric] > limits[key] if key in ("start_ns", "max_gap_ns") else coverage[metric] < limits[key]
+            if over:
+                raise RuntimeError(f"state trace coverage failed {key}={limits[key]}: {coverage}")
+    return coverage
+
+
 class ReplayCoordinator:
     def __init__(self, config: dict[str, Any], run_dir: Path, domain_id: int,
                  bag_audit: dict[str, Any], stack_log: Path):
@@ -603,13 +831,13 @@ class ReplayCoordinator:
                     if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_pub]
             subs = [ep for ep in self._endpoints(topic)
                     if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_sub]
-            if len(pubs) != 1 or len(subs) != 1:
+            if len(pubs) != 1 or len(subs) != 1 or len(self._endpoints(topic, publisher=True)) != 1:
                 raise RuntimeError(f"internal topic endpoints do not match {topic}: "
                                    f"publisher={len(pubs)} subscriber={len(subs)}")
             expected_type = contract.get("type")
             pub_type = getattr(pubs[0], "topic_type", None)
             sub_type = getattr(subs[0], "topic_type", None)
-            if expected_type and (pub_type != expected_type or sub_type != expected_type):
+            if not expected_type or pub_type != expected_type or sub_type != expected_type:
                 raise RuntimeError(f"internal topic type mismatch on {topic}: "
                                    f"expected={expected_type}, publisher={pub_type}, subscriber={sub_type}")
             offered_profile, requested_profile = pubs[0].qos_profile, subs[0].qos_profile
@@ -629,6 +857,7 @@ class ReplayCoordinator:
             eps = self._target_endpoints(topic)
             if not eps:
                 raise RuntimeError(f"expected node has no subscription on {topic}")
+            _check_topic_types(topic, self.audit["topic_types"][topic], eps)
             profiles = [ep.qos_profile for ep in eps]
             qos_report[topic] = [{"reliability": qos_label(p.reliability, "reliability"),
                                   "durability": qos_label(p.durability, "durability"),
@@ -656,6 +885,94 @@ class ReplayCoordinator:
         clock_subs = self._target_endpoints(self.config.get("clock_topic", "/clock"))
         if not clock_subs:
             raise RuntimeError("target has no /clock subscription")
+
+    def _read_parameters(self, node: str, names: list[str]) -> dict:
+        from rclpy.parameter import parameter_value_to_python
+        from rclpy.parameter_client import AsyncParameterClient
+
+        client = self.parameters if node == self.config["expected_node"] else AsyncParameterClient(self.node, node)
+        if not client.wait_for_services(timeout_sec=5.0):
+            raise RuntimeError(f"parameter services unavailable for {node}")
+        future = client.get_parameters(names)
+        self.spin_until(future.done, 5.0, f"effective parameters for {node}")
+        values = future.result().values
+        if len(values) != len(names):
+            raise RuntimeError(f"incomplete parameter response from {node}")
+        return {k: parameter_value_to_python(v) for k, v in zip(names, values)}
+
+    def _check_runtime_parameters(self, param: Path) -> dict:
+        # YAML is the requested state, never evidence of the active state.
+        target = self.config["expected_node"]
+        by_node = {node: dict(values) for node, values in self.config["runtime_contract"]["parameters"].items()}
+        for node in _required_stack_nodes(self.config):
+            if not node.endswith("_container"):
+                by_node.setdefault(node, {})
+        for name, value in _flatten_parameters(yaml.safe_load(param.read_text())["/**"]["ros__parameters"]):
+            if name in by_node[target] and (type(value) is not type(by_node[target][name])
+                                             or value != by_node[target][name]):
+                raise RuntimeError(f"generated parameter conflicts with runtime_contract: {target}.{name}")
+            by_node[target][name] = value
+        actual = {}
+        for node, requested in by_node.items():
+            requested["use_sim_time"] = True
+            observed = self._read_parameters(node, sorted(requested))
+            for key, value in requested.items():
+                if value is None or type(observed.get(key)) is not type(value) or observed[key] != value:
+                    raise RuntimeError(f"effective parameter mismatch {node}.{key}: "
+                                       f"expected {value!r}, got {observed.get(key)!r}")
+            actual[node] = observed
+        return actual
+
+    def _check_activation_service(self, timeout: float) -> None:
+        if self.activation_cfg:
+            if (self.activation_cfg.get("data", True) is not True or
+                    not self.activation_client.wait_for_service(timeout_sec=timeout)):
+                raise RuntimeError(f"SetBool activation service unavailable: {self.activation_cfg['name']}")
+            target = self.config["expected_node"]
+            namespace, _, name = target.rpartition("/")
+            services = dict(self.node.get_service_names_and_types_by_node(name, namespace or "/"))
+            if services.get(self.activation_cfg["name"]) != ["std_srvs/srv/SetBool"]:
+                raise RuntimeError(f"activation service not owned by {target}")
+
+    def _check_stack(self, param: Path, timeout: float) -> dict:
+        contract = self.config["runtime_contract"]
+        nodes = set(contract["parameters"]) | _required_stack_nodes(self.config)
+        nodes.update(contract.get("input_subscribers", {}).values())
+        self.spin_until(lambda: nodes <= self._names(), timeout, "runtime contract nodes")
+        graph = [f"{ns.rstrip('/')}/{n}" for n, ns in self.node.get_node_names_and_namespaces()]
+        if duplicated := sorted(n for n in nodes if graph.count(n) != 1):
+            raise RuntimeError(f"ambiguous runtime nodes: {duplicated}")
+        self._check_activation_service(timeout)
+        parameters = self._check_runtime_parameters(param)
+        markers = contract.get("startup_log_contains", [])
+        for literal in markers:
+            self.spin_until(lambda: literal in self.event_log.read_text(errors="replace"),
+                            timeout, f"required startup log literal: {literal}")
+        if "TF/YAML conflict for" in self.event_log.read_text(errors="replace"):
+            raise RuntimeError("startup TF/YAML conflict for sensor extrinsics")
+        return {"parameters": parameters, "startup_log_contains": markers,
+                "generated_parameter_sha256": sha256(param)}
+
+    def _check_additional_inputs(self, timeout: float) -> dict:
+        report = {}
+        for topic, name in self.config["runtime_contract"].get("input_subscribers", {}).items():
+            def subscribers():
+                return [ep for ep in self._endpoints(topic)
+                        if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == name]
+            self.spin_until(lambda: subscribers() and self._endpoints(topic, True), timeout,
+                            f"live bag connection {topic} -> {name}")
+            pubs, subs = self._endpoints(topic, True), subscribers()
+            if len(pubs) != 1 or pubs[0].node_name != "rosbag2_player" or pubs[0].node_namespace != "/":
+                raise RuntimeError(f"non-unique bag publisher for {topic}")
+            _check_topic_types(topic, self.audit["topic_types"][topic], pubs + subs)
+            def qos(ep):
+                return {key: qos_label(getattr(ep.qos_profile, key), key)
+                        for key in ("reliability", "durability")}
+            for sub in subs:
+                _check_qos_compatible(qos(pubs[0]), qos(sub), topic)
+            report[topic] = {"subscriber": name, "type": pubs[0].topic_type,
+                             "offered": qos(pubs[0]), "requested": [qos(s) for s in subs]}
+        return report
 
     def _counts(self) -> dict[str, int]:
         values = {}
@@ -704,7 +1021,8 @@ class ReplayCoordinator:
         self.spin_until(lambda: len(self._endpoints(clock_topic, publisher=True)) == 1,
                         timeout, "unique rosbag2 /clock publisher discovery")
         publishers = self._endpoints(clock_topic, publisher=True)
-        if len(publishers) != 1 or publishers[0].node_name != "rosbag2_player":
+        if (len(publishers) != 1 or publishers[0].node_name != "rosbag2_player" or
+                publishers[0].node_namespace != "/"):
             raise RuntimeError(f"expected unique player /clock source, observed {[p.node_name for p in publishers]}")
         init_topic = self.config["initialization"]["topic"]
         self.spin_until(lambda: any(ep.node_name == "rosbag2_player" for ep in
@@ -712,8 +1030,11 @@ class ReplayCoordinator:
                         timeout, "rosbag2 initialization publisher discovery")
         init_publishers = [ep for ep in self._endpoints(init_topic, publisher=True)
                            if ep.node_name == "rosbag2_player"]
-        if len(init_publishers) != 1:
+        if (len(init_publishers) != 1 or len(self._endpoints(init_topic, publisher=True)) != 1 or
+                init_publishers[0].node_namespace != "/"):
             raise RuntimeError("bag player did not create exactly one initialization publisher")
+        _check_topic_types(init_topic, self.audit["topic_types"][init_topic], init_publishers)
+        _check_topic_types(clock_topic, self.audit["topic_types"][clock_topic], publishers)
         init_qos = init_publishers[0].qos_profile
         if qos_label(init_qos.reliability, "reliability") != "RELIABLE" or \
                 qos_label(init_qos.durability, "durability") != "TRANSIENT_LOCAL":
@@ -726,8 +1047,9 @@ class ReplayCoordinator:
                             timeout, f"rosbag2 publisher discovery for {topic}")
             publishers = [ep for ep in self._endpoints(topic, publisher=True)
                           if ep.node_name == "rosbag2_player" and ep.node_namespace == "/"]
-            if len(publishers) != 1:
+            if len(publishers) != 1 or len(self._endpoints(topic, publisher=True)) != 1:
                 raise RuntimeError(f"expected one bag publisher for required sensor {topic}, found {len(publishers)}")
+            _check_topic_types(topic, self.audit["topic_types"][topic], publishers)
             profile = publishers[0].qos_profile
             offered = {"reliability": qos_label(profile.reliability, "reliability"),
                        "durability": qos_label(profile.durability, "durability")}
@@ -744,6 +1066,9 @@ class ReplayCoordinator:
                 for topic, contract in internal_contracts.items()), timeout,
                 "configured internal matcher-to-ESKF topics")
         internal_qos = self._check_internal_topics()
+        additional_inputs = self._check_additional_inputs(timeout)
+        if stack.poll() is not None or player.poll() is not None:
+            raise RuntimeError("stack or bag player exited before pre-roll")
         if not self.play_next.wait_for_service(timeout_sec=timeout):
             raise RuntimeError("rosbag2 play_next control service unavailable")
         paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused")
@@ -812,7 +1137,8 @@ class ReplayCoordinator:
                                  "response_message": response.message,
                                  "publication_active": activation_state.get("publication_active"),
                                  "activation": activation_state.get("activation"),
-                                 "activation_requested": activation_state.get("activation_requested")}
+                                 "activation_requested": activation_state.get("activation_requested"),
+                                 "observed_active_clock_ns": self.clock_ns}
 
         deadline = time.monotonic() + float(self.config.get("playback_timeout_s", 900))
         while player.poll() is None and time.monotonic() < deadline:
@@ -886,11 +1212,15 @@ class ReplayCoordinator:
             "clock_first_ns": self.clock_first_ns, "clock_final_ns": self.clock_ns,
             "clock_observed_count": self.clock_count, "clock_backwards": self.clock_backwards,
             "qos_subscriptions": qos_report, "continuous_playback_complete": True,
-            "sensor_publisher_qos": sensor_publisher_qos,
+            "sensor_publisher_qos": sensor_publisher_qos, "additional_input_qos": additional_inputs,
             "internal_topic_qos": internal_qos, "internal_receive_counts": internal_counts,
             "map_switch": self.map_switch_result,
             "player_returncode": player.returncode,
         }
+
+
+# The historical production EKF adapter injects a separate, non-ESKF coordinator.
+_NATIVE_COORDINATOR = ReplayCoordinator
 
 
 def _set_dotted(mapping: dict[str, Any], key: str, value: str) -> None:
@@ -916,6 +1246,14 @@ def load_config(path: Path) -> dict[str, Any]:
     return merge(base, document)
 
 
+def _flatten_parameters(values, prefix=""):
+    for name, value in values.items():
+        if isinstance(value, dict):
+            yield from _flatten_parameters(value, prefix + name + ".")
+        else:
+            yield prefix + name, value
+
+
 def _prepare_parameters(config: dict[str, Any], run_dir: Path) -> Path | None:
     source = config.get("parameter_file")
     if not source:
@@ -926,6 +1264,12 @@ def _prepare_parameters(config: dict[str, Any], run_dir: Path) -> Path | None:
         _set_dotted(doc["/**"]["ros__parameters"], key, str((run_dir / relative).resolve()))
     for key, value in config.get("parameter_overrides", {}).items():
         _set_dotted(doc["/**"]["ros__parameters"], key, value)
+    if "runtime_contract" in config:
+        for key, value in _flatten_parameters(doc["/**"]["ros__parameters"]):
+            if key.startswith("research.") and key.endswith("_path") and value:
+                path = Path(value).resolve()
+                if not path.is_relative_to(run_dir.resolve()) or path.exists():
+                    raise RuntimeError(f"refusing to overwrite an existing or non-run-local trace: {key}={path}")
     target = run_dir / "parameters.yaml"
     target.write_text(yaml.safe_dump(doc, sort_keys=False))
     return target
@@ -1063,6 +1407,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
     player_log = player_log_path.open("w")
     stack = player = coordinator = None
     status, error = "NOT_RUN", None
+    live = {"status": "NOT_RUN"}
     try:
         stack = subprocess.Popen(command, env=env, stdout=stack_log, stderr=subprocess.STDOUT,
                                  start_new_session=True, text=True)
@@ -1076,6 +1421,20 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
                                    f"all required stack nodes {sorted(required_stack_nodes)}")
         coordinator.spin_until(coordinator._subscriptions_visible, timeout,
                                "all configured ESKF subscriptions")
+        if isinstance(coordinator, _NATIVE_COORDINATOR) or "runtime_contract" in config:
+            contract = config["runtime_contract"]
+            coordinator.spin_until(lambda: set(contract["parameters"]) <= coordinator._names(),
+                                   timeout, "pinned stack node discovery")
+            pids = _check_loaded_files(contract["loaded_files"], stack.pid)
+            live["mapped_pids"] = pids
+            live.update(coordinator._check_stack(param, timeout))
+            # The native CSV header is buffered. Prove the file is actually open, not nonempty.
+            fds = Path("/proc") / str(pids["eskf_node"]) / "fd"
+            opened = {fd.resolve() for fd in fds.iterdir()}
+            state = (run_dir / config["trace_parameter_overrides"]["research.state_trace_path"]).resolve()
+            if not state.is_file() or state not in opened:
+                raise RuntimeError(f"native ESKF did not open this run's state trace: {state}")
+            live["state_trace"] = str(state)
         qos_report = coordinator._check_subscriptions()
         coordinator._check_sim_time()
         if coordinator._endpoints(config.get("clock_topic", "/clock"), publisher=True):
@@ -1083,6 +1442,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         qos_override = Path(config["qos_override_file"]).resolve()
         if not qos_override.is_file():
             raise RuntimeError(f"QoS override file not found: {qos_override}")
+        live["status"] = "PASS" if "mapped_pids" in live else "PRODUCTION_EKF_ADAPTER"
         player_command = ["ros2", "bag", "play", audit["bag_path"], "--start-paused",
                           "--disable-keyboard-controls", "--rate", str(config.get("rate", 1.0)),
                           "--wait-for-all-acked",
@@ -1091,7 +1451,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         player = subprocess.Popen(player_command, env=env, stdout=player_log,
                                   stderr=subprocess.STDOUT, start_new_session=True, text=True)
         result = coordinator.run(player, stack, qos_report)
-        result.update({"run_index": run_index, "run_dir": str(run_dir), "stack_command": command,
+        result.update({"stack_preflight": live, "run_index": run_index, "run_dir": str(run_dir), "stack_command": command,
                        "player_command": player_command, "parameter_file": str(param) if param else None,
                        "expected_stack_nodes": sorted(required_stack_nodes),
                        "parameter_source_sha256": sha256(Path(config["parameter_file"]).resolve())
@@ -1101,7 +1461,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
         return result
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
-        failure = {"status": "NOT_RUN", "run_index": run_index,
+        failure = {"status": "NOT_RUN", "stack_preflight": live, "run_index": run_index,
             "run_dir": str(run_dir), "reason": error, "stack_command": command,
             "input_audit": {key: value for key, value in audit.items() if key != "rows"},
             "expected_total_counts": audit["total_counts"],
@@ -1144,7 +1504,7 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
                 os.environ[key] = value
 
 
-def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
+def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool = False) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=False)
     report: dict[str, Any] = {"status": "NOT_RUN", "runs_requested": runs,
                               "runs_passed": 0, "phase": "input_preflight",
@@ -1161,7 +1521,24 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
         if runs < 3 and not diagnostic:
             raise RuntimeError("replay qualification requires at least three independent runs")
         report["experiment_mode"] = mode
+        tolerance = float(config.get("repeatability_tolerance", 1e-8))
+        if not 0 <= tolerance <= 1e-6:
+            raise RuntimeError("repeatability_tolerance must be finite and no looser than 1e-6")
+        if runs < 1:
+            raise ValueError("at least one run is required")
+        native = ReplayCoordinator is _NATIVE_COORDINATOR
+        report["source_identity"] = _source_identity()
+        report["config_path"] = str(config_path.resolve())
+        report["config_sha256"] = sha256(config_path)
+        report["effective_config"] = config
+        report["static_preflight"] = "NOT_RUN"
+        if native:
+            contract = _runtime_contract(config)
+            report["verified_eskf_prefix"] = _verify_build(contract.get("loaded_files", {}))
+            pinned = _file_snapshot(contract.get("artifacts", {}))
         source_audit = _read_bag(config)
+        if native:
+            _runtime_contract(config, source_audit)
         report["source_input_audit"] = {key: value for key, value in source_audit.items() if key != "rows"}
         certificate_path = config.get("prepared_input_certificate")
         if certificate_path:
@@ -1195,13 +1572,22 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                 raise RuntimeError("prepared input initialization does not match its certificate")
             if int(certificate.get("derived_record_ns", -1)) != source_audit["init"]["record_ns"]:
                 raise RuntimeError("prepared initialization delivery record time differs from certificate")
+            delay = source_audit["init"]["record_ns"] - source_audit["init"]["header_ns"]
+            if (certificate.get("delivery_delay_ns") != delay or
+                    abs(delay) > int(config["initialization"].get("max_delivery_delay_ns", 20_000_000))):
+                raise RuntimeError("prepared initialization delay does not match the production delivery contract")
             prep_manifest = dict(certificate)
             prep_manifest.update({"status": "CERTIFIED_REUSED_INPUT",
                                   "qualification_certificate": str(certificate_path),
                                   "bag_hash_rechecked": True,
                                   "initialization_header_rechecked": True})
             derived_config, audit = config, source_audit
-        else:
+        report["static_preflight"] = "PASS" if native else "PRODUCTION_EKF_ADAPTER"
+        if preflight_only:
+            report["reason"] = "static inputs only; live stack, initialization and playback NOT_RUN"
+            (output / "input_preflight.json").write_text(json.dumps(report, indent=2) + "\n")
+            return report
+        if not certificate_path:
             derived_config, prep_manifest = _prepare_barrier_bag(config, output, source_audit)
             audit = _read_bag(derived_config)
         report["prepared_input_manifest"] = prep_manifest
@@ -1230,6 +1616,9 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
         columns = config["result_columns"]
         for index in range(1, runs + 1):
             try:
+                if native and (report["source_identity"] != _source_identity() or
+                               _file_snapshot(pinned) != pinned):
+                    raise RuntimeError("Git source or pinned artifact changed since preflight")
                 result = _run_once(config, output, index, audit)
             except Exception:
                 failed = output / f"run_{index:02d}" / "result.json"
@@ -1237,18 +1626,19 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                     report.setdefault("short_window_runs", []).append(json.loads(failed.read_text()))
                 raise
             results.append(result)
-            report["runs_passed"] = len(results)
             report["short_window_runs"] = results
             rel = config["result_file"].replace("${run_dir}/", "")
             trace = output / f"run_{index:02d}" / rel
             vectors.append(_load_final_vector(trace, columns))
             stamps, trajectory, trace_columns = _load_numeric_trace(trace)
+            if native:
+                result["state_trace_coverage"] = _check_trace_coverage(trace, stamps, contract)
+            report["runs_passed"] = len(results)
             trajectory_data.append((stamps, trajectory, trace_columns))
             trace_rows = len(stamps)
             traces.append({"path": str(trace), "sha256": sha256(trace), "rows": trace_rows,
                            "complete": trace_rows > 0})
         report["phase"] = "three_run_repeatability"
-        tolerance = float(config.get("repeatability_tolerance", 1e-8))
         reference = vectors[0]
         max_delta = max((abs(value - reference[i]) for vector in vectors[1:]
                          for i, value in enumerate(vector)), default=0.0)
@@ -1333,9 +1723,12 @@ def main() -> int:
     parser.add_argument("config", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--preflight-only", action="store_true",
+                        help="verify static inputs and build only; do not prepare, launch or play")
     args = parser.parse_args()
     try:
-        print(json.dumps(qualify(args.config.resolve(), args.output.resolve(), args.runs), indent=2))
+        print(json.dumps(qualify(args.config.resolve(), args.output.resolve(), args.runs,
+                                 preflight_only=args.preflight_only), indent=2))
         return 0
     except Exception as exc:
         print(f"NOT RUN: {type(exc).__name__}: {exc}", file=sys.stderr)

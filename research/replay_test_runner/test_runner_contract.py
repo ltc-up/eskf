@@ -164,7 +164,9 @@ class ReplayRunnerContractTests(unittest.TestCase):
     def test_preflight_failure_writes_not_run_report(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "qualification"
-            with patch.object(runner, "_read_bag", side_effect=RuntimeError("missing warmup")):
+            with patch.object(runner, "_runtime_contract", return_value={}), \
+                 patch.object(runner, "_verify_build", return_value={}), \
+                 patch.object(runner, "_read_bag", side_effect=RuntimeError("missing warmup")):
                 with self.assertRaisesRegex(RuntimeError, "missing warmup"):
                     runner.qualify(MODULE.with_name("sim0_regression.example.yaml"), output, 3)
             report = runner.json.loads((output / "qualification.json").read_text())
@@ -190,7 +192,7 @@ class ReplayRunnerContractTests(unittest.TestCase):
             run_dir = output / f"run_{index:02d}"
             run_dir.mkdir()
             value = 2 if index == 3 and divergent else 1
-            columns = ["stamp_ns", *config["result_columns"]]
+            columns = ["state_header_ns", "event_cutoff_id", *config["result_columns"]]
             (run_dir / config["result_file"]).write_text(
                 ",".join(columns) + "\n" + ",".join(["1", *([str(value)] * (len(columns) - 1))]) + "\n")
             return {"continuous_playback_complete": True, "event_order": ["init", "eof"],
@@ -201,6 +203,8 @@ class ReplayRunnerContractTests(unittest.TestCase):
             for divergent in (False, True):
                 output = Path(directory) / str(divergent)
                 with patch.object(runner, "load_config", return_value=config), \
+                     patch.object(runner, "_runtime_contract", return_value={}), \
+                     patch.object(runner, "_verify_build", return_value={}), \
                      patch.object(runner, "_read_bag", return_value=audit), \
                      patch.object(runner, "_prepare_barrier_bag", return_value=(config, prepared)), \
                      patch.object(runner, "_run_once", side_effect=run_fixture):
@@ -215,6 +219,174 @@ class ReplayRunnerContractTests(unittest.TestCase):
                 self.assertEqual(report["gates"]["complete_short_window_replay"]["status"], "PASS")
                 self.assertEqual(report["gates"]["multi_run_repeatability"]["status"],
                                  "FAIL" if divergent else "PASS")
+
+
+class RuntimeQualificationTests(unittest.TestCase):
+    """No ROS graph or player: validate frozen files and simulate live observations."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        params = self.root / "eskf.yaml"
+        params.write_text("/**:\n  ros__parameters:\n    lidar.atomic_input: true\n")
+        launch = self.root / "eskf_localizer.launch.py"
+        launch.write_text("# launch fixture\n")
+        qos = self.root / "qos.yaml"
+        qos.write_text("{}\n")
+        loaded = {}
+        for name in ("eskf_node", "libeskf_core.so", "libeskf_ros.so"):
+            path = self.root / name
+            path.write_text(name)
+            loaded[str(path)] = runner.sha256(path)
+        self.config = runner.load_config(MODULE.with_name("sim0_regression.example.yaml"))
+        self.config.update({
+            "parameter_file": str(params), "qos_override_file": str(qos),
+            "expected_stack_nodes": [],
+            "stack_command": ["ros2", "launch", str(launch), "param_file:=${param_file}"],
+            "runtime_contract": {
+                "dataset": "SIM-0", "domain": "simulation", "input_kind": "raw",
+                "bag_sha256": "a" * 64,
+                "artifacts": {str(f): runner.sha256(f) for f in (launch, params, qos)},
+                "loaded_files": loaded,
+                "parameters": {"/eskf_localizer": {"lidar.atomic_input": True}},
+            },
+        })
+
+    def test_missing_contract_stops_before_bag_scan_or_stack_start(self):
+        self.config.pop("runtime_contract")
+        target = self.root / "qualification"
+        with patch.object(runner, "load_config", return_value=self.config), \
+             patch.object(runner, "_read_bag") as read, patch.object(runner, "_run_once") as run:
+            with self.assertRaisesRegex(RuntimeError, "runtime_contract"):
+                runner.qualify(MODULE, target, 3)
+        read.assert_not_called()
+        run.assert_not_called()
+        report = runner.json.loads((target / "qualification.json").read_text())
+        self.assertEqual((report["status"], report["runs_passed"]), ("NOT_RUN", 0))
+
+    def test_prepared_input_requires_a_certificate_and_explicit_kind(self):
+        contract = self.config["runtime_contract"]
+        with patch.dict(contract, {"input_kind": "prepared"}), self.assertRaises(RuntimeError):
+            runner._runtime_contract(self.config)
+        with patch.dict(self.config, {"prepared_input_certificate": "old.json"}), self.assertRaises(RuntimeError):
+            runner._runtime_contract(self.config)
+
+    def test_trace_coverage_checks_physical_interval_not_only_sample_count(self):
+        trace = self.root / "state_trace.csv"
+        trace.write_text("state_header_ns,event_cutoff_id,px\n100,1,0\n200,2,0\n300,3,0\n")
+        contract = {"trace_coverage": {"min_rows": 3, "max_gap_ns": 100,
+                                       "start_ns": 100, "end_ns": 300}}
+        runner._check_trace_coverage(trace, ["100", "200", "300"], contract)
+        for key, stamps in (("min_rows", ["100", "300"]), ("start_ns", ["101", "200", "300"]),
+                            ("end_ns", ["100", "200", "299"]), ("max_gap_ns", ["100", "201", "300"])):
+            with self.subTest(stamps=stamps), self.assertRaisesRegex(RuntimeError, key):
+                runner._check_trace_coverage(trace, stamps, contract)
+
+    def test_bag_identity_mismatch_stops_before_barrier_preparation(self):
+        runner._runtime_contract(self.config, {"bag_sha256": "a" * 64})
+        with patch.object(runner, "load_config", return_value=self.config), \
+             patch.object(runner, "_verify_build", return_value={}), \
+             patch.object(runner, "_read_bag", return_value={"bag_sha256": "b" * 64}), \
+             patch.object(runner, "_prepare_barrier_bag") as prepare:
+            with self.assertRaisesRegex(RuntimeError, "bag"):
+                runner.qualify(MODULE, self.root / "qualification", 3)
+        prepare.assert_not_called()
+
+    def test_static_preflight_pass_never_claims_a_replay(self):
+        target = self.root / "qualification"
+        with patch.object(runner, "load_config", return_value=self.config), \
+             patch.object(runner, "_verify_build", return_value={}), \
+             patch.object(runner, "_read_bag", return_value={"bag_sha256": "a" * 64}), \
+             patch.object(runner, "_prepare_barrier_bag") as prepare, \
+             patch.object(runner, "_run_once") as run:
+            runner.qualify(MODULE, target, 3, preflight_only=True)
+        prepare.assert_not_called()
+        run.assert_not_called()
+        report = runner.json.loads((target / "qualification.json").read_text())
+        self.assertEqual((report["status"], report["runs_passed"]), ("NOT_RUN", 0))
+        self.assertEqual(report["static_preflight"], "PASS")
+
+    def test_artifact_or_library_drift_invalidates_a_prior_pass(self):
+        runner._runtime_contract(self.config)
+        for name in ("eskf.yaml", "libeskf_ros.so"):
+            with self.subTest(file=name):
+                path = self.root / name
+                old = path.read_bytes()
+                path.write_bytes(old + b"modified")
+                with self.assertRaisesRegex(RuntimeError, name):
+                    runner._runtime_contract(self.config)
+                path.write_bytes(old)
+
+    def test_launch_must_match_its_pinned_path_even_with_the_same_basename(self):
+        command = self.config["stack_command"]
+        entry = Path(command[2])
+        nested = self.root / "nested.launch.py"
+        nested.write_text("# reviewed included launch\n")
+        self.config["runtime_contract"]["artifacts"][str(nested)] = runner.sha256(nested)
+        runner._runtime_contract(self.config)
+        other = self.root / "other" / entry.name
+        other.parent.mkdir()
+        other.write_bytes(entry.read_bytes())
+        with patch.dict(self.config, {"stack_command": [*command[:2], str(other), *command[3:]]}), \
+             self.assertRaisesRegex(RuntimeError, "absolute entry launch file"):
+            runner._runtime_contract(self.config)
+
+    def test_same_name_without_expected_loaded_path_is_not_a_match(self):
+        executable = Path("/proc/self/exe").resolve(strict=True)
+        runner._check_loaded_files({str(executable): runner.sha256(executable)}, runner.os.getpid())
+        shadow = self.root / executable.name
+        shadow.write_text("not the running executable")
+        with self.assertRaises(RuntimeError):
+            runner._check_loaded_files({str(shadow): runner.sha256(shadow)}, runner.os.getpid())
+
+    def test_effective_trace_path_and_atomic_input_must_match_this_run(self):
+        param_file = runner._prepare_parameters(self.config, self.root)
+        coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
+        coordinator.config = self.config
+        coordinator.run_dir = self.root
+        coordinator._names = lambda: {"/eskf_localizer"}
+        live = runner.yaml.safe_load(param_file.read_text())["/**"]["ros__parameters"]
+        live["use_sim_time"] = True
+        coordinator._read_parameters = lambda node, names: {name: live[name] for name in names}
+        coordinator._check_runtime_parameters(param_file)
+        for key, wrong in (("research.state_trace_path", "/old/state_trace.csv"),
+                           ("lidar.atomic_input", False), ("use_sim_time", False)):
+            with self.subTest(parameter=key), patch.dict(live, {key: wrong}):
+                with self.assertRaisesRegex(RuntimeError, key):
+                    coordinator._check_runtime_parameters(param_file)
+
+    def test_activation_service_must_be_available_before_playback(self):
+        coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
+        coordinator.activation_cfg = {"name": "/trigger_node", "data": True}
+        coordinator.activation_client = SimpleNamespace(wait_for_service=lambda timeout_sec: False)
+        with self.assertRaisesRegex(RuntimeError, "activation|trigger_node"):
+            coordinator._check_activation_service(0.1)
+
+    def test_missing_or_incompatible_endpoint_cannot_pass_on_topic_name_alone(self):
+        good = SimpleNamespace(topic_type="sensor_msgs/msg/Imu")
+        bad = SimpleNamespace(topic_type="geometry_msgs/msg/Twist")
+        runner._check_topic_types("/imu", good.topic_type, [good])
+        for endpoints in ([], [bad], [good, bad]):
+            with self.subTest(endpoints=endpoints), self.assertRaises(RuntimeError):
+                runner._check_topic_types("/imu", good.topic_type, endpoints)
+
+    def test_wrong_stack_blocks_player_creation_and_records_not_run(self):
+        with patch.object(runner, "ReplayCoordinator") as factory, \
+             patch.object(runner.subprocess, "Popen") as popen, \
+             patch.object(runner, "_check_loaded_files", side_effect=RuntimeError("wrong overlay")):
+            popen.return_value.poll.return_value = 1  # never signal a real process
+            coordinator = factory.return_value
+            coordinator._endpoints.return_value = []
+            coordinator._counts.return_value = coordinator.diag = {}
+            coordinator.clock_ns = None
+            with self.assertRaisesRegex(RuntimeError, "wrong overlay"):
+                runner._run_once(self.config, self.root, 1, {"total_counts": {}, "bag_path": "fixture"})
+        popen.assert_called_once()
+        coordinator.run.assert_not_called()
+        failure = runner.json.loads((self.root / "run_01" / "result.json").read_text())
+        self.assertEqual(failure["status"], "NOT_RUN")
+        self.assertIsNone(failure["player_command"])
 
 
 if __name__ == "__main__":

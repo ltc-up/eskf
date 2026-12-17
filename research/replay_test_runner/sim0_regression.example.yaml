@@ -1,6 +1,28 @@
 # Copy to the external phase archive and replace absolute paths for a run.
 bag_path: /media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/motion_ablation/native_synced_inputs
 storage_id: mcap
+# Fill from the selected bag and verified overlay. Placeholder values intentionally
+# fail preflight; never use a hash copied from a different input or build.
+runtime_contract:
+  dataset: SIM-0
+  domain: simulation
+  input_kind: raw
+  bag_sha256: 7d7ad07e02339119faa8fb6aecda8a70e299cecebacd648f113373eb1e1c48a8
+  artifacts:
+    /REPLACE/verified/eskf_localizer/share/eskf_localizer/launch/eskf_localizer.launch.py: REPLACE_WITH_SHA256
+    /media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/motion_ablation/kistler_vy_off_shadow.yaml: 604be99426c87a745ce6f262deb15dd906b87e06a0c5dfa8f591b67ec689d13b
+    /home/ltc/flyagle/eskf_localizer/research/replay_test_runner/sim0_qos_overrides.yaml: a4a51c1a47332f1968f49804f2123d98504cc039c15e7d1498ad17f0ad8a968d
+  loaded_files:
+    /REPLACE/verified/eskf_localizer/lib/eskf_localizer/eskf_node: REPLACE_WITH_SHA256
+    /REPLACE/verified/eskf_localizer/lib/libeskf_ros.so: REPLACE_WITH_SHA256
+    /REPLACE/verified/eskf_localizer/lib/libeskf_core.so: REPLACE_WITH_SHA256
+    /REPLACE/qualified/a2rl_ahrs/lib/a2rl_ahrs/ahrs_node: REPLACE_WITH_SHA256
+  parameters:
+    /a2rl_ahrs:
+      use_sim_time: true
+    /eskf_localizer:
+      use_sim_time: true
+      lidar.atomic_input: true
 clock_topic: /clock
 max_clock_record_delta_ns: 5000000
 topics:
@@ -50,6 +72,7 @@ diagnostic_source_map:
   /vehicle/eav26_bsu/wheels_speed: WHEEL
   /localization/lidar_match: LIDAR
 expected_node: /eskf_localizer
+expected_stack_nodes: [/a2rl_ahrs]
 state_topic: /eskf_state
 diagnostics_topic: /diagnostics
 qos_override_file: /home/ltc/flyagle/eskf_localizer/research/replay_test_runner/sim0_qos_overrides.yaml
@@ -64,8 +87,7 @@ parameter_overrides:
 stack_command:
   - ros2
   - launch
-  - eskf_localizer
-  - eskf_localizer.launch.py
+  - /REPLACE/verified/eskf_localizer/share/eskf_localizer/launch/eskf_localizer.launch.py
   - param_file:=${param_file}
   - use_sim_time:=true
   - cpu_affinity:=none
