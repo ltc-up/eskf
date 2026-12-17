@@ -52,6 +52,14 @@ def preinit_history_end(mode: str, delivery_index: int | None, accepted_index: i
     return accepted_index + 1
 
 
+def topic_pub_delivery_index(rows: list[tuple[int, str, int | None]], pose_header_ns: int) -> int:
+    """Conservative event index when the bag player clock first reaches a pinned pose Header."""
+    for index, (record_ns, _topic, _header_ns) in enumerate(rows):
+        if record_ns >= pose_header_ns:
+            return index
+    raise RuntimeError("topic_pub pose Header is beyond the selected playback event window")
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -353,7 +361,11 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"required sensor history is insufficient in short warmup window: {shortfall}")
 
     histories: dict[str, list[int]] = {topic: [] for topic in header_topics}
-    history_rows = rows[:init_index] if init_index is not None else rows
+    if topic_pub_init:
+        history_end = topic_pub_delivery_index(rows, int(init["header_ns"])) + 1
+    else:
+        history_end = init_index if init_index is not None else len(rows)
+    history_rows = rows[:history_end]
     for _, topic, h_ns in history_rows:
         if topic in histories:
             histories[topic].append(h_ns)

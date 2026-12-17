@@ -336,6 +336,13 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no recorded delivery event"):
             runner.preinit_history_end("topic_pub", None, 18)
 
+    def test_topic_pub_static_history_ends_when_player_clock_reaches_pose_header(self):
+        rows = [(100, "/sensor/imu", 100), (200, "/sensor/imu", 200),
+                (300, "/sensor/imu", 300), (400, "/sensor/imu", 400)]
+        self.assertEqual(runner.topic_pub_delivery_index(rows, 250), 2)
+        with self.assertRaisesRegex(RuntimeError, "beyond the selected playback event window"):
+            runner.topic_pub_delivery_index(rows, 500)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {
