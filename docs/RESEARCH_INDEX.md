@@ -4,6 +4,26 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## Phase FA13-A: Map-B closed-loop residual audit (2026-12-17)
+
+Offline reanalysis of the single FA12-R3 Map-B diagnostic run confirms the
+6.6 Hz `state_trace` is a gated research log, while the 10 ms Estimate/Seed
+publication path is represented at about 95.5 Hz. On 796 physically paired
+NDT Headers, interpolated ESKF XY RMSE is 9.52 cm vs 9.90 cm for Match, while
+lateral RMSE rises 0.58 cm and yaw RMSE rises from 0.057° to 0.105°. The
+high-speed-bend lateral tail is spatially persistent; 50 m segments 222/223
+are worst, and FA11's two Map-B lateral regression segments 241/242 recur at
+about 10–11 cm absolute lateral median. Most archived delayed LiDAR frontier
+updates reduce XY squared error, but absent scan-time prior/posterior and
+persisted H/P/S/K prevent causal separation of LiDAR, propagation, and Kistler
+updates. Reused FA11 fixed-observation events show only a small Map-B scan-time
+yaw correction (prior/posterior RMSE 0.097/0.091° vs Match 0.058°), consistent
+with but not proving weak posterior yaw response in R3. Bosch gyro-z agrees
+closely with GT yaw-rate. No replay or parameter change was made. The NTFS experiment volume is currently mounted read-only, so
+derived CSV/JSON files could not be persisted there. See the [FA13 audit](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md),
+[recompute tool](../research/adaptive_ndt_20261210/fa13/audit_mapb_residuals.py),
+and the [FA12-R3 external archive](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r3_mapb_closed_loop_2026-12-17/REPORT.md>).
+
 ## Phase FA8: fixed-map cross-lap bias predictability (2026-12-16)
 
 FA8 rechecks the full SIM-1 scan-header NDT archive and raw innovation identity, audits repeated-route statistics with physical-bin/lap weighting, random-location controls, and block bootstrap, and runs leave-one-lap prediction. A ground-truth-arc lookup predicts same-route error strongly, but remains a supervised route-bias upper bound; it neither identifies a map cause nor provides a deployable correction. Same-origin raw-map/0.8 m ROI plane comparisons have low valid surface coverage. Fitness and score are duplicate fields, and full-run direction curvature/correspondence support is unavailable, so no calibrated uncertainty or map candidate is promoted. The initial FA8 same-event Kistler `vy` ablation attempt failed replay startup qualification and remains excluded. The corrected runner's stationary 10 s arms are not bend evidence. See [FA8 report](adaptive_ndt_20261210/FA8_SPATIAL_BIAS_RESULTS.md), [runner repair](adaptive_ndt_20261210/FA8_REPLAY_RUNNER_REPAIR.md), [FA8 source](../research/adaptive_ndt_20261210/fa8/README.md), and [external archive](/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/REPORT.md).
@@ -56,7 +76,7 @@ See [FA4 results](adaptive_ndt_20261210/FA4_NDT_SURFACE_QUALIFICATION.md) and
 external archive
 [`phase_fa4_ndt_surface_2026-12-14`](</media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/REPORT.md>).
 
-Last updated: 2026-12-14. This is the first-stop index for research in
+Last updated: 2026-12-17. This is the first-stop index for research in
 `eskf_localizer`; read it before repeating a data audit, replay, or rejected
 candidate. It points to reports and structured evidence rather than duplicating
 their full conclusions. External-volume paths refer to the mounted research
