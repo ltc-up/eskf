@@ -64,7 +64,7 @@ expected_stack_nodes:
   - /lidar_ndt_container
 state_topic: /eskf_state
 diagnostics_topic: /diagnostics
-qos_override_file: /home/ltc/flyagle/eskf_localizer-fa8/research/replay_test_runner/sim0_qos_overrides.yaml
+qos_override_file: /home/ltc/flyagle/eskf_localizer/research/replay_test_runner/sim0_qos_overrides.yaml
 parameter_file: /REPLACE/phase_fa12/closed_loop/eskf_params.yaml
 trace_parameter_overrides:
   research.event_trace_path: event_trace.csv

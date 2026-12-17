@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
-ROOT=Path('/home/ltc/flyagle/eskf_localizer-fa7')
+ROOT=Path(__file__).resolve().parents[4]
 sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
 from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components, NativeSurfaceScore

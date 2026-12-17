@@ -19,6 +19,17 @@ These rules apply to every research phase in this repository.
 
 ## Build and test
 
+- Use this repository's original checkout and ordinary `git switch` for FA
+  stages. Do not create another checkout or worktree without explicit approval
+  for parallel development. Read the active branch's instructions before any
+  experiment. Old worktrees, reproduction configs and archived source snapshots
+  are evidence, not active source or reusable build trees.
+- Build ESKF from the original checkout with
+  `bash '/media/ltc/新加卷/autoeagle/eskf_ws/eskf-workspace' build`.
+  It isolates build/install/log by Git revision and dependency fingerprint.
+  Use its `verify` gate before sourcing an ESKF overlay; do not reuse historical
+  phase caches or source a production ESKF overlay by default.
+
 - After sourcing `/home/ltc/flyagle/auto-eagle/install/setup.bash`, the production
   `install/eskf_localizer/lib/libeskf_core.so` precedes the local build on
   `LD_LIBRARY_PATH` and shadows it at runtime. Export the active build directory

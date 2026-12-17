@@ -4,7 +4,7 @@ import csv,json,sys,hashlib
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-ROOT=Path('/home/ltc/flyagle/eskf_localizer-fa7');sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
+ROOT=Path(__file__).resolve().parents[4];sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
 from research.adaptive_ndt_20261210.fa7.evaluation import same_pose_objective_analysis as a
 BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
 def main():

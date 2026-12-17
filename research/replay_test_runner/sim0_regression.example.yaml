@@ -52,7 +52,7 @@ diagnostic_source_map:
 expected_node: /eskf_localizer
 state_topic: /eskf_state
 diagnostics_topic: /diagnostics
-qos_override_file: /home/ltc/flyagle/eskf_localizer-fa8/research/replay_test_runner/sim0_qos_overrides.yaml
+qos_override_file: /home/ltc/flyagle/eskf_localizer/research/replay_test_runner/sim0_qos_overrides.yaml
 parameter_file: /media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/motion_ablation/kistler_vy_off_shadow.yaml
 trace_parameter_overrides:
   research.event_trace_path: event_trace.csv

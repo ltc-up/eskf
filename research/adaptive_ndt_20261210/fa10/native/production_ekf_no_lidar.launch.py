@@ -7,7 +7,7 @@ from pathlib import Path
 from launch import LaunchDescription
 from launch_ros.actions import Node
 
-RESEARCH = Path('/home/ltc/flyagle/eskf_localizer-fa8/research/sim1')
+RESEARCH = Path(__file__).resolve().parents[3] / 'sim1'
 
 def generate_launch_description():
     return LaunchDescription([

@@ -72,7 +72,7 @@ parameter_overrides: {}
 stack_command:
   - ros2
   - launch
-  - /home/ltc/flyagle/eskf_localizer-fa8/research/adaptive_ndt_20261210/fa10/native/production_ekf_no_lidar.launch.py
+  - /home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/fa10/native/production_ekf_no_lidar.launch.py
 domain_base: 191
 rate: 1.0
 wait_for_all_acked_ms: 1000
