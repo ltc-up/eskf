@@ -4,8 +4,11 @@ import argparse
 import csv
 import hashlib
 import json
+import math
+import re
 import subprocess
 from pathlib import Path
+import numpy as np
 
 
 def sha256(path):
@@ -63,6 +66,83 @@ def main():
     bend_b = scene_row('B', 'state', 'high_speed_bend')
     straight_a = scene_row('A', 'state', 'high_speed_straight')
     straight_b = scene_row('B', 'state', 'high_speed_straight')
+    event_summary, runtime_summary, event_summary_rows = {}, {}, []
+    log_pattern = re.compile(r'fitness score: ([0-9.eE+-]+), match_ms: ([0-9.eE+-]+), preprocess_ms: ([0-9.eE+-]+)')
+    lo, hi = summary['validation_header_ns']
+    for arm, folder in runs.items():
+        events = []
+        with (folder / 'replay/run_01/event_trace.csv').open(newline='') as f:
+            for row in csv.DictReader(f):
+                if row['source'] == 'LIDAR' and lo <= int(row['event_stamp_ns']) <= hi:
+                    events.append(row)
+
+        def numeric(field):
+            values = []
+            for row in events:
+                try:
+                    value = float(row[field])
+                    if math.isfinite(value):
+                        values.append(value)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            return values
+
+        def quantiles(values):
+            if not values:
+                return None
+            return {'p50': float(np.percentile(values, 50)),
+                    'p95_abs': float(np.percentile(np.abs(values), 95)),
+                    'max_abs': float(np.max(np.abs(values)))}
+
+        nis = numeric('nis')
+        innovation = {f'innovation{i}': numeric(f'innovation{i}') for i in range(6)}
+        rejected = {}
+        for row in events:
+            if row['accepted'] != '1':
+                rejected[row['reason']] = rejected.get(row['reason'], 0) + 1
+        event_summary[arm] = {
+            'events': len(events), 'accepted': sum(row['accepted'] == '1' for row in events),
+            'measurement_fused': sum(row['measurement_fused'] == '1' for row in events),
+            'rejected_reasons': rejected, 'nis': quantiles(nis),
+            'innovation': {key: {'mean': float(np.mean(values)), **quantiles(values)}
+                           for key, values in innovation.items() if values},
+            'frontier_correction': {key: quantiles(numeric(field)) for key, field in
+                                    [('dx_m', 'dx'), ('dy_m', 'dy'),
+                                     ('dyaw_rad', 'dyaw'), ('age_ms', 'frontier_age_ms')]},
+        }
+        event_summary_rows.append({
+            'arm': arm, 'lidar_events': len(events), 'accepted': event_summary[arm]['accepted'],
+            'measurement_fused': event_summary[arm]['measurement_fused'],
+            'rejected_reasons': json.dumps(rejected, sort_keys=True),
+            'nis_p50': event_summary[arm]['nis']['p50'] if nis else '',
+            'nis_p95': event_summary[arm]['nis']['p95_abs'] if nis else '',
+            'innovation0_mean': event_summary[arm]['innovation']['innovation0']['mean'],
+            'innovation1_mean': event_summary[arm]['innovation']['innovation1']['mean'],
+            'innovation2_mean': event_summary[arm]['innovation']['innovation2']['mean'],
+            'frontier_dx_p95_abs_m': event_summary[arm]['frontier_correction']['dx_m']['p95_abs'],
+            'frontier_dy_p95_abs_m': event_summary[arm]['frontier_correction']['dy_m']['p95_abs'],
+            'frontier_dyaw_p95_abs_rad': event_summary[arm]['frontier_correction']['dyaw_rad']['p95_abs'],
+            'frontier_age_p50_ms': event_summary[arm]['frontier_correction']['age_ms']['p50'],
+            'frontier_age_p95_abs_ms': event_summary[arm]['frontier_correction']['age_ms']['p95_abs'],
+        })
+
+        fitness, match_ms, preprocess_ms = [], [], []
+        for line in (folder / 'replay/run_01/stack.log').read_text(errors='replace').splitlines():
+            m = log_pattern.search(line)
+            if m:
+                fscore, mt, pt = map(float, m.groups())
+                fitness.append(fscore); match_ms.append(mt); preprocess_ms.append(pt)
+        runtime_summary[arm] = {
+            'scope': 'periodic NDT console samples over the run; not aligned per scan Header',
+            'sample_count': len(match_ms), 'fitness': quantiles(fitness),
+            'match_ms': quantiles(match_ms), 'preprocess_ms': quantiles(preprocess_ms),
+            'iteration_count': 'not emitted by this runtime log',
+        }
+    with (result / 'lidar_event_summary.csv').open('w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=list(event_summary_rows[0]))
+        writer.writeheader(); writer.writerows(event_summary_rows)
+    (result / 'lidar_event_summary.json').write_text(json.dumps(event_summary, indent=2) + '\n')
+    (result / 'ndt_runtime_summary.json').write_text(json.dumps(runtime_summary, indent=2) + '\n')
     input_hashes = {quals[x].get('input_bag_sha256') for x in ('A', 'B')}
     input_same = len(input_hashes) == 1
     map_b_matches = summary['arms']['B']['match_accepted']['err_xy_m']['n']
@@ -122,6 +202,8 @@ Map-B 相对 Map-A 的同 Header 描述性改善：Match XY RMSE `{q(summary['ar
 
 两臂验证窗口内 NDT Match 均全部被记录为接受（Map-A `{summary['arms']['A']['lidar_accepted']}/{summary['arms']['A']['match_accepted']['err_xy_m']['n']}`，Map-B `{summary['arms']['B']['lidar_accepted']}/{summary['arms']['B']['match_accepted']['err_xy_m']['n']}`）；本次窗口没有 NDT 拒绝样本。Map-A/B 单次轨迹未做独立重复，异步回调次序和启动状态差异未被分离，因此上述收益是有效诊断信号，不是严格单变量因果量。
 
+ESKF 事件轨迹中，Map-A/Map-B 各有 `{event_summary['A']['events']}`/`{event_summary['B']['events']}` 条验证窗 LiDAR 事件，全部接受并标记融合。NIS 中位数为 `{q(event_summary['A']['nis']['p50'])}`/`{q(event_summary['B']['nis']['p50'])}`，P95 分别为 `{q(event_summary['A']['nis']['p95_abs'])}`/`{q(event_summary['B']['nis']['p95_abs'])}`。事件记录包含创新和实际 frontier 修正，但当前记录未导出逐次 LiDAR 更新的完整 K 矩阵，不能据此声称完成了逐事件 Kalman 增益分解。周期性 NDT 控制台样本的匹配耗时 P50/P95/max 为 Map-A `{q(runtime_summary['A']['match_ms']['p50'])}/{q(runtime_summary['A']['match_ms']['p95_abs'])}/{q(runtime_summary['A']['match_ms']['max_abs'])} ms`、Map-B `{q(runtime_summary['B']['match_ms']['p50'])}/{q(runtime_summary['B']['match_ms']['p95_abs'])}/{q(runtime_summary['B']['match_ms']['max_abs'])} ms`；该日志未按扫描 Header 逐帧记录，NDT 迭代数也未输出，不能用于 20 Hz 签核。
+
 ## 结论
 
 1. **Map-B 的精度收益通过真实反馈闭环保留。** ESKF 使用自身实时状态生成 Seed，独立运行 NDT 并将 PoseWithCovarianceStamped Match 送回 ESKF；验证窗口状态 XY RMSE 约 `{q(summary['arms']['B']['state']['err_xy_m']['rmse'])} m`，接近 FA11 固定观测的 8.58 cm 结果。
@@ -142,7 +224,9 @@ Map-B 相对 Map-A 的同 Header 描述性改善：Match XY RMSE `{q(summary['ar
     repo_report = a.repo / 'docs/adaptive_ndt_20261210/FA12R3_CLOSED_LOOP_RESULTS.md'
     repo_report.write_text(report)
 
-    files = [root / 'gate_results.json', external_report, result / 'summary.json']
+    files = [root / 'gate_results.json', external_report, result / 'summary.json',
+             result / 'lidar_event_summary.csv', result / 'lidar_event_summary.json',
+             result / 'ndt_runtime_summary.json']
     files += sorted(result.glob('*.csv'))
     for arm, folder in runs.items():
         files += [folder / 'effective_configuration_audit.json',
