@@ -60,6 +60,17 @@ def topic_pub_delivery_index(rows: list[tuple[int, str, int | None]], pose_heade
     raise RuntimeError("topic_pub pose Header is beyond the selected playback event window")
 
 
+def check_topic_pub_warmup_bound(rows: list[tuple[int, str, int | None]],
+                                 pose_header_ns: int, max_warmup_ns: int) -> int:
+    """Reject a source pose that native pre-roll cannot reach within its bound."""
+    index = topic_pub_delivery_index(rows, pose_header_ns)
+    elapsed_ns = rows[index][0] - rows[0][0]
+    if elapsed_ns > max_warmup_ns:
+        raise RuntimeError(f"topic_pub pose occurs after native max_warmup_ns: "
+                           f"elapsed_ns={elapsed_ns}, max_warmup_ns={max_warmup_ns}")
+    return index
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -364,7 +375,9 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
 
     histories: dict[str, list[int]] = {topic: [] for topic in header_topics}
     if topic_pub_init:
-        history_end = topic_pub_delivery_index(rows, int(init["header_ns"])) + 1
+        history_end = check_topic_pub_warmup_bound(
+            rows, int(init["header_ns"]),
+            int(config["native_initialization"]["max_warmup_ns"])) + 1
     else:
         history_end = init_index if init_index is not None else len(rows)
     history_rows = rows[:history_end]

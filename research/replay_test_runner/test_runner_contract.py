@@ -366,6 +366,9 @@ class RuntimeQualificationTests(unittest.TestCase):
         rows = [(100, "/sensor/imu", 100), (200, "/sensor/imu", 200),
                 (300, "/sensor/imu", 300), (400, "/sensor/imu", 400)]
         self.assertEqual(runner.topic_pub_delivery_index(rows, 250), 2)
+        self.assertEqual(runner.check_topic_pub_warmup_bound(rows, 250, 200), 2)
+        with self.assertRaisesRegex(RuntimeError, "after native max_warmup_ns"):
+            runner.check_topic_pub_warmup_bound(rows, 250, 199)
         with self.assertRaisesRegex(RuntimeError, "beyond the selected playback event window"):
             runner.topic_pub_delivery_index(rows, 500)
 
