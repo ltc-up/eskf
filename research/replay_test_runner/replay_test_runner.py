@@ -1285,6 +1285,25 @@ def _prepare_parameters(config: dict[str, Any], run_dir: Path) -> Path | None:
     return target
 
 
+def _required_open_trace_paths(run_dir: Path, trace_overrides: dict[str, str]) -> dict[str, Path]:
+    """Resolve run-local trace outputs that must be opened before playback starts."""
+    paths = {name: (run_dir / relative).resolve() for name, relative in trace_overrides.items()}
+    shadow = paths.get("research.native_shadow_path")
+    if shadow is not None:
+        paths["research.native_shadow_path.events"] = Path(str(shadow) + ".events.csv")
+    return paths
+
+
+def _verify_open_trace_paths(run_dir: Path, trace_overrides: dict[str, str], opened_fds: set[Path]) -> dict[str, str]:
+    """Fail before bag playback unless every configured native trace is open."""
+    resolved = _required_open_trace_paths(run_dir, trace_overrides)
+    missing = [f"{name}={path}" for name, path in resolved.items()
+               if not path.is_file() or path.resolve() not in opened_fds]
+    if missing:
+        raise RuntimeError("native ESKF did not open required run traces: " + "; ".join(missing))
+    return {name: str(path) for name, path in resolved.items()}
+
+
 def _load_final_vector(path: Path, columns: list[str]) -> list[float]:
     if not path.is_file():
         raise RuntimeError(f"final result trace missing: {path}")
@@ -1438,13 +1457,12 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
             pids = _check_loaded_files(contract["loaded_files"], stack.pid)
             live["mapped_pids"] = pids
             live.update(coordinator._check_stack(param, timeout))
-            # The native CSV header is buffered. Prove the file is actually open, not nonempty.
+            # Trace headers may be buffered; open file descriptors prove the runtime
+            # accepted every requested diagnostic path before the bag can advance.
             fds = Path("/proc") / str(pids["eskf_node"]) / "fd"
             opened = {fd.resolve() for fd in fds.iterdir()}
-            state = (run_dir / config["trace_parameter_overrides"]["research.state_trace_path"]).resolve()
-            if not state.is_file() or state not in opened:
-                raise RuntimeError(f"native ESKF did not open this run's state trace: {state}")
-            live["state_trace"] = str(state)
+            live["open_traces"] = _verify_open_trace_paths(
+                run_dir, config["trace_parameter_overrides"], opened)
         qos_report = coordinator._check_subscriptions()
         coordinator._check_sim_time()
         if coordinator._endpoints(config.get("clock_topic", "/clock"), publisher=True):

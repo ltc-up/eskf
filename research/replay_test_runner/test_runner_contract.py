@@ -14,6 +14,24 @@ SPEC.loader.exec_module(runner)
 
 
 class ReplayRunnerContractTests(unittest.TestCase):
+    def test_all_requested_trace_files_must_be_open_before_playback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overrides = {
+                "research.state_trace_path": "state.csv",
+                "research.event_trace_path": "events.csv",
+                "research.native_shadow_path": "shadow.csv",
+            }
+            paths = runner._required_open_trace_paths(root, overrides)
+            for path in paths.values():
+                path.touch()
+            opened = {path.resolve() for path in paths.values()}
+            self.assertEqual(set(runner._verify_open_trace_paths(root, overrides, opened)),
+                             set(paths))
+            opened.remove(paths["research.event_trace_path"].resolve())
+            with self.assertRaisesRegex(RuntimeError, "research.event_trace_path"):
+                runner._verify_open_trace_paths(root, overrides, opened)
+
     def test_stamp_preserves_integer_nanoseconds(self):
         self.assertEqual(runner.stamp_ns(SimpleNamespace(sec=1_796_629_149, nanosec=193_363_904)),
                          1_796_629_149_193_363_904)
