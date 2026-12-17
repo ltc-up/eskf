@@ -172,8 +172,9 @@ class ReplayRunnerContractTests(unittest.TestCase):
 
     def test_all_subscribed_sensor_topics_get_qos_qualified(self):
         config = {"initialization": {"topic": "/initialpose3d"},
-                  "subscription_topics": ["/initialpose3d", "/imu", "/wheel", "/lidar_match"]}
-        self.assertEqual(runner._qos_checked_topics(config), ["/imu", "/wheel", "/lidar_match"])
+                  "subscription_topics": ["/initialpose3d", "/imu", "/wheel", "/lidar_match"],
+                  "internal_topic_checks": {"/lidar_match": {"publisher": "/ndt", "subscriber": "/eskf"}}}
+        self.assertEqual(runner._qos_checked_topics(config), ["/imu", "/wheel"])
 
     def test_required_stack_nodes_are_explicit_and_normalized(self):
         self.assertEqual(runner._required_stack_nodes({"expected_stack_nodes": ["/ndt", "/fusion/"]}),

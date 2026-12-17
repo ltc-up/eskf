@@ -162,7 +162,9 @@ def _check_qos_compatible(offered: dict[str, str], requested: dict[str, str], to
 
 def _qos_checked_topics(config: dict[str, Any]) -> list[str]:
     init_topic = config["initialization"]["topic"]
-    return [topic for topic in config["subscription_topics"] if topic != init_topic]
+    internal_topics = config.get("internal_topic_checks", {})
+    return [topic for topic in config["subscription_topics"]
+            if topic != init_topic and topic not in internal_topics]
 
 
 def _required_stack_nodes(config: dict[str, Any]) -> set[str]:
