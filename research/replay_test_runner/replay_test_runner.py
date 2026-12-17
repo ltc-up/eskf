@@ -626,6 +626,13 @@ def _runtime_contract(config: dict[str, Any], source_audit: dict[str, Any] | Non
     loaded = {Path(p).name for p in contract["loaded_files"]}
     if not _ESKF_FILES <= loaded or len(loaded) != len(contract["loaded_files"]):
         raise RuntimeError(f"loaded_files must pin unique basenames including {sorted(_ESKF_FILES)}")
+    consumers = contract.get("loaded_file_consumers", {})
+    if (not isinstance(consumers, dict) or any(
+            name not in loaded or not isinstance(paths, list) or len(paths) < 2 or
+            any(not isinstance(path, str) or not Path(path).is_absolute() for path in paths) or
+            len({str(Path(path).resolve()) for path in paths}) != len(paths)
+            for name, paths in consumers.items())):
+        raise RuntimeError("loaded_file_consumers must pin distinct absolute process paths for shared libraries")
     markers = contract.get("startup_log_contains", [])
     if not isinstance(markers, list) or any(not isinstance(s, str) or not s.strip() for s in markers):
         raise RuntimeError("startup_log_contains must be a list of nonempty literal strings")
@@ -695,10 +702,26 @@ def _stack_processes(pid: int):
         yield proc
 
 
-def _check_loaded_files(expected: dict[str, str], stack_pid: int) -> dict[str, int]:
+def _validate_loaded_consumers(observed: dict[str, set[int]], executables: dict[int, str],
+                               allowed_consumers: dict[str, list[str]]) -> dict[str, int | list[int]]:
+    result: dict[str, int | list[int]] = {}
+    for name, pids in observed.items():
+        if len(pids) > 1:
+            actual = {str(Path(executables[pid]).resolve()) for pid in pids}
+            expected = {str(Path(path).resolve()) for path in allowed_consumers.get(name, [])}
+            if not expected or actual != expected:
+                raise RuntimeError(f"unexpected multiple stack processes mapped {name}: "
+                                   f"expected {sorted(expected)}, got {sorted(actual)}")
+        result[name] = next(iter(pids)) if len(pids) == 1 else sorted(pids)
+    return result
+
+
+def _check_loaded_files(expected: dict[str, str], stack_pid: int,
+                        allowed_consumers: dict[str, list[str]] | None = None) -> dict[str, int | list[int]]:
     """Match real mapped objects and inodes; a copy in another process is not proof."""
     files = {Path(name).name: Path(name).resolve(strict=True) for name in expected}
-    observed: dict[str, int] = {}
+    observed: dict[str, set[int]] = {}
+    executables: dict[int, str] = {}
     for proc in _stack_processes(stack_pid):
         try:
             exe = (proc / "exe").resolve(strict=True)
@@ -719,16 +742,17 @@ def _check_loaded_files(expected: dict[str, str], stack_pid: int) -> dict[str, i
                     dev != (os.major(stat.st_dev), os.minor(stat.st_dev)) or
                     (".so" not in name and exe != path)):
                 raise RuntimeError(f"unexpected runtime file for {name}: {row[5]} (expected {path})")
-            if observed.setdefault(name, int(proc.name)) != int(proc.name):
-                raise RuntimeError(f"multiple stack processes mapped {name}")
+            pid = int(proc.name)
+            observed.setdefault(name, set()).add(pid)
+            executables[pid] = str(exe)
     if missing := files.keys() - observed.keys():
         raise RuntimeError(f"required runtime files not loaded by launched stack: {sorted(missing)}")
-    if len({observed[n] for n in _ESKF_FILES if n in observed}) > 1:
+    if len({next(iter(observed[n])) for n in _ESKF_FILES if n in observed}) > 1:
         raise RuntimeError("ESKF executable and libraries are not in the same process")
     for name, digest in expected.items():
         if sha256(Path(name)) != digest:
             raise RuntimeError(f"loaded file SHA256 changed: {name}")
-    return observed
+    return _validate_loaded_consumers(observed, executables, allowed_consumers or {})
 
 
 def _check_topic_types(topic: str, expected: str, endpoints: list[Any]) -> None:
@@ -1624,7 +1648,8 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
             contract = config["runtime_contract"]
             coordinator.spin_until(lambda: set(contract["parameters"]) <= coordinator._names(),
                                    timeout, "pinned stack node discovery")
-            pids = _check_loaded_files(contract["loaded_files"], stack.pid)
+            pids = _check_loaded_files(contract["loaded_files"], stack.pid,
+                                       contract.get("loaded_file_consumers", {}))
             live["mapped_pids"] = pids
             live.update(coordinator._check_stack(param, timeout))
             # Trace headers may be buffered; open file descriptors prove the runtime

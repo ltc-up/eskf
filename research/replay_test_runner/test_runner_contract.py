@@ -396,6 +396,20 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             runner._check_loaded_files({str(shadow): runner.sha256(shadow)}, runner.os.getpid())
 
+    def test_shared_library_consumers_must_match_explicit_runtime_contract(self):
+        global_init = "/opt/vehicle/bin/global_init"
+        ndt_container = "/opt/ros/jazzy/lib/rclcpp_components/component_container_mt"
+        observed = {"libndt_gpu_matcher.so": {10, 20}, "eskf_node": {30}}
+        executables = {10: global_init, 20: ndt_container, 30: "/opt/vehicle/bin/eskf_node"}
+        allowed = {"libndt_gpu_matcher.so": [global_init, ndt_container]}
+        self.assertEqual(runner._validate_loaded_consumers(observed, executables, allowed),
+                         {"libndt_gpu_matcher.so": [10, 20], "eskf_node": 30})
+        with self.assertRaisesRegex(RuntimeError, "unexpected multiple stack processes"):
+            runner._validate_loaded_consumers(observed, executables, {})
+        with self.assertRaisesRegex(RuntimeError, "unexpected multiple stack processes"):
+            runner._validate_loaded_consumers(
+                observed, {**executables, 20: "/tmp/unexpected_container"}, allowed)
+
     def test_effective_trace_path_and_atomic_input_must_match_this_run(self):
         param_file = runner._prepare_parameters(self.config, self.root)
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
