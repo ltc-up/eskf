@@ -149,6 +149,15 @@ def _required_stack_nodes(config: dict[str, Any]) -> set[str]:
     return {str(name).rstrip("/") for name in config.get("expected_stack_nodes", [])}
 
 
+def _runtime_endpoint_nodes(config: dict[str, Any]) -> set[str]:
+    """Nodes consuming bag inputs or providing the declared internal interfaces."""
+    inputs = config.get("runtime_contract", {}).get("input_subscribers", {})
+    nodes = set(inputs.values())
+    for interface in config.get("internal_topic_checks", {}).values():
+        nodes.update(interface[key] for key in ("publisher", "subscriber"))
+    return nodes
+
+
 def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     import rosbag2_py
     from rclpy.serialization import deserialize_message
@@ -904,8 +913,9 @@ class ReplayCoordinator:
         # YAML is the requested state, never evidence of the active state.
         target = self.config["expected_node"]
         by_node = {node: dict(values) for node, values in self.config["runtime_contract"]["parameters"].items()}
-        for node in _required_stack_nodes(self.config):
-            if not node.endswith("_container"):
+        endpoints = _runtime_endpoint_nodes(self.config)
+        for node in sorted(_required_stack_nodes(self.config) | endpoints):
+            if node in endpoints or not node.endswith("_container"):
                 by_node.setdefault(node, {})
         for name, value in _flatten_parameters(yaml.safe_load(param.read_text())["/**"]["ros__parameters"]):
             if name in by_node[target] and (type(value) is not type(by_node[target][name])
@@ -937,7 +947,7 @@ class ReplayCoordinator:
     def _check_stack(self, param: Path, timeout: float) -> dict:
         contract = self.config["runtime_contract"]
         nodes = set(contract["parameters"]) | _required_stack_nodes(self.config)
-        nodes.update(contract.get("input_subscribers", {}).values())
+        nodes.update(_runtime_endpoint_nodes(self.config))
         self.spin_until(lambda: nodes <= self._names(), timeout, "runtime contract nodes")
         graph = [f"{ns.rstrip('/')}/{n}" for n, ns in self.node.get_node_names_and_namespaces()]
         if duplicated := sorted(n for n in nodes if graph.count(n) != 1):

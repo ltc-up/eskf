@@ -356,6 +356,26 @@ class RuntimeQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, key):
                     coordinator._check_runtime_parameters(param_file)
 
+    def test_internal_and_bag_endpoints_cannot_omit_the_clock_check(self):
+        param_file = runner._prepare_parameters(self.config, self.root)
+        coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
+        coordinator.config = self.config
+        self.config["runtime_contract"]["input_subscribers"] = {"/sensor/points": "/fusion"}
+        self.config["internal_topic_checks"] = {
+            "/localization/ndt_pose": {"publisher": "/ndt", "subscriber": "/eskf_localizer"}}
+        live = runner.yaml.safe_load(param_file.read_text())["/**"]["ros__parameters"]
+        live["use_sim_time"] = True
+        clocks = {"/fusion": True, "/ndt": True}
+        coordinator._read_parameters = lambda node, names: (
+            {name: live[name] for name in names} if node == "/eskf_localizer"
+            else {"use_sim_time": clocks[node]})
+        self.assertEqual(set(coordinator._check_runtime_parameters(param_file)),
+                         {"/fusion", "/ndt", "/eskf_localizer"})
+        for node in clocks:
+            with self.subTest(node=node):
+                with patch.dict(clocks, {node: False}), self.assertRaisesRegex(RuntimeError, node + r"[.]use_sim_time"):
+                    coordinator._check_runtime_parameters(param_file)
+
     def test_activation_service_must_be_available_before_playback(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.activation_cfg = {"name": "/trigger_node", "data": True}
