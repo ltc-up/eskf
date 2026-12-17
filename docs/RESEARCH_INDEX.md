@@ -4,6 +4,27 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA13-C: 当前运行资格复核（2026-12-17）
+
+Host-level external-volume check is `rw` and the bounded write probe passed.
+The current ESKF overlay was built and verified through the canonical
+`eskf-workspace build` entry. A migrated Map-B `DIAGNOSTIC` configuration now
+pins the certified R3 input, maps, parameters, launch/QoS files and runtime
+binary hashes. Its real `--preflight-only` result is `status: NOT_RUN` and
+`static_preflight: NOT_RUN`, with the first hard failure identifying the
+compiled-in SIM Fusion YAML path. The archived Fusion and R3 NDT libraries
+still contain missing `/autoeagle/...` config paths, and R3's NDT YAML names a
+system-disk Map-A copy. The canonical Map-A is byte-identical (642,591,493
+bytes; SHA256 `7d34abe2…d6d054`); Map-B is pinned to SHA256
+`07f39c4c…04f813c`. No replay or ROS stack was started. The ESKF-only build
+entry does not rebuild Fusion/NDT; to preserve the no-other-build-command and
+no-overwrite-history rules, their overlays were not altered. Consequently the
+three backend contrasts and current research ESKF Loop44 run remain NOT_RUN;
+legacy I5 evidence is not a current ESKF real-vehicle qualification. See the
+[FA13 audit](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md) and the
+external FA13-C qualification record at
+`experiments/phase_fa13c_final_diagnostic_2026-12-17/`.
+
 ## FA13-B: backend decision and Loop44 evidence boundary (2026-12-17)
 
 FA13-B reused the complete FA12-R3 Map-B archive and the existing I5-Final

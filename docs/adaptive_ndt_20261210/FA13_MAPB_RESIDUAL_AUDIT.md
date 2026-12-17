@@ -207,3 +207,29 @@ A2 可复算 CSV/JSON 与图表已在 `/tmp/fa13-mapb-a2` 生成；实验卷 `/m
 | 替代生产 EKF | 仍缺当前 ESKF 实车完整闭环、独立真值误差、异常/恢复、长尾实时性、运行间波动及与生产链同输入配对比较 |
 
 本轮完成了离线归档和源码能力审计及 Loop44 既有遥测复核；仿真三个对照和当前研究 ESKF 实车运行均未运行。首个仿真资格阻塞是已归档 Fusion/NDT 二进制引用的 `/autoeagle/...` 配置别名当前不存在，且其 Map-A YAML 仍指向系统盘副本；runner 旧 R3 配置也缺当前版本 `runtime_contract`，不得直接执行。Loop44 原始 bag 目前只核验到 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`，还没有本轮当前 ESKF runtime contract。没有修改滤波器生产参数、地图、外参或输入包，也没有改动 runner。用户指出权限视图后，已完成宿主机可写核验并按唯一 build 入口构建当前 ESKF；本轮提交中的“外置卷只读”结论已在本节开头更正。三个算法对照和新研究 ESKF 实车运行保持 **NOT_RUN**，原因是运行链身份/配置硬门，而非磁盘写权限。
+
+## FA13-C：运行链复核及本轮资格门结果（2026-12-17）
+
+本节更新 FA13-B 对当前运行资格的结论，保留上文历史记录。开始时确认 `a900b10`、`42ab834`、`9f8dc23` 均在分支历史中，分支为 `codex/fa8-spatial-bias-limit`；`AGENTS.md` 的未提交规则增补被原样保留并单独提交为 `d8646a8`。实验盘通过宿主机 `findmnt` 确认 `ntfs3,rw`，在统一实验目录执行空文件创建/删除成功；本轮没有重挂载。提交后使用唯一入口 `eskf-workspace build` 完成增量复用，输出 `ESKF_OVERLAY_OK`，qualified ESKF 安装前缀为 `/media/ltc/新加卷/autoeagle/eskf_build/install/d8646a83ba63fd7ab75c18ff4823ba1a7d828970-63a4f65ffe67854953ddb2078c064b44e292ef493ca602625761af57c875fb30/eskf_localizer`。
+
+Map-A 系统盘副本与统一数据根副本大小均为 642,591,493 bytes，SHA256 完全一致：`7d34abe29e3416400deeb9ddd51c1e549f42e19f4fcbd59568345712fce6d054`。因此输入身份没有差异，后续配置应指向数据根副本。Map-B 留出地图使用 FA9 全验证归档中的 `mapB_voxel08.pcd`，SHA256 为 `07f39c4c55a47155bf7a2b06cd8fa5b42a5f2b9a5c43d8027506a09ba04f813c`。
+
+旧 R3 runner 已迁移到当前 `runtime_contract` 的新配置位于外置 FA13-C 归档。它固定了已认证 prepared bag SHA、Map-A/Map-B、R3 参数文件、SIM-1 launch、QoS、Fusion/NDT 配置和运行时文件 SHA，并以 `DIAGNOSTIC` 请求 `--preflight-only`。当前 runner 的结果文件明确为 `status: NOT_RUN`、`static_preflight: NOT_RUN`，首个失败为 `SIM-1 requires the compiled lidar_fusion_undistorition_param.yaml path for liblidar_fusion_undistorition.so`。二进制的实际字符串路径是旧 `/autoeagle/SIM-1/staging/...`，主机不存在 `/autoeagle`；归档 NDT 二进制同样嵌入 `/autoeagle/phase_fa12r3.../source_overlay/...`。NDT YAML 的 `pcd_path` 仍指向 `/home/ltc/flyagle/data/map_data/yas_north_0911.pcd`。因此只改 YAML 或增加路径别名都不能满足 runner 对编译路径和实际加载对象的检查。本轮没有启动 ROS、player 或任何回放。
+
+修复 NDT/Fusion 编译身份需要为其源分别生成新研究 overlay；当前指定 `eskf-workspace build` 只选择仓库中的 `eskf_localizer`，并不构建这两个组件。为了遵守“构建只能使用该入口”以及不覆盖历史 `SIM-1`/R3 overlay 的要求，本轮没有用另一个 colcon/CMake 命令或旧目录覆盖历史产物。仿真延迟重传播、传感器贡献、Yaw R 对照仍是 **NOT_RUN**，不是算法 NO-GO。
+
+Loop44 的可复用 I5-Final 结果仍只证明旧生产链路的工程连续性和局部实时性；当前研究 ESKF 的实车闭环未运行。现有实车报告无可信独立绝对真值，也没有一个通过当前 runner runtime contract 的研究 ESKF 实车链。故本轮不能给出当前 ESKF 的实车精度、完整端到端时延、20 Hz 鲁棒性或影子运行资格结论。当前实际 gate 记录及迁移配置在外置目录 `experiments/phase_fa13c_final_diagnostic_2026-12-17/`；失败门记录为 `preflight/map_b_attempt2/qualification.json`。
+
+### FA13-C 决策
+
+| 决策项 | 本轮结果 |
+|---|---|
+| 实验盘权限 | 宿主机挂载 `rw`，有界写探测通过；先前普通沙箱视图不能代表宿主机状态 |
+| 当前 ESKF overlay | canonical build 通过并由 runner 的 `eskf-workspace verify` 机制确认 |
+| SIM-1 完整回放 | **NOT_RUN**；当前 static preflight 首门失败于 Fusion 编译期 YAML 路径 |
+| NDT 配置/地图 | NDT 库编译期路径过期；YAML Map-A 路径在系统盘；canonical Map-A 哈希一致，Map-B 哈希已固定 |
+| 后端 A/B/C 对照 | **NOT_RUN**；缺少合格冻结事件流，不能推断为算法无问题 |
+| Loop44 当前研究 ESKF | **NOT_RUN**；没有合格实车 runtime contract 和当前研究栈实际加载证据 |
+| 算法候选 | 没有取得新对照收益；不修改生产参数，不晋级后端候选 |
+
+需要的下一项修复是用仓库允许的构建入口产生路径有效的 SIM-1 Fusion/NDT 研究 overlay，并由当前 runner 重新通过完整静态资格；在此之前，不启动长回放或转入实车闭环。
