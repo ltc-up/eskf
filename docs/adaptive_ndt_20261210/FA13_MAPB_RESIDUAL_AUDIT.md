@@ -233,3 +233,33 @@ Loop44 的可复用 I5-Final 结果仍只证明旧生产链路的工程连续性
 | 算法候选 | 没有取得新对照收益；不修改生产参数，不晋级后端候选 |
 
 需要的下一项修复是用仓库允许的构建入口产生路径有效的 SIM-1 Fusion/NDT 研究 overlay，并由当前 runner 重新通过完整静态资格；在此之前，不启动长回放或转入实车闭环。
+
+## FA13-C 续：完整诊断运行、离线修正及资格结论（2026-12-17）
+
+本节修正上节“没有启动回放”的当轮状态，并保留它作为当时资格门记录。按用户确认的外置归档继续修复路径：没有建立伪造 `/autoeagle` 别名；Fusion/NDT 的研究 overlay 从归档源码重建到本 FA13-C 外置 `install/`，并确认运行时解析到研究包、加载对应研究库。Map-A canonical 与历史系统盘文件 SHA256 相同，Map-B 使用 FA9 留出地图；runner 旧配置迁移为当前 `runtime_contract`。在 `map_b_attempt13` 静态预检为 PASS 后，`map_b_full_diag_07` 以 `DIAGNOSTIC` 完整播放同一已认证 391.475 s SIM-1 输入至 EOF，ROS stack 初始化、激活为 TRACKING，并实际切换 Map-B epoch 1。运行并非通过资格门：EOF 后 runner 硬性接收数对不上——Kistler measurement 少 12/39,646、Kistler status 少 12/39,640、Wheel 少 7/39,647；Bosch 和 VectorNav 计数相符。故分类是**完整播放、诊断轨迹可分析、runtime qualification NOT_RUN**，没有把它算作性能验收或改动硬门。轨迹完整保存于外置 `experiments/phase_fa13c_final_diagnostic_2026-12-17/runs/map_b_full_diag_07/`。
+
+### 诊断记录校正和结果
+
+离线重算时发现并修复了工具缺陷：事件 `m0..m2` 是 NDT `base_link` 匹配平移，旧诊断函数却把它当成 IMU-origin 状态并再次扣除 `(1.465,-0.172,0.353) m` 杆臂，导致伪造约 1.48 m 的 Match 误差。新计算直接以 base_link 与同 Header GT 比较；全 798 个 Scan 的 NDT XY RMSE/P95/max 为 9.90/18.13/32.20 cm，横向 RMSE/P95/max 为 5.96/12.60/30.33 cm，纵向 RMSE 为 7.90 cm，与 FA12-R3 约 9.90 cm XY 的历史结果相符。事件字段 `m3` 是 `R_base.eulerAngles(2,1,0)[0]` 的单个 Euler 角，不含完整匹配四元数；其分支会与由完整姿态得到的平面 yaw 相差约 π。因此本次事件流不能提供有效 NDT 绝对 Yaw，当前运行的 Match Yaw 指标明确作废/缺失，不以旧错值替代。新增回归测试覆盖 Match 已在 base_link、不重复应用 IMU 杆臂。
+
+主/影子事件计数均为 IMU 8,000、Kistler 8,000、LiDAR 798；影子逐事件保存 NDT Scan Prior/Posterior、H/R/S/K/P 和 frontier 快照。已有基线矩阵复算最大 K 差 `6.66e-16`，扫描后位置重建差 `1.11e-16 m`。同 Header 的 Scan prior→posterior，XY RMSE 9.41→9.06 cm、GT-body 横向 6.49→6.11 cm、Yaw 0.0989→0.0929°；798 次更新中 XY/横向/纵向/Yaw 分别 639/587/503/658 次平方误差改善，XY 净减少 0.5164 m²。高速度弯（174 Scan）横向 RMSE 8.27→7.75 cm，P95 19.01→18.10 cm；这些是本次单次闭环的 scan-time prior/posterior 差，不能外推到运行间性能。
+
+同刻 NDT 与 posterior 的 XY 向量误差 RMSE 是 9.90/9.06 cm，二者误差相关系数 0.241，`ESKF−NDT` delta RMSE 6.00 cm；同 GT-body 横向 RMSE 为 5.96/6.11 cm，相关系数 0.518，delta RMSE 6.00 cm。平方误差分解闭合误差为数值零。约 51% XY 样本的后端 delta 与 NDT 误差向量同向，49% 反向；横向有符号误差同向约 33%、反向约 67%。这些是同刻统计关联，不是 LiDAR 单独因果贡献。当前跑中高速度弯 NDT 横向 RMSE 4.93 cm，posterior 为 7.75 cm；NDT 绝对匹配航向缺失，故不能完整比较 NDT/posterior 姿态，也不能把该位置差独归航向权重。
+
+当前事件 trace 只有 NDT Euler 单角；尚不能得到消费端 Seed ID、完整 NDT 初值姿态或 NDT 迭代/逐帧耗时。该状态是本次运行的新记录限制；Seed 高速 trace 不被冒充成 NDT 消费 seed。Native shadow 是同一输入顺序、同一参数的副本：392 个 checkpoint 的主影子状态相等；它不是物理时间排序参考。事件快照无传播状态转移/完整历史决策 revision 链，因此延迟重传播和 IMU/Kistler/Wheel 的跨事件净变化仍不能独立归因。相同 Header 事件变化中 IMU 364 次的 XY 平方误差差均方根为 `1.16e-5 m²`，Kistler 1,736 次为 `2.76e-5 m²`，LiDAR 798 次为 `1.36e-3 m²`；前两项是事件后 frontier 变化且可能含重播，不是完整贡献或纯 IMU 漂移。
+
+Yaw 权重只完成冻结 prior 的单步矩阵反事实，不能称为 B0–B3 整轨 native shadow 对照：B0 1° 到 B1 0.5°/B2 0.2°/B3 0.1° 的单帧重算使横向 RMSE 6.11→5.95/5.52/5.32 cm，Yaw RMSE 0.0929→0.0852/0.0649/0.0574°；高速弯横向 RMSE 7.75→7.57/7.15/7.05 cm，P95 18.10→17.54/16.40/15.67 cm。B3 相对 B0 的 segment 242 横向 RMSE 却由 8.52 增至 9.92 cm；无单帧 NIS gate 拒绝，但没有状态递推、候选自身 NIS/拒绝决策、bias 长期响应或异常恢复证据。因此固定 R 调整**不晋级**，本结果只将完整 sequential shadow 中的 Yaw 响应列为唯一可优先补齐的后端候选，不是生产参数建议。
+
+### 实车归档核查及最终决策
+
+外置 `eskf_data` 的完整 Loop44 文件盘点未找到原始约 917.8 s Loop44 bag：当前实际 `.db3/.mcap` 文件中有 SIM-0、SIM 回放及片段，但 Loop44 名称下只找到历史 smoke/小包别名、报告、配置和遥测；I5-Final 的 917.804 s/18,263 NDT 输出等结果仍是旧生产栈证据，无独立真值，也不是当前研究 ESKF。不能用这些结果声称研究 ESKF 完成实车验证。故 Loop44 当前研究 ESKF 是 **NOT_RUN**；因目标原始包缺失于统一外置数据根、当前实车 runtime contract/研究版实车 Fusion/Deskew/NDT/外参资格未齐全，本轮未启动实车回放。现有归档仍不证明 Loop44 实际加载实车 fusion v1 静态 `+50 ms` 分支。
+
+| 方向 | 结论 | 证据边界 |
+|---|---|---|
+| 延迟重传播缺陷 | **未判定；算法修复 NO-GO** | 没有同事件集、同决策语义的物理时间有序 reference，不能把 shadow 同序副本当对照 |
+| IMU/Kistler 传播算法修改 | **NO-GO** | 事件后 frontier 统计包含传播/其他更新/重播；未形成来源隔离的误差贡献 |
+| 收紧 Yaw R | **NO-GO（参数不晋级）** | 单步矩阵反事实有局部收益和 segment 242 退化，缺完整递推与恢复评估 |
+| Map-B/NDT 前端 | **优先级高于已证实后端改动** | 当前 Match 横向 5.96 cm、弯道 4.93 cm；无完整 NDT 姿态/Seed/迭代记录，不能定位具体前端原因 |
+| 当前 ESKF Loop44 实车闭环 | **NOT_RUN** | 外置盘未发现完整 Loop44 原始 bag；无当前研究栈实车资格及独立真值 |
+
+本轮值得实施的一项精度方向是完整冻结事件的 Yaw 响应顺序重算（需记录/恢复每个事件的状态转移和候选决策）；现有单步结果只构成优先级信号。前端/地图局部误差仍是当前主要可见的剩余量，但匹配器与后端误差相关、不足以声称所有约 10 cm 误差来自前端。当前不具备生产替代资格，也不具备 Loop44 受控影子运行资格；需要先将完整 Loop44 输入、实车 Fusion/Deskew/NDT/TF 外参链及当前研究 ESKF runtime contract 纳入统一数据根并过硬资格，再评估无真值环境下的稳定性和延迟。外置分析文件包括 `analysis/frozen_capture_summary.json`、`frozen_lidar_event_metrics.csv`、`yaw_weight_frozen_prior_response.csv` 与 `frontier_event_effects.csv`。

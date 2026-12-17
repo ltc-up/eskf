@@ -131,6 +131,263 @@ def pose_from_seed(row):
     return p_imu - qrot(q) @ LEVER, q
 
 
+def decode_state(text):
+    """Decode the versioned native-shadow state order: p,v,q_xyzw,bg,ba."""
+    v = np.asarray([float(x) for x in text.split(";")], dtype=float)
+    if v.shape not in ((10,), (16,)) or not np.isfinite(v).all():
+        raise ValueError("native shadow state must contain 10 frontier or 16 full-state values")
+    bg, ba = (v[10:13], v[13:16]) if len(v) == 16 else (np.zeros(3), np.zeros(3))
+    return {"p": v[:3], "v": v[3:6], "q": v[6:10] / np.linalg.norm(v[6:10]),
+            "bg": bg, "ba": ba}
+
+
+def quat_multiply(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return np.array([aw*bx + ax*bw + ay*bz - az*by,
+                     aw*by - ax*bz + ay*bw + az*bx,
+                     aw*bz + ax*by - ay*bx + az*bw,
+                     aw*bw - ax*bx - ay*by - az*bz])
+
+
+def so3_exp_quat(v):
+    angle = float(np.linalg.norm(v))
+    if angle < 1e-12:
+        return np.array([v[0]/2, v[1]/2, v[2]/2, 1.0])
+    return np.r_[v * (math.sin(angle/2) / angle), math.cos(angle/2)]
+
+
+def state_pose_error(state, t, gt):
+    """Evaluate native IMU-origin state at base_link against same-Header GT."""
+    gp, gq = gt_at(int(t), gt)
+    R = qrot(state["q"])
+    base = state["p"] - R @ LEVER
+    d = base[:2] - gp[:2]
+    body = project_gt_body(d, qyaw(gq))
+    yaw = math.degrees(wrap(qyaw(state["q"]) - qyaw(gq)))
+    return {"xy_m": float(np.linalg.norm(d)), "lateral_m": float(body[1]),
+            "longitudinal_m": float(body[0]), "yaw_deg": yaw,
+            "base_x": float(base[0]), "base_y": float(base[1])}
+
+
+def match_base_position_error(position, t, gt):
+    """Evaluate an NDT match position, already expressed at base_link."""
+    gp, gq = gt_at(int(t), gt)
+    d = np.asarray(position, dtype=float)[:2] - gp[:2]
+    body = project_gt_body(d, qyaw(gq))
+    return {"xy_m": float(np.linalg.norm(d)), "lateral_m": float(body[1]),
+            "longitudinal_m": float(body[0])}
+
+
+def _parse_semicolon(text, shape):
+    values = np.asarray([float(x) for x in text.split(";")], dtype=float)
+    if values.size != int(np.prod(shape)) or not np.isfinite(values).all():
+        raise ValueError(f"matrix/vector payload has {values.size} values, expected {shape}")
+    return values.reshape(shape)
+
+
+def _one_step_pose_update(state_text, p_text, h_text, r_text, innovation_text, yaw_std_rad):
+    """Frozen-prior one-update response; does not propagate the candidate forward."""
+    state = decode_state(state_text)
+    P = _parse_semicolon(p_text, (15, 15))
+    H = _parse_semicolon(h_text, (6, 15))
+    R = _parse_semicolon(r_text, (6, 6)).copy()
+    innovation = _parse_semicolon(innovation_text, (6,))
+    q = state["q"]
+    R_map_body = qrot(q)
+    horizontal_yaw_axis_body = R_map_body.T @ np.array([0.0, 0.0, 1.0])
+    horizontal_yaw_axis_body /= np.linalg.norm(horizontal_yaw_axis_body)
+    # SO(3) residuals live in the prior body's right tangent. Isolate horizontal
+    # yaw variance along R^T z; the orthogonal tilt plane retains the 1-degree R.
+    tilt_var = float(R[3, 3])
+    yaw_var = float(yaw_std_rad * yaw_std_rad)
+    axis = horizontal_yaw_axis_body
+    R[3:, 3:] = tilt_var * np.eye(3) + (yaw_var - tilt_var) * np.outer(axis, axis)
+    S = H @ P @ H.T + R
+    K = np.linalg.solve(S, H @ P).T
+    nis = float(innovation @ np.linalg.solve(S, innovation))
+    dx = K @ innovation
+    Rcorr = qrot(so3_exp_quat(dx[6:9]))
+    q_after = quat_multiply(q, so3_exp_quat(dx[6:9]))
+    q_after /= np.linalg.norm(q_after)
+    state_after = {"p": state["p"] + dx[:3], "v": state["v"] + dx[3:6],
+                   "q": q_after, "bg": state["bg"] + dx[9:12],
+                   "ba": state["ba"] + dx[12:15]}
+    I_KH = np.eye(15) - K @ H
+    P_after = I_KH @ P @ I_KH.T + K @ R @ K.T
+    theta = dx[6:9]
+    a = float(np.linalg.norm(theta)); Sx = np.array([[0.,-theta[2],theta[1]],
+        [theta[2],0.,-theta[0]],[-theta[1],theta[0],0.]])
+    if a < 1e-7:
+        Jr = np.eye(3) - 0.5*Sx + Sx@Sx/6.
+    else:
+        Jr = np.eye(3) - (1-math.cos(a))/(a*a)*Sx + (a-math.sin(a))/(a*a*a)*(Sx@Sx)
+    reset = np.eye(15); reset[6:9,6:9] = Jr
+    P_after = reset @ P_after @ reset.T
+    return state_after, {"nis": nis, "dx": dx, "P": P_after,
+                         "yaw_axis_body": horizontal_yaw_axis_body,
+                         "K": K, "R": R, "S": S, "Rcorr": Rcorr}
+
+
+def _component_stats(rows, keys):
+    return {key: stats([float(r[key]) for r in rows]) for key in keys}
+
+
+def audit_frozen_capture(run, gt_path, outdir):
+    """Analyze the completed FA13-C capture without replaying or changing filter state."""
+    run, outdir = Path(run), Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    gt = load_gt(Path(gt_path)); gtt, arc = gt_arc(gt)
+    events = read_csv(run / "event_trace.csv")
+    shadow = read_csv(run / "native_shadow.csv.events.csv")
+    shadow_by = {(r["source"], r["header_ns"], r["event_id"]): r for r in shadow}
+    lidar = [r for r in events if r["source"] == "LIDAR"]
+    lidar_metrics, yaw_rows = [], []
+    yaw_sigmas = {"B0_1deg": math.pi/180, "B1_0p5deg": .5*math.pi/180,
+                  "B2_0p2deg": .2*math.pi/180, "B3_0p1deg": .1*math.pi/180}
+    for e in lidar:
+        key = (e["source"], e["event_stamp_ns"], e["event_id"])
+        s = shadow_by.get(key)
+        if s is None:
+            raise ValueError(f"missing native-shadow event identity {key}")
+        t = int(e["event_stamp_ns"])
+        match_position = np.array([float(e[f"m{i}"]) for i in range(3)])
+        prior = decode_state(s["n0_scan_prior_state"])
+        posterior = decode_state(s["n0_scan_posterior_state"])
+        gt_err_match = match_base_position_error(match_position, t, gt)
+        gt_err_prior = state_pose_error(prior, t, gt)
+        gt_err_post = state_pose_error(posterior, t, gt)
+        arc_m = float(np.interp(t, gtt, arc)); seg = int(arc_m // 50)
+        speed, curvature, scene = scene_at(t, gt)
+        row = {"header_ns": t, "event_id": e["event_id"], "scene": scene,
+               "speed_mps": speed, "curvature_inv_m": curvature, "arc_m": arc_m,
+               "segment_50m": seg, "accepted": e["accepted"], "reason": e["reason"],
+               "replayed_count": e["replayed"], "frontier_before_ns": e["frontier_before_ns"],
+               "frontier_after_ns": e["frontier_after_ns"], "frontier_age_ms": e["frontier_age_ms"],
+               "match_xy_m": gt_err_match["xy_m"], "match_lateral_m": gt_err_match["lateral_m"],
+               "match_longitudinal_m": gt_err_match["longitudinal_m"],
+               "match_yaw_deg": math.nan,
+               "scan_prior_xy_m": gt_err_prior["xy_m"], "scan_prior_lateral_m": gt_err_prior["lateral_m"],
+               "scan_prior_longitudinal_m": gt_err_prior["longitudinal_m"], "scan_prior_yaw_deg": gt_err_prior["yaw_deg"],
+               "scan_post_xy_m": gt_err_post["xy_m"], "scan_post_lateral_m": gt_err_post["lateral_m"],
+               "scan_post_longitudinal_m": gt_err_post["longitudinal_m"], "scan_post_yaw_deg": gt_err_post["yaw_deg"],
+               "scan_update_G_xy_m2": gt_err_prior["xy_m"]**2-gt_err_post["xy_m"]**2,
+               "scan_update_G_lateral_m2": gt_err_prior["lateral_m"]**2-gt_err_post["lateral_m"]**2,
+               "scan_update_G_longitudinal_m2": gt_err_prior["longitudinal_m"]**2-gt_err_post["longitudinal_m"]**2,
+               "scan_update_G_yaw_deg2": gt_err_prior["yaw_deg"]**2-gt_err_post["yaw_deg"]**2,
+               "baseline_nis": float(s["n0_nis"]),
+               "scan_post_bgz_rad_s": float(posterior["bg"][2]),
+               "scan_post_bax_m_s2": float(posterior["ba"][0])}
+        p = _parse_semicolon(s["n0_Pprior"], (15,15))
+        H = _parse_semicolon(s["n0_H"], (6,15))
+        R = _parse_semicolon(s["n0_R"], (6,6))
+        innov = _parse_semicolon(s["n0_innovation"], (6,))
+        recorded_K = _parse_semicolon(s["n0_raw_K"], (15,6))
+        for name, sigma in yaw_sigmas.items():
+            alt, detail = _one_step_pose_update(s["n0_scan_prior_state"], s["n0_Pprior"],
+                s["n0_H"], s["n0_R"], s["n0_innovation"], sigma)
+            err = state_pose_error(alt, t, gt)
+            row[f"{name}_xy_m"] = err["xy_m"]
+            row[f"{name}_lateral_m"] = err["lateral_m"]
+            row[f"{name}_longitudinal_m"] = err["longitudinal_m"]
+            row[f"{name}_yaw_deg"] = err["yaw_deg"]
+            row[f"{name}_nis"] = detail["nis"]
+            row[f"{name}_bgz_rad_s"] = float(alt["bg"][2])
+            row[f"{name}_P_yaw_horizontal"] = float(detail["yaw_axis_body"] @ detail["P"][6:9,6:9] @ detail["yaw_axis_body"])
+            row[f"{name}_dtheta_body_norm_deg"] = math.degrees(float(np.linalg.norm(detail["dx"][6:9])))
+            row[f"{name}_accepted_nis_gate"] = int(detail["nis"] <= 22.457744)
+            if name == "B0_1deg":
+                row["B0_K_reconstruction_max_abs"] = float(np.max(np.abs(detail["K"]-recorded_K)))
+                row["B0_post_reconstruction_position_m"] = float(np.linalg.norm(alt["p"]-posterior["p"]))
+                yaw_axis = detail["yaw_axis_body"]
+                row["horizontal_yaw_axis_tilt_from_body_z_deg"] = math.degrees(math.acos(np.clip(abs(yaw_axis[2]),0,1)))
+            yaw_rows.append({"header_ns": t, "scene": scene, "segment_50m": seg,
+                "candidate": name, "nis": detail["nis"], "accepted_nis_gate": int(detail["nis"] <= 22.457744),
+                "xy_m": err["xy_m"], "lateral_m": err["lateral_m"],
+                "longitudinal_m": err["longitudinal_m"], "yaw_deg": err["yaw_deg"],
+                "bgz_rad_s": float(alt["bg"][2]),
+                "dtheta_body_norm_deg": math.degrees(float(np.linalg.norm(detail["dx"][6:9]))),
+                "horizontal_yaw_variance_marginal": float(detail["yaw_axis_body"] @ detail["P"][6:9,6:9] @ detail["yaw_axis_body"]),
+                "horizontal_yaw_axis_tilt_from_body_z_deg": row.get("horizontal_yaw_axis_tilt_from_body_z_deg", "")})
+        lidar_metrics.append(row)
+    write_csv(outdir / "frozen_lidar_event_metrics.csv", lidar_metrics)
+    write_csv(outdir / "yaw_weight_frozen_prior_response.csv", yaw_rows)
+
+    # Full-state frontier effects by source. A differing before/after Header is
+    # deliberately marked mixed with propagation; it is not a pure update effect.
+    source_rows = []
+    source_counts = Counter()
+    for e in shadow:
+        source = e["source"]
+        if source not in ("IMU", "KISTLER", "LIDAR", "WHEEL"):
+            continue
+        before_t, after_t = int(e["n0_frontier_before_ns"]), int(e["n0_frontier_after_ns"])
+        if not e["n0_frontier_before"] or not e["n0_frontier_after"]: continue
+        before, after = decode_state(e["n0_frontier_before"]), decode_state(e["n0_frontier_after"])
+        eb, ea = state_pose_error(before, before_t, gt), state_pose_error(after, after_t, gt)
+        same_t = before_t == after_t
+        source_counts[(source, "same_header" if same_t else "time_advance")] += 1
+        source_rows.append({"source": source, "event_id": e["event_id"], "header_ns": int(e["header_ns"]),
+            "frontier_before_ns": before_t, "frontier_after_ns": after_t,
+            "same_frontier_header": int(same_t), "frontier_dt_ms": (after_t-before_t)/1e6,
+            "accepted": e["n0_accepted"], "reason": e["n0_reason"],
+            "before_xy_m": eb["xy_m"], "after_xy_m": ea["xy_m"],
+            "before_lateral_m": eb["lateral_m"], "after_lateral_m": ea["lateral_m"],
+            "before_longitudinal_m": eb["longitudinal_m"], "after_longitudinal_m": ea["longitudinal_m"],
+            "before_yaw_deg": eb["yaw_deg"], "after_yaw_deg": ea["yaw_deg"],
+            "xy_sq_error_change_m2": eb["xy_m"]**2-ea["xy_m"]**2,
+            "lateral_sq_error_change_m2": eb["lateral_m"]**2-ea["lateral_m"]**2,
+            "longitudinal_sq_error_change_m2": eb["longitudinal_m"]**2-ea["longitudinal_m"]**2,
+            "yaw_sq_error_change_deg2": eb["yaw_deg"]**2-ea["yaw_deg"]**2})
+    write_csv(outdir / "frontier_event_effects.csv", source_rows)
+
+    groups = {}
+    for label, rows in [("all", lidar_metrics)] + [(x, [r for r in lidar_metrics if r["scene"] == x])
+                                                    for x in sorted({r["scene"] for r in lidar_metrics})]:
+        groups[label] = {"n": len(rows), "metrics": _component_stats(rows,
+            ["match_xy_m","match_lateral_m","match_longitudinal_m",
+             "scan_prior_xy_m","scan_prior_lateral_m","scan_prior_longitudinal_m","scan_prior_yaw_deg",
+             "scan_post_xy_m","scan_post_lateral_m","scan_post_longitudinal_m","scan_post_yaw_deg"])}
+    yaw_summary = {}
+    for name in yaw_sigmas:
+        rr = [x for x in yaw_rows if x["candidate"] == name]
+        yaw_summary[name] = {"n": len(rr), "frozen_prior_local_response_only": True,
+            "metrics": _component_stats(rr, ["xy_m","lateral_m","longitudinal_m","yaw_deg","nis","bgz_rad_s","horizontal_yaw_variance_marginal","dtheta_body_norm_deg"]),
+            "nis_gate_rejects": sum(int(x["accepted_nis_gate"]) == 0 for x in rr),
+            "bend_metrics": _component_stats([x for x in rr if x["scene"]=="high_speed_bend"], ["xy_m","lateral_m","yaw_deg"]),
+            "segments_222_223_241_242": {str(seg): _component_stats([x for x in rr if x["segment_50m"]==seg], ["xy_m","lateral_m","yaw_deg"]) for seg in (222,223,241,242)}}
+    by_source={}
+    for source in sorted({r["source"] for r in source_rows}):
+        rows=[r for r in source_rows if r["source"]==source]
+        same=[r for r in rows if r["same_frontier_header"]]
+        by_source[source]={"n":len(rows),"same_header_n":len(same),"time_advance_n":len(rows)-len(same),
+            "same_header_xy_sq_error_change":stats([r["xy_sq_error_change_m2"] for r in same]),
+            "same_header_lateral_sq_error_change":stats([r["lateral_sq_error_change_m2"] for r in same]),
+            "same_header_longitudinal_sq_error_change":stats([r["longitudinal_sq_error_change_m2"] for r in same]),
+            "same_header_yaw_sq_error_change":stats([r["yaw_sq_error_change_deg2"] for r in same]),
+            "interpretation":"state/frontier effect after event handling; may include delayed replay; differing Headers also include physical propagation"}
+    summary={"run":str(run),"gt":str(gt_path),"validation_window_ns":[GATE,END],
+        "event_counts":dict(Counter(r["source"] for r in events)),
+        "shadow_event_counts":dict(Counter(r["source"] for r in shadow)),
+        "lidar_same_header_frontend_backend":groups,
+        "lidar_update_G": {key: {"improvement_n":sum(float(r[key])>0 for r in lidar_metrics),
+                                     "error_increase_n":sum(float(r[key])<0 for r in lidar_metrics),
+                                     "net_error_reduction":float(sum(float(r[key]) for r in lidar_metrics))}
+                           for key in ("scan_update_G_xy_m2","scan_update_G_lateral_m2","scan_update_G_longitudinal_m2","scan_update_G_yaw_deg2")},
+        "yaw_weight_frozen_prior_response":yaw_summary,
+        "horizontal_yaw_axis_tilt_from_body_z_deg":stats([r["horizontal_yaw_axis_tilt_from_body_z_deg"] for r in lidar_metrics]),
+        "baseline_reconstruction":{"max_recorded_K_abs_error":max(float(r["B0_K_reconstruction_max_abs"]) for r in lidar_metrics),
+            "max_scan_posterior_position_error_m":max(float(r["B0_post_reconstruction_position_m"]) for r in lidar_metrics)},
+        "frontier_source_effects":by_source,
+        "eligibility":{"runner_status":json.loads((run.parent/"qualification.json").read_text()).get("status"),
+            "runner_reason":json.loads((run.parent/"qualification.json").read_text()).get("reason"),
+            "trace_coverage":"diagnostic-only; traces are retained despite full-run native sensor-count hard-gate failure"},
+        "limits":["Yaw-weight candidates use each B0 scan-time prior and innovation independently; no candidate state/covariance is propagated to the next event.",
+                  "Frontier source changes may include event replay; different frontier Headers also include physical motion.",
+                  "No chronological-order reference branch was recorded."]}
+    (outdir/"frozen_capture_summary.json").write_text(json.dumps(summary,indent=2)+"\n")
+    return summary
+
+
 def lag1_on_adjacent(rows, value_key, group_key=None, group_value=None, time_key="header_ns"):
     """Lag-1 correlation over adjacent physical samples within one continuous group."""
     left=[];right=[]
@@ -300,11 +557,23 @@ def extended_audit(run, matches, states, gt, pair_rows, event_rows, outdir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--archive", type=Path, required=True)
-    ap.add_argument("--gt", type=Path, required=True)
-    ap.add_argument("--fa11-segments", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
-    a = ap.parse_args(); a.out.mkdir(parents=True, exist_ok=True)
+    ap.add_argument("--archive", type=Path)
+    ap.add_argument("--gt", type=Path)
+    ap.add_argument("--fa11-segments", type=Path)
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--diagnostic-run", type=Path,
+                    help="analyze one frozen current-run capture; does not start ROS or replay")
+    a = ap.parse_args()
+    if not a.out:
+        ap.error("--out is required")
+    a.out.mkdir(parents=True, exist_ok=True)
+    if a.diagnostic_run:
+        if not a.gt:
+            ap.error("--gt is required with --diagnostic-run")
+        audit_frozen_capture(a.diagnostic_run, a.gt, a.out)
+        return
+    if not all((a.archive, a.gt, a.fa11_segments, a.out)):
+        ap.error("--archive, --gt, --fa11-segments and --out are required for the FA13-A audit")
     run = a.archive / "runs/map_b_diagnostic_v2/replay/run_01"
     result = a.archive / "results/closed_loop_diagnostic_v1"
     gt = load_gt(a.gt); gtt, arc = gt_arc(gt)

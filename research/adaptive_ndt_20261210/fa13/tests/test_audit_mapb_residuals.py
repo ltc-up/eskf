@@ -34,6 +34,13 @@ class MapBResidualAuditTests(unittest.TestCase):
         self.assertAlmostEqual(error["lateral"], 0.0)
         self.assertAlmostEqual(error["lateral_legacy_estimated_yaw"], -1.0)
 
+    def test_match_position_is_already_base_link_and_does_not_apply_imu_lever(self):
+        gt = (np.array([0, 1_000_000_000]), np.zeros((2, 3)),
+              np.array([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]]))
+        error = audit.match_base_position_error([0.03, -0.04, 0.0], 500_000_000, gt)
+        self.assertAlmostEqual(error["xy_m"], 0.05)
+        self.assertAlmostEqual(error["lateral_m"], -0.04)
+
     def test_yaw_interpolation_uses_absolute_endpoint_attitudes(self):
         q = lambda yaw: [0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)]
         gt = (np.array([0, 500_000_000, 1_000_000_000]), np.zeros((3, 3)),
@@ -41,6 +48,29 @@ class MapBResidualAuditTests(unittest.TestCase):
         # Each endpoint estimate follows its GT exactly; it must remain exact at midpoint.
         value = audit.interpolate_yaw_error(500_000_000, 0, 1_000_000_000, 0.0, 0.0, gt)
         self.assertAlmostEqual(value, 0.0, places=12)
+
+    def test_native_shadow_state_order_and_body_right_injection(self):
+        state = audit.decode_state("1;2;3;4;5;6;0;0;0;1;7;8;9;10;11;12")
+        self.assertTrue(np.allclose(state["p"], [1, 2, 3]))
+        self.assertTrue(np.allclose(state["bg"], [7, 8, 9]))
+        self.assertTrue(np.allclose(audit.quat_multiply(state["q"],
+            audit.so3_exp_quat(np.array([0., 0., np.pi/2]))),
+            [0., 0., np.sin(np.pi/4), np.cos(np.pi/4)]))
+
+    def test_yaw_covariance_is_aligned_to_horizontal_yaw_in_so3_tangent(self):
+        # 90-degree roll rotates map-up into body +/-Y; horizontal yaw must not
+        # be mistaken for the residual vector's body-Z component.
+        qroll = np.array([np.sin(np.pi/4), 0., 0., np.cos(np.pi/4)])
+        state = np.r_[np.zeros(6), qroll, np.zeros(6)]
+        P = np.eye(15); H = np.zeros((6, 15)); H[:, :6] = np.eye(6)
+        R = np.diag([.25, .25, .25] + [np.deg2rad(1.)**2]*3)
+        innovation = np.zeros(6)
+        _, details = audit._one_step_pose_update(";".join(map(str,state)),
+            ";".join(map(str,P.ravel())), ";".join(map(str,H.ravel())),
+            ";".join(map(str,R.ravel())), ";".join(map(str,innovation)), np.deg2rad(.2))
+        self.assertAlmostEqual(abs(details["yaw_axis_body"][2]), 0.0, places=12)
+        self.assertLess(details["R"][4, 4], details["R"][5, 5])
+        self.assertAlmostEqual(details["R"][5, 5], np.deg2rad(1.)**2, places=12)
 
 
 if __name__ == "__main__":
