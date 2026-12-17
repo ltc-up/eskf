@@ -16,8 +16,8 @@ RUN_NAME=os.environ.get('I9P2_RUN_NAME', f'{C}_startline_full_loop8')
 OUT=ARCH/'replays'/RUN_NAME
 if OUT.exists(): raise SystemExit(f'refuse overwrite {OUT}')
 OUT.mkdir(parents=True); (OUT/'ndt_profile').mkdir(); (OUT/'ros_home').mkdir(); (OUT/'ros_log').mkdir()
-ndt=Path('/home/ltc/flyagle/eskf_localizer/research/i6_1bc/loop8_effective_lidar_ndt.yaml')
-deskew=Path('/home/ltc/flyagle/eskf_localizer/research/i6_1bc/loop8_params_eskf.yaml')
+ndt=Path('/media/ltc/新加卷/autoeagle/eskf_data/archive/local_checkout_legacy_20261217/research/i6_1bc/loop8_effective_lidar_ndt.yaml')
+deskew=Path('/media/ltc/新加卷/autoeagle/eskf_data/archive/local_checkout_legacy_20261217/research/i6_1bc/loop8_params_eskf.yaml')
 (OUT/'ndt_config.yaml').write_bytes(ndt.read_bytes()); (OUT/'deskew_config.yaml').write_bytes(deskew.read_bytes())
 config_name={'A':'A_legacy.yaml','R1':'R1.yaml','R5':'R5.yaml'}[C]
 ecfg=yaml.safe_load((ARCH/'configs'/config_name).read_text())

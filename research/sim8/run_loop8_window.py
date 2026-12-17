@@ -23,6 +23,7 @@ from rosidl_runtime_py.utilities import get_message
 
 ROOT = Path(__file__).resolve().parents[2]
 I10P5 = ROOT / "research/i10p5"
+I10P5_ARCHIVE = Path("/media/ltc/新加卷/autoeagle/eskf_data/archive/local_checkout_legacy_20261217/research/i10p5")
 OUT = Path("/media/ltc/新加卷/autoeagle/SIM-8/loop8")
 SIM8_INSTALL = Path("/media/ltc/新加卷/autoeagle/SIM-8/install")
 NDT_PREFIX = Path("/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp")
@@ -134,7 +135,7 @@ def main():
     ndt["registration_backend"] = "ndt_omp"
     ndt["pcd_path"] = str(MAP)
     (run / "ndt.yaml").write_text(yaml.safe_dump(ndt, sort_keys=False))
-    eskf = yaml.safe_load((I10P5 / "config/eskf_calibrated_fixed.yaml").read_text())
+    eskf = yaml.safe_load((I10P5_ARCHIVE / "config/eskf_calibrated_fixed.yaml").read_text())
     params = eskf["/**"]["ros__parameters"]
     params["research.export_lidar_matrices"] = True
     params["research.event_trace_path"] = str(run / "events.csv")
@@ -147,7 +148,7 @@ def main():
     params["sim8.recovery.enable"] = bool(a.sim8_recovery)
     params["sim8.motion.sigma_floor_m"] = a.sim8_sigma_floor
     (run / "eskf.yaml").write_text(yaml.safe_dump(eskf, sort_keys=False))
-    deskew = I10P5 / "config/loop8_deskew.yaml"
+    deskew = I10P5_ARCHIVE / "config/loop8_deskew.yaml"
 
     manifest = dict(matcher="ndt_omp", bag=str(a.bag), source_bag=str(BAG),
                     map=str(MAP), map_sha256=sha(MAP),
@@ -208,7 +209,7 @@ def main():
         return proc
 
     try:
-        stack = start("stack", ["ros2", "launch", str(I10P5 / "loop8_full.launch.py"),
+        stack = start("stack", ["ros2", "launch", str(I10P5_ARCHIVE / "loop8_full.launch.py"),
                                 f"eskf_config:={run / 'eskf.yaml'}",
                                 f"deskew_config:={deskew}", f"ndt_config:={run / 'ndt.yaml'}",
                                 f"ndt_log_dir:={run / 'ndt_profile'}", "use_sim_time:=true",
