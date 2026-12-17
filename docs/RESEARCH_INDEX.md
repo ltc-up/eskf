@@ -4,25 +4,39 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
-## Phase FA13-A: Map-B closed-loop residual audit (2026-12-17)
+## Phase FA13-A2: corrected Map-B time and error audit (2026-12-17)
 
-Offline reanalysis of the single FA12-R3 Map-B diagnostic run confirms the
-6.6 Hz `state_trace` is a gated research log, while the 10 ms Estimate/Seed
-publication path is represented at about 95.5 Hz. On 796 physically paired
-NDT Headers, interpolated ESKF XY RMSE is 9.52 cm vs 9.90 cm for Match, while
-lateral RMSE rises 0.58 cm and yaw RMSE rises from 0.057° to 0.105°. The
-high-speed-bend lateral tail is spatially persistent; 50 m segments 222/223
-are worst, and FA11's two Map-B lateral regression segments 241/242 recur at
-about 10–11 cm absolute lateral median. Most archived delayed LiDAR frontier
-updates reduce XY squared error, but absent scan-time prior/posterior and
-persisted H/P/S/K prevent causal separation of LiDAR, propagation, and Kistler
-updates. Reused FA11 fixed-observation events show only a small Map-B scan-time
-yaw correction (prior/posterior RMSE 0.097/0.091° vs Match 0.058°), consistent
-with but not proving weak posterior yaw response in R3. Bosch gyro-z agrees
-closely with GT yaw-rate. No replay or parameter change was made. The NTFS experiment volume is currently mounted read-only, so
-derived CSV/JSON files could not be persisted there. See the [FA13 audit](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md),
+FA13-A2 independently rechecks FA13-A against the archived FA12-R3 traces and
+source. It corrects a sign interpretation: for `D = next_before² -
+previous_after²`, positive is inter-event error growth. The 797 XY D terms sum
+to +0.6191 m²; the 798 same-frontier LiDAR G terms sum to +0.6823 m² reduction.
+The squared-error budget closes to 4.2e-17 m², with endpoint change -0.06320
+m². The `38.23 cm` “Seed error” used Scan-time GT for an earlier causal Seed;
+against its own Header GT, the same 798 Seeds have XY RMSE 9.81 cm, while GT
+motion over their median 9.22 ms age is 34.17 cm median. NDT source selects the
+nearest buffered EKF pose (either side of scan time), with no propagation or
+interpolation; the archived run does not identify the actual selected message.
+
+The archived 95.5 Hz seed trace stores the IMU-origin current internal state;
+converted to base_link and evaluated on its own physical Headers, it has XY
+RMSE 9.79 cm, lateral RMSE 6.89 cm and yaw RMSE 0.104°. It is not a logged
+scan-time posterior nor proof of NDT seed consumption. Sparse-state-to-scan GT
+chord interpolation has 2.16 cm XY and 1.89 cm lateral RMSE overall, 3.40 cm
+lateral RMSE in high-speed bends (P95 6.00 cm). This is material to a reported
+0.58 cm lateral RMSE difference, but is not a scalar correction to subtract.
+After projecting both estimates into the same GT body frame, NDT/ESKF lateral
+RMSE is 5.95/6.52 cm. Their paired XY vector decomposition closes exactly, but
+the paired XY-vector delta has 10.47 cm RMSE and NDT-to-ESKF error component
+correlations are 0.56/0.28; the per-event update history is not identified, so
+similar RMSE is not source attribution. Segments 241/242 retain
+about 10.5/9.6 cm signed lateral means in this closed-loop sample; 222/223 have
+19.6/12.8 cm median absolute lateral error, but FA11 used different per-sample
+scene coverage there. No replay or production parameter change was made.
+Structured A2 results are in `/tmp/fa13-mapb-a2` because the external NTFS
+volume is still read-only. See the [FA13 audit](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md),
 [recompute tool](../research/adaptive_ndt_20261210/fa13/audit_mapb_residuals.py),
-and the [FA12-R3 external archive](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r3_mapb_closed_loop_2026-12-17/REPORT.md>).
+[regression tests](../research/adaptive_ndt_20261210/fa13/tests/test_audit_mapb_residuals.py),
+and [FA12-R3 archive](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r3_mapb_closed_loop_2026-12-17/REPORT.md>).
 
 ## Phase FA8: fixed-map cross-lap bias predictability (2026-12-16)
 

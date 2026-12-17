@@ -32,11 +32,11 @@ FA11 固定观测的两处横向退化高速弯段正是 241、242：其 Map-B �
 
 ## 同 Header 前后端与 Seed 反馈
 
-以真实 Match Header 为目标，在相邻记录状态 Header 间插值（796/798，覆盖 99.75%；括点宽度 P50/P95/max 199.95/200.05/200.22 ms）后，前端 Match 与 ESKF 状态的 XY RMSE 分别为 9.90/9.52 cm，横向 RMSE 为 5.95/6.53 cm，纵向 RMSE 为 7.91/6.94 cm，Yaw RMSE 为 0.0572/0.1054°。配对逐帧 XY 绝对误差改善中位为 −0.42 cm；376 帧改善、420 帧恶化。该结果表示全局 XY RMSE 的前后端净差仅约 3.8 mm，而横向 RMSE 与 Yaw 在此配对下变差；它不是 Kalman 增益。稀疏状态插值存在约 200 ms 支撑间隔，尤其转弯段应视为更好的同刻描述而非真实 10 Hz 状态快照。
+以真实 Match Header 为目标，在相邻记录状态 Header 间插值（796/798，覆盖 99.75%；括点宽度 P50/P95/max 199.95/200.05/200.22 ms）后，前端 Match 与 ESKF 状态的 XY RMSE 分别为 9.90/9.52 cm，横向 RMSE 为 5.95/6.52 cm，纵向 RMSE 为 7.91/6.94 cm，Yaw RMSE 为 0.0572/0.1076°。主要横纵向数字已统一投影至同一时刻的 GT 车体坐标；yaw 以端点绝对 estimated yaw 环绕插值后再减目标 GT yaw，原先对 yaw error 直接线性插值的口径保留在同 Header CSV。配对逐帧 XY 绝对误差改善中位为 −0.42 cm；376 帧改善、420 帧恶化。该结果是描述性前后端差，不是 Kalman 增益或因果更新贡献。稀疏状态插值括点约 200 ms，真实误差仍包含轨迹重建的不确定性。
 
-在配对高速弯子集（174 个 Match Header）中，Match/ESKF 插值 XY RMSE 为 8.07/9.65 cm，横向绝对 P95 为 11.42/16.91 cm，Yaw RMSE 为 0.0694/0.1274°。原始 532 状态统计的弯道横向 P95 是 19.88 cm；样本口径不同，不能互换。
+在配对高速弯子集（174 个 Match Header）中，Match/ESKF 插值 XY RMSE 为 8.07/9.65 cm，横向绝对 P95 为 11.42/17.10 cm，Yaw RMSE 为 0.0694/0.1289°。原始 532 状态统计的弯道横向 P95 是 19.88 cm；样本口径不同，不能互换。
 
-对每个 Match Header 取不晚于该 Header、最多早 25 ms 的 Seed（798/798 覆盖；年龄中位 9.22 ms、P95 9.55 ms、最大 19.57 ms），Seed XY RMSE 为 38.23 cm，Match 为 9.90 cm；Seed Yaw RMSE 为 0.192°，Match 为 0.0572°。这是强烈的“运动先验误差被 NDT 拉回”的诊断信号，但 Seed trace 没有 NDT 请求级 Seed ID，故是因果最近状态而不是已证明的实际订阅样本身份。ESKF 结果回到约 9.5–9.8 cm，说明前端大幅纠正并没有表现为更低的全局 RMSE；已有资料不能判断这是 scan-time 更新增益不足、后续传播/速度更新改变、延迟重传播历史修订还是稀疏状态插值造成。
+历史复算的 Seed-vs-Scan 数字（XY RMSE 38.23 cm、Yaw RMSE 0.192°）把不晚于 Scan Header 的 Seed 与 Scan 时刻 GT 直接相比，混入了 Seed 到 Scan 的真实运动；这些数字不能作为 Seed 状态误差，也不能证明 NDT 将它拉回。FA13-A2 的同 Seed 798 帧对齐到 Seed 自身物理 Header 后，XY/Yaw RMSE 为 9.81 cm/0.1044°；其 Seed Header 至 Scan Header GT 平移中位数 34.17 cm。按 GT 相对运动补偿后的诊断误差回到 9.81 cm/0.1044°，这是使用未来 GT 的误差隔离量，不是可部署预测。Seed trace 不含速度，不能从它做因果运动外推。
 
 ## 更新事件及观测模型
 
@@ -44,17 +44,17 @@ FA12-R3 真实闭环使用 `PoseWithCovarianceStamped`。Adapter 要求 frame=`m
 
 Map-B NIS P50/P95/max 为 0.0642/0.2768/9.56；798/798 接受并融合。统计是闭环、自身 Seed 反馈、匹配观测经质量选择后的条件 NIS，观测与先验相关且样本跨时间相关；不能直接按独立高斯卡方样本校准，也不能因低 NIS 就调小 R。FA10 的矩阵独立重算只证明 FA10 运行路径的 Kalman 代数正确，不替代 FA12-R3 的逐事件矩阵记录。
 
-在统一 IMU 参考点、同一 frontier 时间比较延迟 LiDAR 处理前后，798 个事件中 `G=||e_before||²−||e_after||²` 为正 667 次、负 131 次；合计 +0.682 m²，中位 +0.000420 m²。更新前后平均平方 XY 误差约 0.01022→0.00937 m²。它量化了该次运行中 LiDAR 延迟更新对当时 frontier 的净表现，但不等同 scan-time prior/posterior；也不是 798 个独立样本的置信结论。
+在统一 IMU 参考点、同一 frontier Header 比较延迟 LiDAR 处理前后，798 个事件中 `G=||e_before||²−||e_after||²` 为正 667 次（error reduction）、负 131 次（error increase）；合计 +0.682338 m²，中位 +0.000420 m²。更新前后平均平方 XY 误差约 0.010223→0.009368 m²。所有 798 事件的 frontier-before/after Header 相同。该指标量化延迟更新对当时 frontier 的描述性净变化，不等同 scan-time prior/posterior；也不是 798 个独立样本的置信结论。
 
-相邻 LiDAR frontier 间 `D=||e_prior,k||²−||e_posterior,k−1||²` 为正 687/797 次，负 110 次，总和 +0.619 m²。D 包含 IMU 传播及 Kistler 等其他更新，不能归给某一来源。两种 G/D 仍显示后端会改善多数时段，但横向和 Yaw 尾部仍有明显局部回退。
+相邻 LiDAR frontier 间 `D_k=||e_before,k||²−||e_after,k−1||²` 为正 687/797 次、负 110 次，总和 +0.619135 m²。按此定义，正 D 是相邻事件之间 error increase，负 D 才是 improvement。它包含 IMU、Kistler 等更新和延迟历史处理，不能解释为纯 IMU 漂移或归给某一传感器。逐数值验证 `last_after²-first_before² = sum(D)-sum(G)`：两边均为 −0.06320313449 m²，闭合残差 `4.2e-17 m²`。因此总区间净平方误差下降，与 G 的 LiDAR 净改善一致；D 的累计上升抵消了大部分收益。G/D 的横向平方误差净改善 0.542665 m²，但 D 横向累计增加 0.549468 m²；纵向 G/D 分别净改善/增加 0.139673/0.069667 m²。event_trace 无绝对 frontier yaw，不能构造 Yaw G/D。
 
 FA12-R3 的运行参数打开了 `research.export_lidar_matrices`，但已归档的 primary event_trace 只保存创新、R 对角线、NIS、测量和 frontier 位置，不含 H/P/S/K；配置也没有生成 native-shadow `.events.csv`。源码中 `capture_update_matrices` 的 H/P/S/K 持久化位于 shadow event trace，不在普通 event_trace 写入路径。因此真实单臂闭环没有逐事件矩阵、scan-time prior/posterior，也没有完整延迟历史修订快照。该缺口使得本轮无法进一步分离 LiDAR 更新、其他传感器更新及状态注入对 yaw/XY 的边际贡献。
 
-复用 FA11 已有的 785 个 Map-B 固定观测 Scan Header 事件（同一 ESKF 后端，但 atomic `LidarMatch` 路径而非 R3 的 PoseWithCovarianceStamped）可提供有限的航向机制参照：scan-time prior Yaw RMSE 0.0974°，LiDAR posterior 0.0912°，Map-B Match 0.0583°；高速弯分别为 0.1168°、0.1088°、0.0669°。FA11 记录的 scan-time yaw 注入 RMSE 仅 0.00726°（弯道 0.00890°）。这说明该后端在固定观测实验中只有小幅航向修正，且 posterior 仍显著差于 Match；与 R3 同 Header 0.0572°→0.1054° 的差距方向一致。R3 本身逐事件 `dyaw` frontier 修正绝对值 P50/P95/max 约 0.0050°/0.0130°/0.0241°。FA11 是固定观测和不同接口，故仅支持“后端航向响应弱”的机制假设，不能证明它解释了 R3 的全部增量。
+复用 FA11 已有的 785 个 Map-B 固定观测 Scan Header 事件（同一 ESKF 后端，但 atomic `LidarMatch` 路径而非 R3 的 PoseWithCovarianceStamped）可提供有限的航向机制参照：scan-time prior Yaw RMSE 0.0974°，LiDAR posterior 0.0912°，Map-B Match 0.0583°；高速弯分别为 0.1168°、0.1088°、0.0669°。FA11 记录的 scan-time yaw 注入 RMSE 仅 0.00726°（弯道 0.00890°）。这说明该后端在固定观测实验中只有小幅航向修正，且 posterior 仍显著差于 Match；与 R3 FA13-A 旧 yaw-error 插值结果 0.0572°→0.1054°方向一致。R3 本身逐事件 `dyaw` frontier 修正绝对值 P50/P95/max 约 0.0050°/0.0130°/0.0241°。FA11 是固定观测和不同接口，故仅支持“后端航向响应弱”的机制假设，不能证明它解释了 R3 的全部增量。
 
 ## Yaw 与传感器证据
 
-同 Header 插值的 NDT Yaw RMSE 0.0572°、ESKF 0.1054°，差 0.0483°；在原始稀疏状态统计中 ESKF Yaw RMSE 0.1055°。而高频 Seed 的 Yaw RMSE 约 0.192°，说明 NDT Match 与 ESKF 都相对 Seed 有改善，但 ESKF 没有达到 Match 的误差水平。
+同 Header 稀疏状态插值的 NDT Yaw RMSE 0.0572°、ESKF 0.1054°，差 0.0483°；稀疏状态自身 Header 的 ESKF Yaw RMSE 0.1055°。FA13-A2 纠正后，高频 Seed/current 状态自身 Header 的 Yaw RMSE 为 0.1037°，而非 0.192°；后者是错时 GT 比较。NDT Yaw 仍比同刻 ESKF 结果好约 0.048°，但缺少真实 NDT 初值身份和 scan-time posterior，不能把差值归因为 Seed/NDT 或 LiDAR 更新。
 
 用 8,000 个选中 IMU z 陀螺样本与同一物理 Header 上 GT yaw 的 ±5 ms 中心差分比较，gyro-z 与 GT yaw-rate 的相关系数 0.999990；差值均值 −0.0000516 rad/s、RMSE 0.000976 rad/s、绝对 P95 0.00184 rad/s。该数据不支持“明显 Bosch yaw-rate 偏置”作为 0.05° 差值的首要解释。记录的 bgz 均值约 `4.3e-5 rad/s`（约 0.0025°/s），但本次不是独立陀螺偏置标定。
 
@@ -68,12 +68,12 @@ Map-B 的闭环只有一次，Map-A 也只有一次；两者没有可报告的�
 
 | 排序 | 证据支持的来源 | 目前可以下的结论 |
 |---|---|---|
-| 1 | 地图/匹配及路线位置相关误差 | Map-B Match 本身 XY RMSE 约 9.9 cm；弯道 segment 222/223 及重复出现的 241/242 有持续横向偏差。地图不是独立真值，故不能把全部前端残差定性为地图错误。 |
-| 2 | 后端在横向尾部与姿态上的传递不足 | 同刻配对中 ESKF XY RMSE 仅比 Match 低约 3.8 mm，横向 RMSE +0.58 cm、Yaw RMSE +0.048°；多数事件 frontier G 为正但仍有约 16% G<0。证据支持后端响应存在改进余地，但没有单独因果量。 |
-| 3 | 传播、Kistler 速度更新及延迟闭环相互作用 | Seed 到 Match 的误差大幅下降、相邻 LiDAR D 混合了约 100 ms IMU/Kistler 历史；但当前数据无法拆开各自贡献。Bosch yaw-rate 的 GT 一致性较高，不支持大偏置主因。 |
-| 4 | 时间/评价采样与运行间波动 | state_trace 6.65 Hz 与发布路径约 95.5 Hz Seed trace 的差异明确；高弯尾部分位数受采样口径影响。Map-B 仍只有一次运行，FA12-R2 的事件次序波动要求后续正式重复。 |
+| 1 | 时间配对和低频状态插值 | `state_trace` 是 6.65 Hz 诊断抽样，高速弯 GT 折线插值本身 lateral RMSE 3.40 cm。它对评价的敏感性已证实，但尚未解释真实 ESKF 轨迹与 Scan-time posterior 的差。 |
+| 2 | NDT/Map-B 的路线相关观测误差与后端误差传递 | Match XY RMSE 9.90 cm；位置相关弯道持续偏差仍在，NDT/ESKF 同刻 XY 误差方向相关有限。数据说明两端都有残差，不能把 NDT 全部误差判成地图问题或将差值当更新贡献。 |
+| 3 | 延迟 LiDAR 与传播/其他观测的 inter-event 联合作用 | G 净降 XY² 0.6823 m²，D 累计增加 XY² 0.6191 m²；D 包含 IMU、Kistler、其他更新及历史处理，缺少状态版本和逐类快照，无法给 A/C 的因果排序。 |
+| 4 | 姿态观测响应 | Yaw 同刻差 0.0504°，FA11 固定观测有较小 scan-time yaw 注入；R3 缺少逐事件 P/K 和 scan-time prior/posterior，姿态 R 响应仍是机制假设。gyro-z 没有显示出可解释该差值的大偏置。 |
 
-对“有多少可由 ESKF 消除”的回答：这次资料不能给出因果上限。最接近的同 Header 描述显示，XY RMSE 净差约 0.38 cm，不支持后端还能稳定消除很多总体 XY 误差；但横向误差和 Yaw 后端指标差于 Match，且高速弯尾部进一步增大，说明某些分量/局部仍存在可优化空间。不能拿连续帧当运行样本，也不能把这一次配对收益外推为重复性能。
+对“有多少可由 ESKF 消除”的回答：仍没有因果上限。低频同 Header 重建显示 XY RMSE 差约 0.38 cm，但对插值和诊断状态轨迹敏感；高频 current 约 9.8 cm也不是 scan-time posterior。连续帧不能作为运行样本，一次 DIAGNOSTIC 不能外推重复收益。
 
 下一轮优先做一个隔离良好的 **Map-B 单臂诊断记录补全**：保持算法、Q/P/R、地图和输入不变，给每个 LiDAR Header 记录准确 Seed 身份、scan-time prior/posterior、frontier before/after、H/P/R/S/K、状态注入和完整旋转；并以稀疏高频轨迹/二进制分块写入，检查记录开关前后事件顺序、输出节奏和接受门一致。之后再决定是优化后端姿态/延迟更新，还是回到弯道地图与 NDT 观测质量。暂不改 R/P/Q，不开发联合匹配算法。正式性能结论再按 `PERFORMANCE_VALIDATION` 每臂至少三次独立运行预注册窗口和波动门槛。
 
@@ -84,3 +84,77 @@ Map-B 的闭环只有一次，Map-A 也只有一次；两者没有可报告的�
 尝试将输出写入统一目录 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa13_mapb_residual_2026-12-17/` 时，系统返回 `Read-only file system`；`findmnt` 确认整块 NTFS 实验盘以 `ro` 挂载。本轮没有重挂载或写到系统盘；计算产物仅暂存于 `/tmp/fa13-mapb-residual/`，本文和可复算代码保存在 Git。故要求的外置 CSV/结构化统计目前无法持久化，待实验盘恢复可写后可用同一命令生成。
 
 没有发现可从现有离线数据证明的生产滤波数学缺陷。当前结论限制为 SIM-1、单次闭环、指定地图/仿真外参及单个 80 s 窗口；Map-B 运行间方差、实际 Fusion Source 接收数、精确 NDT 输入帧数/迭代数/逐扫描耗时、NDT 使用的请求级 Seed ID、完整 K 及延迟修订前后状态均未留档。
+
+## FA13-A2：评价修正与追加离线证据
+
+本节为对 FA13-A 的审计修订，保留上文原始统计作为历史。工具的主要横向/纵向投影现统一使用同一物理 Header 的 GT body yaw；历史“各估计姿态自行投影”的 Match/ESKF 横向 RMSE 为 5.9509/6.5254 cm，GT body 投影为 5.9508/6.5234 cm，差值小，但后者才是可比口径。绝对位置误差始终统一为 `base_link`：ESKF 内部状态是 IMU-origin，使用当前姿态和 `(1.465,-0.172,0.353) m` 杆臂转成 base_link，NDT Match 已是 base_link。状态 yaw 以 SO(3) 四元数提取 yaw 并 wrap 相对 GT yaw；报告 yaw 是平面 yaw 分量，不等同完整三维姿态角误差。
+
+### G/D 收支方向与历史版本
+
+事件按归档 event_id/实际事件记录顺序处理；验证窗有 798 个 LiDAR 事件，事件 Header 单调推进。每个 LiDAR 事件记录的 frontier-before/after Header 完全相同（798/798），因此 G 是同一 frontier Header 上延迟更新前后平方误差之差。event_trace 的 `revised_decisions` 在所有事件均为空；这不是历史状态版本号，也不证明后续事件没有重写较早状态。记录没有轨迹 revision id 或可查询历史快照，因此相邻 D 是归档中相邻 LiDAR 事件时刻记录值的算术比较，不能证明两个端点属于可比的同一历史版本。
+
+| 分量 | G：减少误差（正）/增加误差（负） | `sum(G)` (m²) | D：增加误差（正）/改善误差（负） | `sum(D)` (m²) | 端点平方误差变化 (m²) | 收支闭合残差 (m²) |
+|---|---:|---:|---:|---:|---:|---:|
+| XY² | 667 / 131 | +0.682338 | 687 / 110 | +0.619135 | −0.0632031 | 4.2e−17 |
+| 纵向² | 530 / 268 | +0.139673 | 504 / 293 | +0.069667 | −0.0700066 | 1.4e−17 |
+| 横向² | 625 / 173 | +0.542665 | 631 / 166 | +0.549468 | +0.0068034 | −2.0e−16 |
+
+恒等式为 `last_after² - first_before² = sum(D) - sum(G)`；XY 左右均为 −0.06320313449 m²。D 的正总和表示中间环节总体增加了误差，不能写成“后端改善多数时段”或纯 IMU 漂移。D 混合 IMU 传播、Kistler/其他更新、延迟重传播及运行时历史值；缺少每类事件全状态快照，无法进一步归因。event_trace 只存 `dyaw`，没有绝对更新前/后的 yaw，故无法计算 yaw 分量 G/D。
+
+### Seed 消费源码与时间对齐
+
+`eskf_node.cpp` 在选中 IMU Header 上读取 `estimator_->current()`；同时发布 Seed Odometry，并把当前状态及 15×15 P 写入 seed_trace。内部状态存 IMU 原点位置，OutputAdapter 通过姿态与同一杆臂转到 map/base_link；Seed 与正式 Estimate 在该路径上取同一个 `current`，但 seed_trace 不是 ROS 订阅确认或 NDT 请求日志。高频 trace 有 7,642 个样本（95.49 Hz），Header 间隔 P50/P95/max 为 10.002/10.274/20.252 ms。稀疏 state_trace 由 ROS timer 每至少 100 ms 尝试记录当前状态，且仅在物理 Header 前进时写；它有 532 个样本（6.654 Hz），Header 间隔 P50 199.659 ms、最大 200.216 ms。两条轨迹在验证 Scan Header 上都没有精确共同 Header；NDT Header 与 Seed Header 的精确交集也是 0。发布时钟/墙钟和状态物理 Header 不可混用。
+
+NDT 的 `prepareFrameContext()` 使用 `GetNearestPosData()` 从 EKF pose 缓存选择时间上最近的前或后消息，绝对时间差并列时选择后者；随后只做位置/四元数刚体变换，用同一 seed transform 作为 LocalMap 中心和 NDT 初始位姿。配置 `seed_max_age_s=0.12` 只做陈旧拒绝，没有运动外推、历史插值或前次匹配增量。已有 profiling/snapshot capture 源码可记录 NDT 实际 seed stamp/pose，但该 FA12-R3 run 未启用或未归档请求级记录。因此 `seed_trace` 最近前序行绝非已证实的 NDT 初值。
+
+对每个 Scan 取不晚于 Scan、年龄不超过 25 ms 的 Seed（798/798；年龄 P50 9.224 ms、P95 9.545 ms、max 19.569 ms），分别使用 Seed Header GT 和 Scan Header GT：
+
+| 评价 | 样本 | XY RMSE | Yaw RMSE | 说明 |
+|---|---:|---:|---:|---|
+| Seed vs 自身 Header GT | 798 | 9.81 cm | 0.1044° | 有效的状态误差时间对齐 |
+| GT 在 Seed→Scan 间运动 | 798 | 位移中位 34.17 cm，RMSE 35.17 cm | 变化 RMSE 0.126° | 是真实运动，不是 Seed 定位误差 |
+| Seed 原样 vs Scan GT | 798 | 38.23 cm | 0.1920° | 旧指标；混合物理时刻，不用于精度结论 |
+| 加上 GT 相对运动后的 Seed vs Scan GT | 798 | 9.81 cm | 0.1044° | 未来 GT 诊断补偿，只用于隔离运动贡献 |
+
+seed_trace 没有速度字段，无法做不使用未来 GT 的因果外推。更重要的是，这些都不代表 NDT 真正消费的具体消息。
+
+### 稀疏与高频状态及插值自检
+
+| 轨迹评价口径 | N | XY RMSE | 横向 RMSE | 纵向 RMSE | Yaw RMSE |
+|---|---:|---:|---:|---:|---:|
+| A. 稀疏 state_trace 自身 Header | 532 | 9.83 cm | 6.92 cm | 6.98 cm | 0.1055° |
+| B. 稀疏状态插值至 Match Header | 796 | 9.52 cm | 6.52 cm | 6.94 cm | 0.1076° |
+| C. seed_trace current 自身 Header | 7,642 | 9.79 cm | 6.89 cm | 6.95 cm | 0.1037° |
+| D. seed_trace current 插值至 Match Header | 798 | 9.83 cm | 6.94 cm | 6.96 cm | 0.1050° |
+| E. 轨迹与 Scan 的精确共同 Header | 0 | — | — | — | — |
+
+C/D 是高频 ESKF 内部 current 的误差描述，不是 NDT 初始 Seed 身份或延迟 LiDAR scan-time posterior。C 中 `current` 对应实际 IMU 物理 Header；它可能在后续延迟事件后成为更晚的 frontier，但既有已发布历史不会被回撤重发。D 使用 10 ms trace 线性位置和四元数 SLERP，补出 Scan Header 的内部轨迹。
+
+使用脚本相同插值算子对 GT 自身做测试（先在 state/seed trace Header 采样 GT，再还原 Scan Header，与直接 Scan Header GT 比较）：
+
+| GT 折线采样间距 | XY RMSE | 横向 RMSE | 横向 P95 | 横向最大 | 纵向 RMSE | Yaw RMSE |
+|---|---:|---:|---:|---:|---:|---:|
+| 稀疏 state Header 到 Scan，间隔 P50/P95 199.95/200.05 ms | 2.16 cm | 1.89 cm | 5.33 cm | 7.39 cm | 1.05 cm | 0.0341° |
+| 高频 seed Header 到 Scan，间隔 P50/P95 9.99/20.00 ms | 0.012 cm | 0.0077 cm | 0.0040 cm | 0.102 cm | 0.0092 cm | 0.00035° |
+
+高速弯子集（174 个 Scan）上稀疏 GT 折线横向 RMSE/P95/max 为 3.40/6.00/7.37 cm，直道（473）为 0.46/0.83/3.57 cm。50 m segment 222/223/241/242 的稀疏 GT 折线横向 RMSE 分别为 2.97/3.46/3.55/3.79 cm；高频折线均低于 0.03 cm（segment 242 约 0.024 cm）。这些是 GT 插值自检误差，不是 ESKF 的可减免误差。它们足以影响厘米级前后端差值的解释，但不能把 RMSE 直接相减当修正量。用于同 Header 比较的 GT 仍按真实 Scan Header 插值，未使用稀疏 GT 折线；因此该自检量化的是估计状态轨迹插值可能出现的曲率几何风险，而非对现有指标的数值校正。
+
+### 前后端误差联合分解及空间复查
+
+以 796 个有效 Match Header、同一 base_link 参考点及 GT body frame 评价：XY RMSE NDT/ESKF 为 9.90/9.52 cm，ESKF−NDT 向量差 RMSE 为 10.47 cm；x/y 误差分量相关系数 0.558/0.277。逐点检查 `e_E=e_N+delta` 后，`E||e_E||² = E||e_N||² + E||delta||² + 2E[e_N·delta]` 的数值闭合残差为 `1.7e−21 m²`。这里 `delta` 是两组同刻估计的差，不是已识别的滤波更新注入。横向 NDT/ESKF/delta RMSE 为 5.95/6.52/6.75 cm，相关系数 0.437，有符号均值 +0.08/+2.12 cm；纵向为 7.91/6.94/8.00 cm，相关系数 0.419，有符号均值 −0.71/−2.04 cm；Yaw 为 0.0572/0.1076/0.0953°，相关系数 0.428，有符号均值 +0.0297/+0.0231°。XY 误差向量有 613/796 次反向、183/796 次同向；这与“逐帧绝对误差改善数”不同义。
+
+稀疏轨迹 532 点全局 lateral lag-1 相关为 0.9951，采样间隔中位 199.7 ms；配对 Scan 序列上 795 个相邻对的 NDT/ESKF lateral lag-1 相关为 0.922/0.961，高速直道为 0.954/0.996（466 对），高速弯为 0.889/0.901（168 对）。50 m segment 222/223/241/242 的 NDT/ESKF lag-1 分别为 0.875/0.001、0.864/0.761、0.555/−0.035、0.132/0.451；每段只有 11–17 个相邻对，数值仅作描述，不作独立性或运行方差推断。NDT 与 ESKF lateral error 同刻相关为 0.437，ESKF−NDT lateral delta RMSE 6.75 cm，其 lag-1 相关为 0.900（全窗）/0.820（弯道）；这些量分别表示跨估计关联、空间持续性与两估计差，不是因果分解。FA13-A2 重查 segment 222/223 的稀疏状态 lateral 绝对 P50/P95 为 19.55/21.47 cm、12.83/19.34 cm；但 FA11 的 222 是 high_speed_straight、223 是 high_speed_bend，而 R3 轨迹中的 222/223 分别含 9/12、10/10 个高速弯样本，样本所覆盖的物理状态不同，不能作等价重复对照。FA11 被判定退化的 241/242 在 R3 同为高速弯，R3 绝对 lateral P50 分别 11.22/10.42 cm、有符号均值 +10.54/+9.61 cm；持续偏差复现，但 R3 的 NDT/ESKF 同刻后端净因果仍未分开。
+
+### Yaw 及源码/模型边界
+
+Map-B yaw RMSE 差异修正为 0.0504°，不再用错时 Seed 误差解释；该值因高低频轨迹插值不同而具有记录口径敏感性。FA11 固定观测路径的 yaw 注入与 prior/posterior 仅支持“后端姿态响应可能偏弱”的机制证据；FA12-R3 仍缺失 scan-time yaw prior/posterior、实际 K、位置姿态交叉协方差及请求级 NDT Seed。R3 固定姿态观测 R 为 1°标准差，事件 trace 不含 H/P/S/K，不能仅因 NDT 的 0.057°误差小于 R 就断言 R 过大或调参。
+
+对 8,000 个 IMU `m2`（gyro-z）与同 Header ±5 ms GT yaw-rate 中心差分做线性拟合：相关系数 0.999990；比例斜率 0.99956，截距 −1.67e−5 rad/s；拟合残差 RMSE 0.000970 rad/s，未拟合的均值偏差 −5.16e−5 rad/s。±20 ms、5 ms 间隔的延时网格最佳点在 0 ms，意味着该网格不能显示明显时延。弯道 1,739 点残差均值/RMSE −3.78e−5/0.00133 rad/s，直道 4,773 点 −5.31e−5/0.000598 rad/s。直接积分未去偏的 `gyro_z - GT yaw_rate` 梯形和约 −0.2367°/80 s；先拟合偏置和比例项后的残差积分约 −0.0000225°。因此小残差确实存在，若开环纯积分会累积到超过观测到的 yaw 差距，但这不是实际滤波航向漂移量：ESKF 有 LiDAR/其他更新，且 Euler yaw-rate 与 body gyro-z 在非零 roll/pitch 下不完全相同。高相关不能排除固定偏置；现证据不能将它认定为实际 0.050° yaw 差距的原因。
+
+### 本轮可支持的结论、假设与最小后续记录
+
+数据支持的结论：Seed 对自身 Header 的精度约 9.8 cm/0.104°；Seed 错时 Scan 评价的额外约 33 cm 主要是正常运动；G 净降低当前 frontier XY²，D 正值和正总和是事件间误差增加；稀疏 200 ms 轨迹在弯道的 GT 折线自检误差达到厘米级；相近 NDT/ESKF XY RMSE 不代表误差同源；241/242 的持续 lateral 偏差仍在。尚属假设：姿态观测响应不足参与 yaw 差距、NDT 弯道几何质量构成主要残差源、Kistler/传播产生特定横向退化。当前记录无法判断：请求级 NDT 初值、真正 scan-time posterior、每种传感器对状态的独立贡献、历史状态 revision 版本、Yaw G/D、事件级 H/P/S/K 及运行间波动。
+
+FA13-B 最小补充应只选 Map-B 覆盖 segment 241/242 及 222/223 的闭环窗口，并在请求端记录：Scan Header/序号、精确 seed message Header/pose/收取与选择时间、NDT 实际初值和 map epoch、prior/posterior 完整 SE(3)、对应物理 Header、update 接受原因和实际创新/H/R/S/K/P/注入、frontier revision id 与 before/after 全状态、介入期间 IMU/Kistler event id 和状态快照。高频状态需要带可比较版本号；不需重复记录每帧控制台输出。启动前须复用当前 runner `--preflight-only`，明确该单次诊断不算性能验收。若要估计运行间精度波动，再另行预注册 `PERFORMANCE_VALIDATION`，每臂至少三次运行。
+
+A2 可复算 CSV/JSON 与图表已在 `/tmp/fa13-mapb-a2` 生成；实验卷 `/media/ltc/新加卷` 仍为只读 NTFS，因此外置实验目录无法写入。本轮没有重挂载、启动回放、复制大文件或改生产算法。回归测试位于 `research/adaptive_ndt_20261210/fa13/tests/test_audit_mapb_residuals.py`。
