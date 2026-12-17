@@ -4,6 +4,14 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA13-C: Loop44 当前研究 ESKF 运行链实测门（2026-12-17）
+
+用户恢复实车测试后，确认的宿主机 Loop44 原始 bag 已通过全包静态审计：SHA256 `0be29d090557accc27581007b45660cb5b0063dbcbdd3f3b798e33ff64c1db14`、917.793 s、1,082,535 条选定事件。宿主机实验卷实际为 `rw`，写探测通过；canonical ESKF overlay 验证成功。外置 Map 0105 SHA256 为 `8561cd2254ed35164134a3146e89dfcd403643193ff11c84db93fde2b77ad52a`，`preflight_03` 的 `static_preflight` 为 PASS。
+
+一次 live-stack 启动在 bag/player 前被 runner 终止。实际进程映射证实 `libndt_gpu_matcher.so` 合法地同时被 global_init 与 NDT container 加载；原唯一消费者检查有误，已在本地提交 `ae68459` 修正并通过 36 项 runner 合同测试。更早的真实硬失败是 global_init 启动日志显示实际地图为系统路径 `/home/ltc/flyagle/data/map_data/map_1224.pcd`，不符合外置 Map 0105 runtime contract。global_init 运行二进制早于当前含 `config_file` 参数的源码，导致外部 YAML 未生效。未播放 Loop44 bag、未取得输出率/延迟/鲁棒性或精度。未修改 auto-eagle、地图或 bag。
+
+Loop44 当前研究 ESKF仍为 **NOT_RUN**，不是算法失败；旧 I5-Final 的 19.90 Hz 仅是生产栈历史工程数据。下一步需在仓库允许的唯一构建规则内取得支持外部 `config_file` 的研究 global_init，并证明运行时加载的确是外置 Map 0105，之后才能重走 live-stack 资格门和全包回放。最新记录见 [FA13 审计](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md) 与外置 `experiments/fa13c_loop44_current_eskf_2026-12-17/run_01/`。
+
 ## FA13-C continuation: complete SIM diagnostic and Loop44 inventory (2026-12-17)
 
 The stale SIM Fusion/NDT paths and R3 runner config were repaired in an

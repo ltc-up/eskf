@@ -281,3 +281,13 @@ Yaw 观测标准差 1°、0.5°、0.2°、0.1°的重算仍是对每个 B0 scan 
 Loop44 位置已由用户更正并确认：宿主机包位于 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`，大小 70,760,001,536 bytes，旁有 `metadata.yaml`。它未包含在统一 `eskf_data` 清单不等于宿主机没有包。用户要求 SIM-1 完成后暂停，因此本轮未做 Loop44 预检/回放，也未计算 bag 哈希或改动原包。实车当前研究 ESKF 的精度、实时性及资格仍为 **NOT_RUN**。
 
 本轮 SIM 决策：暂不改后端或生产滤波参数，Map-B/NDT 弯道的空间误差仍优先研究；但不能由当前结果断言误差全来自前端，后端和前端误差存在相关性。单次完整播放和单次 runner 末状态边界失败不支持运行间方差或性能验收。下一次实验需记录 NDT 完整初始/匹配姿态和消费 Seed 身份、raw IMU/Kistler/Wheel 测量、完整 delayed-revision 历史，并让终端 Header 覆盖门与实际最后可用输入 Header 采用可验证的一致时间语义。
+
+### Loop44 当前研究 ESKF 尝试（2026-12-17，未进入 bag playback）
+
+用户确认的宿主机原始包位于 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`。宿主机权限复核显示实验卷 `ntfs3,rw`，有界空文件写入探测通过。完整包 SHA256 为 `0be29d090557accc27581007b45660cb5b0063dbcbdd3f3b798e33ff64c1db14`，时长 917.793 s；全包输入审计得到 1,082,535 条选定记录，含 18,355/18,356/18,356 路 LiDAR、183,351 Bosch IMU、229,253 Kistler measurement、91,777 legacy wheel、91,778 VectorNav 三路 IMU/common/attitude 等。Map 0105 外置文件 SHA256 为 `8561cd2254ed35164134a3146e89dfcd403643193ff11c84db93fde2b77ad52a`。
+
+当前 ESKF 由 canonical `eskf-workspace build` 构建并验证；runner 静态预检 `preflight_03/qualification.json` 为 `static_preflight: PASS`，状态 `NOT_RUN` 是 preflight-only 的预期状态。启动 `run_01` 后，runner 在 bag playback 前实际检查进程映射时发现 `libndt_gpu_matcher.so` 同时由 global_init 和 NDT component container 加载。源码依赖确认这是两个合法消费端，旧检查错误地要求所有动态库只能由单一进程映射。已在本地提交 `ae68459` 修正：只有 runtime contract 显式列出共享库消费者时才允许多进程，并且逐个进程仍须匹配准确文件路径、inode、设备号和 SHA256；加入了正反例回归测试（36 tests passed）。
+
+这次启动日志同时暴露另一个必须先修的实车硬门：`global_init` 实际报告 `[MAP] ready path=/home/ltc/flyagle/data/map_data/map_1224.pcd`，而本运行合同要求外置 Map 0105。ESKF 进程映射到本轮研究 overlay，但 global_init 使用的可执行文件 SHA256 为 `208a51be…ee61cb`，其修改时间早于当前源码；当前源码已实现 `config_file` 参数并可读取外置 YAML，旧二进制启动却仍加载编译默认配置。由于实际地图身份不符，runner 在 `/clock`/全传感器播放前终止；`run_01/run_01/player.log` 为 0 字节，输出轨迹仅有表头，不能作为定位或实时性测量。没有把 system `map_1224.pcd` 替代成预注册地图，也没有改写 `auto-eagle`。
+
+因此 Loop44 当前研究 ESKF 的本轮结论仍是 **NOT_RUN**（不是实车算法失败）：实车 bag 身份和静态输入预检通过，live stack 的实际地图硬门失败，完整闭环、20 Hz 端到端时延、异常恢复及精度都未测量。I5-Final 历史 19.90 Hz 与连续性数字只适用于旧生产栈。继续实车回放前必须从当前 `global_init` 源码生成只用于研究的配置可控二进制，并在运行时确认 `[MAP] ready path=` 精确指向外置 Map 0105；随后还需将合法的双消费者路径登记进外部 runtime contract 并重新做当前版本资格检查。受仓库“唯一 build 入口”与“不修改 `auto-eagle`”限制，本轮没有采用另一套 colcon/CMake 命令，也没有擅自创建额外 build/install/log 树。实车影子运行资格仍未取得。
