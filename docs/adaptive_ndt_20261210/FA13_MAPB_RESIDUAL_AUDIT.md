@@ -163,7 +163,7 @@ A2 可复算 CSV/JSON 与图表已在 `/tmp/fa13-mapb-a2` 生成；实验卷 `/m
 
 ### 执行状态与仿真决策
 
-本轮复核仓库时 HEAD 为 `a900b10`、分支为 `codex/fa8-spatial-bias-limit`，工作树干净。统一实验卷 `/media/ltc/新加卷` 当前仍以 `ntfs3,ro` 挂载，剩余空间约 114 GB。统一 build 入口也位于该只读卷。按 `AGENTS.md` 未重挂载、未把回放产物写到系统盘，因此本轮**没有启动 SIM-1 回放**。
+本轮复核仓库时 HEAD 为 `a900b10`、分支为 `codex/fa8-spatial-bias-limit`，工作树干净。初始普通沙箱里的 `findmnt` 显示 `/media/ltc/新加卷` 为 `ro`；这是错误地把沙箱视图当成宿主机状态。提升权限重新检查后，宿主机挂载为 `ntfs3,rw`，在外置 `experiments` 下创建并立即删除空探测文件成功。当前研究 ESKF 也已通过指定 `/media/ltc/新加卷/autoeagle/eskf_build/eskf-workspace build` 构建和 overlay 验证。本轮仍**没有启动 SIM-1 回放**，实际阻塞是运行链硬资格失败：归档 Fusion/NDT 二进制内嵌 `/autoeagle/...` 配置路径在当前主机不存在；R3 NDT YAML 的 Map-A `pcd_path` 指向系统盘 `/home/ltc/flyagle/data/map_data/yas_north_0911.pcd`，尽管该文件与外置 canonical 数据副本 SHA256 同为 `7d34abe2…`，运行时仍不满足统一数据根要求。不能通过直接使用旧配置或历史 ESKF overlay 绕过该门，也不能修改历史归档配置/地图来伪造通过。
 
 已有 Map-B 归档可以回答精度基线和 A2 评价修正，但不足以执行本轮三个机制对照：
 
@@ -206,4 +206,4 @@ A2 可复算 CSV/JSON 与图表已在 `/tmp/fa13-mapb-a2` 生成；实验卷 `/m
 | 进入真实车辆影子运行 | **当前不具备**：只有旧生产链的 I5 工程记录，当前研究 overlay 的实车包身份、配置/runtime contract 和影子输出资格未通过验证 |
 | 替代生产 EKF | 仍缺当前 ESKF 实车完整闭环、独立真值误差、异常/恢复、长尾实时性、运行间波动及与生产链同输入配对比较 |
 
-本轮完成了离线归档和源码能力审计及 Loop44 既有遥测复核；仿真三个对照和当前研究 ESKF 实车运行均未运行，首要阻塞是统一实验卷只读，其次是现存事件/实车运行资格证据不完整。没有修改滤波器生产参数、地图、外参或输入包，也没有改动 runner。无需为文档结论新增测试。外置目录恢复可写且完成当前研究 overlay 的实车 runtime contract 后，才有资格开展一次完整 DIAGNOSTIC；不能把本次已有生产 I5 结果充作该次运行。
+本轮完成了离线归档和源码能力审计及 Loop44 既有遥测复核；仿真三个对照和当前研究 ESKF 实车运行均未运行。首个仿真资格阻塞是已归档 Fusion/NDT 二进制引用的 `/autoeagle/...` 配置别名当前不存在，且其 Map-A YAML 仍指向系统盘副本；runner 旧 R3 配置也缺当前版本 `runtime_contract`，不得直接执行。Loop44 原始 bag 目前只核验到 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`，还没有本轮当前 ESKF runtime contract。没有修改滤波器生产参数、地图、外参或输入包，也没有改动 runner。用户指出权限视图后，已完成宿主机可写核验并按唯一 build 入口构建当前 ESKF；本轮提交中的“外置卷只读”结论已在本节开头更正。三个算法对照和新研究 ESKF 实车运行保持 **NOT_RUN**，原因是运行链身份/配置硬门，而非磁盘写权限。

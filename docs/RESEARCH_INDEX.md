@@ -7,9 +7,13 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 ## FA13-B: backend decision and Loop44 evidence boundary (2026-12-17)
 
 FA13-B reused the complete FA12-R3 Map-B archive and the existing I5-Final
-Loop44 full-package telemetry. The external research volume is presently
-mounted read-only (`ntfs3,ro`), so no new replay or experiment artifact could
-be written; no remount was attempted. FA12-R3's DIAGNOSTIC_ONLY event trace
+Loop44 full-package telemetry. An initial sandbox `findmnt` view incorrectly
+showed the external volume as read-only; a host-permission recheck confirmed
+`rw`, and a temporary empty-file write probe passed and was removed. The ESKF
+overlay built successfully with the mandated workspace. Replay still did not
+start because the archived SIM binaries point to missing `/autoeagle/...`
+compiled config paths, and the NDT base-map YAML names a system-disk copy
+instead of the canonical data-root map. FA12-R3's DIAGNOSTIC_ONLY event trace
 does not preserve request-level NDT seed identity, complete scan-time prior /
 posterior, full frontier state revisions, or event H/P/S/K. Its native
 shadow trace implementation can preserve those fields, but they were not
