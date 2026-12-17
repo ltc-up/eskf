@@ -13,17 +13,21 @@ def _nodes(context):
     deskew_config = LaunchConfiguration("deskew_config").perform(context)
     ndt_config = LaunchConfiguration("ndt_config").perform(context)
     global_init_config = LaunchConfiguration("global_init_config").perform(context)
+    start_global_init = LaunchConfiguration("start_global_init").perform(context).lower() == "true"
     vectornav_config = LaunchConfiguration("vectornav_config").perform(context)
     ndt_log_dir = LaunchConfiguration("ndt_log_dir").perform(context)
 
-    return [
+    nodes = [
         Node(package="a2rl_ahrs", executable="ahrs_node", name="a2rl_ahrs",
              parameters=[{"use_sim_time": use_sim_time}], output="screen"),
         Node(package="vectornav", executable="vn_sensor_msgs_node", name="vn_sensor_msgs",
              parameters=[vectornav_config, {"use_sim_time": use_sim_time}], output="screen"),
-        Node(package="global_init", executable="global_init", name="global_init_node",
-             parameters=[{"config_file": global_init_config, "use_sim_time": use_sim_time}],
-             output="screen"),
+    ]
+    if start_global_init:
+        nodes.append(Node(package="global_init", executable="global_init", name="global_init_node",
+                          parameters=[{"config_file": global_init_config, "use_sim_time": use_sim_time}],
+                          output="screen"))
+    nodes.extend([
         ComposableNodeContainer(
             name="lidar_ndt_container", namespace="", package="rclcpp_components",
             executable="component_container_mt",
@@ -40,7 +44,8 @@ def _nodes(context):
              parameters=[deskew_config, {"use_sim_time": use_sim_time}], output="screen"),
         Node(package="eskf_localizer", executable="eskf_node", name="eskf_localizer",
              parameters=[eskf_config, {"use_sim_time": use_sim_time}], output="screen"),
-    ]
+    ])
+    return nodes
 
 
 def generate_launch_description():
@@ -50,6 +55,7 @@ def generate_launch_description():
         DeclareLaunchArgument("deskew_config"),
         DeclareLaunchArgument("ndt_config"),
         DeclareLaunchArgument("global_init_config"),
+        DeclareLaunchArgument("start_global_init", default_value="true"),
         DeclareLaunchArgument("vectornav_config"),
         DeclareLaunchArgument("ndt_log_dir"),
         OpaqueFunction(function=_nodes),

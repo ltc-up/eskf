@@ -39,6 +39,10 @@ def stamp_ns(stamp: Any) -> int:
     return int(stamp.sec) * 1_000_000_000 + int(stamp.nanosec)
 
 
+def stamp_ns_from_mapping(stamp: dict[str, Any]) -> int:
+    return int(stamp.get("sec", -1)) * 1_000_000_000 + int(stamp.get("nanosec", -1))
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -155,6 +159,9 @@ def _runtime_endpoint_nodes(config: dict[str, Any]) -> set[str]:
     nodes = set(inputs.values())
     for interface in config.get("internal_topic_checks", {}).values():
         nodes.update(interface[key] for key in ("publisher", "subscriber"))
+    if config.get("initialization", {}).get("mode") == "topic_pub":
+        init_topic = config["initialization"]["topic"]
+        nodes.discard(config["internal_topic_checks"].get(init_topic, {}).get("publisher"))
     return nodes
 
 
@@ -170,7 +177,9 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     init_topic = config["initialization"]["topic"]
     clock_topic = config.get("clock_topic", "/clock")
     contract = config.get("runtime_contract", {})
-    native_init = config["initialization"].get("mode", "bag") == "native"
+    init_mode = config["initialization"].get("mode", "bag")
+    native_init = init_mode in {"native", "topic_pub"}
+    topic_pub_init = init_mode == "topic_pub"
     generated_clock = contract.get("clock_source", "recorded") == "rosbag_player"
     if generated_clock and (contract.get("domain") != "real_vehicle" or not native_init):
         raise RuntimeError("rosbag_player clock is restricted to real-vehicle native initialization")
@@ -234,7 +243,7 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
         rows.append((record_ns, topic, header_ns))
 
     if native_init:
-        init = {"mode": "native", "topic": init_topic, "header_ns": None, "record_ns": None,
+        init = {"mode": init_mode, "topic": init_topic, "header_ns": None, "record_ns": None,
                 "frame_id": None, "payload_sha256": None}
         if clock_rows:
             raise RuntimeError("native real-vehicle mode must use the configured rosbag_player clock")
@@ -243,6 +252,54 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
         window_start_ns = int(config["record_window_start_ns"])
         window_end_ns = int(config["record_window_end_ns"])
         init_index = None
+        if topic_pub_init:
+            gate = config["native_initialization"]
+            source_topic = gate["source_topic"]
+            target_header_ns = int(gate["pose_header_ns"])
+            reader_pose = rosbag2_py.SequentialReader()
+            reader_pose.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=config.get("storage_id", "mcap")),
+                             rosbag2_py.ConverterOptions("", ""))
+            source_types = {item.name: item.type for item in reader_pose.get_all_topics_and_types()}
+            if source_topic not in source_types:
+                raise RuntimeError(f"initialization source topic is missing from bag: {source_topic}")
+            if source_types[source_topic] != "geometry_msgs/msg/PoseWithCovarianceStamped":
+                raise RuntimeError(f"initialization source topic has unexpected type: {source_types[source_topic]}")
+            reader_pose.set_filter(rosbag2_py.StorageFilter(topics=[source_topic]))
+            pose_type = get_message("geometry_msgs/msg/PoseWithCovarianceStamped")
+            matches = []
+            while reader_pose.has_next():
+                pose_name, pose_payload, pose_record_ns = reader_pose.read_next()
+                pose_msg = deserialize_message(pose_payload, pose_type)
+                if stamp_ns(pose_msg.header.stamp) == target_header_ns:
+                    p, q = pose_msg.pose.pose.position, pose_msg.pose.pose.orientation
+                    observed = {"header": {"stamp": {"sec": int(pose_msg.header.stamp.sec),
+                                                        "nanosec": int(pose_msg.header.stamp.nanosec)},
+                                            "frame_id": pose_msg.header.frame_id},
+                                "pose": {"pose": {"position": {"x": p.x, "y": p.y, "z": p.z},
+                                                   "orientation": {"x": q.x, "y": q.y,
+                                                                   "z": q.z, "w": q.w}},
+                                         "covariance": list(pose_msg.pose.covariance)}}
+                    matches.append((observed, int(pose_record_ns), hashlib.sha256(bytes(pose_payload)).hexdigest()))
+            if len(matches) != 1:
+                raise RuntimeError(f"expected one source EKF pose at Header {target_header_ns}, found {len(matches)}")
+            observed, source_record_ns, source_payload_hash = matches[0]
+            if observed != gate["pose_message"]:
+                raise RuntimeError("configured topic_pub pose differs from the exact source EKF bag message")
+            if source_payload_hash != gate.get("source_payload_sha256"):
+                raise RuntimeError("source EKF pose CDR hash differs from runtime_contract")
+            if observed["header"]["frame_id"] != config["initialization"].get("frame_id", "map"):
+                raise RuntimeError("source EKF initialization frame violates the configured frame contract")
+            source_delay_ns = int(source_record_ns) - target_header_ns
+            if abs(source_delay_ns) > int(config["initialization"].get("max_delivery_delay_ns", 20_000_000)):
+                raise RuntimeError(f"source EKF pose record/Header delay violates the configured limit: "
+                                   f"{source_delay_ns} ns")
+            init.update({"header_ns": target_header_ns, "record_ns": source_record_ns,
+                         "frame_id": observed["header"]["frame_id"],
+                         "payload_sha256": source_payload_hash,
+                         "source_topic": source_topic, "source_record_ns": source_record_ns,
+                         "source_record_header_delta_ns": source_delay_ns})
+            if not window_start_ns <= source_record_ns <= window_end_ns:
+                raise RuntimeError("source EKF initialization record is outside the selected playback window")
     else:
         if len(init_events) != 1:
             raise RuntimeError(f"expected exactly one initialization event in bag, found {len(init_events)}")
@@ -575,18 +632,30 @@ def _runtime_contract(config: dict[str, Any], source_audit: dict[str, Any] | Non
     target = config["expected_node"]
     if clock_source not in {"recorded", "rosbag_player"}:
         raise RuntimeError("runtime_contract.clock_source must be recorded or rosbag_player")
-    if clock_source == "rosbag_player" and (domain != "real_vehicle" or init_mode != "native"):
+    if clock_source == "rosbag_player" and (domain != "real_vehicle" or init_mode not in {"native", "topic_pub"}):
         raise RuntimeError("rosbag_player clock requires a real_vehicle native-initialization contract")
-    if init_mode not in {"bag", "native"} or (init_mode == "native" and
+    if init_mode not in {"bag", "native", "topic_pub"} or (init_mode in {"native", "topic_pub"} and
             (domain != "real_vehicle" or not config.get("native_initialization", {}).get("max_warmup_ns"))):
         raise RuntimeError("native initialization requires a bounded real-vehicle warmup contract")
-    if init_mode == "native":
+    if init_mode in {"native", "topic_pub"}:
         init = config["initialization"]
         check = config.get("internal_topic_checks", {}).get(init.get("topic"), {})
+        expected_publisher = (("/" + str(config.get("native_initialization", {}).get("publisher_node", "")).strip("/"))
+                              if init_mode == "topic_pub" else "/global_init_node")
         if (init.get("type") != "geometry_msgs/msg/PoseWithCovarianceStamped" or
-                check.get("publisher") != "/global_init_node" or
+                check.get("publisher") != expected_publisher or
                 check.get("subscriber") != target or check.get("type") != init.get("type")):
-            raise RuntimeError("native initialization must pin the global_init -> ESKF pose endpoint")
+            raise RuntimeError("native initialization must pin global_init -> ESKF or its configured topic publisher endpoint")
+        if init_mode == "topic_pub":
+            gate = config["native_initialization"]
+            pose = gate.get("pose_message")
+            if (("/" + str(gate.get("publisher_node", "")).strip("/")) != check.get("publisher") or
+                    gate.get("source_topic") != "/localization/pose_with_covariance" or
+                    type(gate.get("pose_header_ns")) is not int or
+                    not isinstance(pose, dict) or
+                    stamp_ns_from_mapping(pose.get("header", {}).get("stamp", {})) != gate["pose_header_ns"] or
+                    pose.get("header", {}).get("frame_id") != config["initialization"].get("frame_id", "map")):
+                raise RuntimeError("topic_pub initialization must pin the source EKF pose Header and payload")
     if clock_source == "rosbag_player":
         hz = config.get("clock_publish_hz")
         if type(hz) not in (int, float) or not 1 <= hz <= 1000:
@@ -824,6 +893,7 @@ class ReplayCoordinator:
         self.init_header = bag_audit["init"].get("header_ns")
         self.native_init_log: str | None = None
         self.native_init_details: dict[str, Any] | None = None
+        self.external_init_publisher: dict[str, Any] | None = None
         rclpy.init(args=None)
         self.node = Node("replay_test_runner")
         self.clock_ns: int | None = None
@@ -920,6 +990,17 @@ class ReplayCoordinator:
                     if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_pub]
             subs = [ep for ep in self._endpoints(topic)
                     if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_sub]
+            external_init = (self.config["initialization"].get("mode") == "topic_pub" and
+                             topic == self.config["initialization"]["topic"])
+            if external_init and not pubs:
+                if len(subs) != 1 or len(self._endpoints(topic)) != 1:
+                    raise RuntimeError(f"external initialization subscriber does not match {topic}")
+                sub_type = getattr(subs[0], "topic_type", None)
+                if sub_type != contract.get("type"):
+                    raise RuntimeError(f"external initialization subscriber type mismatch on {topic}")
+                report[topic] = {"publisher": "awaiting_ros2_topic_pub",
+                                 "subscriber": expected_sub, "type": sub_type}
+                continue
             if len(pubs) != 1 or len(subs) != 1 or len(self._endpoints(topic, publisher=True)) != 1:
                 raise RuntimeError(f"internal topic endpoints do not match {topic}: "
                                    f"publisher={len(pubs)} subscriber={len(subs)}")
@@ -951,7 +1032,7 @@ class ReplayCoordinator:
             elif topic in self.config.get("internal_topic_checks", {}):
                 expected_type = self.config["internal_topic_checks"][topic].get("type")
             elif topic == self.config["initialization"]["topic"] and \
-                    self.config["initialization"].get("mode") == "native":
+                    self.config["initialization"].get("mode") in {"native", "topic_pub"}:
                 expected_type = self.config["initialization"].get("type")
             else:
                 raise RuntimeError(f"no pinned message type for ESKF subscription {topic}")
@@ -1132,6 +1213,48 @@ class ReplayCoordinator:
         return next(line.strip() for line in self.event_log.read_text(errors="replace").splitlines()
                     if f"ESKF_INITIALIZED pose_header_ns={self.init_header}" in line)
 
+    def _publish_external_initial_pose(self) -> dict[str, Any]:
+        gate = self.config["native_initialization"]
+        pose = gate["pose_message"]
+        command = ["ros2", "topic", "pub", "--once", "--use-sim-time",
+                   "--qos-reliability", "reliable", "--qos-durability", "transient_local",
+                   "--qos-depth", "1", "--wait-matching-subscriptions", "1",
+                   "--max-wait-time-secs", "10", "--keep-alive", "1",
+                   "--node-name", gate["publisher_node"],
+                   self.config["initialization"]["topic"], self.config["initialization"]["type"],
+                   json.dumps(pose, separators=(",", ":"))]
+        log = self.run_dir / "initialization_topic_pub.log"
+        with log.open("w") as stream:
+            publisher = subprocess.Popen(command, env=os.environ.copy(), stdout=stream,
+                                         stderr=subprocess.STDOUT, text=True)
+        expected_pub = "/" + str(gate["publisher_node"]).strip("/")
+        try:
+            self.spin_until(lambda: any(
+                f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_pub and
+                ep.topic_type == self.config["initialization"]["type"]
+                for ep in self._endpoints(self.config["initialization"]["topic"], publisher=True)),
+                float(gate.get("publisher_endpoint_timeout_s", 10)), "configured ros2 topic pub endpoint")
+            publisher_ep = next(ep for ep in self._endpoints(self.config["initialization"]["topic"], publisher=True)
+                                if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_pub)
+            subscriber_ep = next(ep for ep in self._target_endpoints(self.config["initialization"]["topic"])
+                                 if ep.topic_type == self.config["initialization"]["type"])
+            offered = {"reliability": qos_label(publisher_ep.qos_profile.reliability, "reliability"),
+                       "durability": qos_label(publisher_ep.qos_profile.durability, "durability")}
+            requested = {"reliability": qos_label(subscriber_ep.qos_profile.reliability, "reliability"),
+                         "durability": qos_label(subscriber_ep.qos_profile.durability, "durability")}
+            _check_qos_compatible(offered, requested, self.config["initialization"]["topic"])
+            returncode = publisher.wait(timeout=float(gate.get("publisher_timeout_s", 15)))
+        except Exception:
+            publisher.terminate()
+            publisher.wait(timeout=2)
+            raise
+        if returncode != 0:
+            raise RuntimeError(f"ros2 topic pub failed with {returncode}; see {log}")
+        return {"command": command[:-1], "message_sha256": hashlib.sha256(
+            json.dumps(pose, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                "returncode": returncode, "log": str(log), "publisher": expected_pub,
+                "offered_qos": offered, "requested_qos": requested}
+
     def run(self, player: subprocess.Popen[str], stack: subprocess.Popen[str],
             qos_report: dict[str, Any]) -> dict[str, Any]:
         timeout = float(self.config.get("discovery_timeout_s", 60))
@@ -1144,7 +1267,8 @@ class ReplayCoordinator:
                 publishers[0].node_namespace != "/"):
             raise RuntimeError(f"expected unique player /clock source, observed {[p.node_name for p in publishers]}")
         init_topic = self.config["initialization"]["topic"]
-        native_init = self.config["initialization"].get("mode", "bag") == "native"
+        init_mode = self.config["initialization"].get("mode", "bag")
+        native_init = init_mode in {"native", "topic_pub"}
         generated_clock = self.config["runtime_contract"].get("clock_source", "recorded") == "rosbag_player"
         if not generated_clock:
             _check_topic_types(clock_topic, self.audit["topic_types"][clock_topic], publishers)
@@ -1181,12 +1305,14 @@ class ReplayCoordinator:
                 _check_qos_compatible(offered, requested, topic)
         internal_contracts = self.config.get("internal_topic_checks", {})
         if internal_contracts:
+            pending_external_init = (self.config["initialization"].get("mode") == "topic_pub")
             self.spin_until(lambda: all(
                 any(f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == contract["publisher"]
                     for ep in self._endpoints(topic, publisher=True)) and
                 any(f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == contract["subscriber"]
                     for ep in self._endpoints(topic))
-                for topic, contract in internal_contracts.items()), timeout,
+                for topic, contract in internal_contracts.items()
+                if not (pending_external_init and topic == init_topic)), timeout,
                 "configured internal matcher-to-ESKF topics")
         internal_qos = self._check_internal_topics()
         additional_inputs = self._check_additional_inputs(timeout)
@@ -1199,7 +1325,7 @@ class ReplayCoordinator:
             raise RuntimeError("player failed to start paused")
 
         rows = self.audit["rows"]
-        native_init = self.config["initialization"].get("mode", "bag") == "native"
+        native_init = init_mode in {"native", "topic_pub"}
         init_index = None if native_init else int(self.audit["init_index"])
         expected = {topic: 0 for topic in self.config.get("diagnostic_source_map", {})}
         batch_size = int(self.config.get("pre_roll_batch_size", 64))
@@ -1208,6 +1334,7 @@ class ReplayCoordinator:
             init_gate = self.config["native_initialization"]
             start_record = self.audit["first_record_ns"]
             max_record = start_record + int(init_gate["max_warmup_ns"])
+            external_published = False
             for index, (record_ns, topic, _) in enumerate(rows):
                 if record_ns > max_record:
                     raise RuntimeError(f"native initialization did not occur inside bounded warmup: "
@@ -1224,11 +1351,20 @@ class ReplayCoordinator:
                 self.rclpy.spin_once(self.node, timeout_sec=0.001)
                 if stack.poll() is not None:
                     raise RuntimeError("localization stack exited during native initialization")
+                if init_mode == "topic_pub" and not external_published and self.clock_ns is not None and \
+                        self.clock_ns >= int(init_gate["pose_header_ns"]):
+                    age_ns = self.clock_ns - int(init_gate["pose_header_ns"])
+                    limit_ns = int(self.config["initialization"]["max_clock_header_age_ns"])
+                    if age_ns > limit_ns:
+                        raise RuntimeError(f"ROS /clock passed source EKF pose Header by {age_ns} ns; "
+                                           f"production limit is {limit_ns} ns")
+                    self.external_init_publisher = self._publish_external_initial_pose()
+                    external_published = True
                 if self.diag.get("eskf_localizer/state", {}).get("initialized") == "true":
                     init_index = index
                     break
             if init_index is None:
-                raise RuntimeError("native ESKF did not initialize inside bounded warmup")
+                raise RuntimeError("ESKF did not initialize inside bounded warmup")
             self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
             init_log = self._wait_init(float(init_gate.get("event_timeout_s", 15)))
             assert self.native_init_details is not None
@@ -1249,10 +1385,12 @@ class ReplayCoordinator:
                     histories[topic].append(header_ns)
             self.audit["sensor_header_history"] = _check_header_history(
                 self.config, self.native_init_details["pose_header_ns"], histories)
-            self.audit["init"] = {"mode": "native", "topic": init_topic,
+            self.audit["init"] = {"mode": init_mode, "topic": init_topic,
                                    "header_ns": self.native_init_details["pose_header_ns"],
                                    "record_ns": rows[init_index][0], "frame_id": "map",
-                                   "payload_sha256": None}
+                                   "payload_sha256": self.audit["init"].get("payload_sha256"),
+                                   "source_topic": self.audit["init"].get("source_topic"),
+                                   "source_record_ns": self.audit["init"].get("source_record_ns")}
         else:
             for index, (_, topic, _) in enumerate(rows[:init_index]):
                 response = self._call(self.play_next, self._PlayNext.Request(), 10.0, "player play_next")
@@ -1393,6 +1531,7 @@ class ReplayCoordinator:
                                 max(i for i, row in enumerate(rows[:init_index])
                                     if row[1] == self.config.get("clock_topic", "/clock")))},
             "native_init_details": self.native_init_details,
+            "external_init_publisher": self.external_init_publisher,
             "native_init_sensor_header_history": self.audit.get("sensor_header_history"),
             "native_initialized": self.diag.get("eskf_localizer/state", {}).get("initialized"),
             "native_activation": activation_result,
@@ -1813,7 +1952,7 @@ def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool 
             report["reason"] = "static inputs only; live stack, initialization and playback NOT_RUN"
             (output / "input_preflight.json").write_text(json.dumps(report, indent=2) + "\n")
             return report
-        native_init = config["initialization"].get("mode", "bag") == "native"
+        native_init = config["initialization"].get("mode", "bag") in {"native", "topic_pub"}
         if not certificate_path and not native_init:
             derived_config, prep_manifest = _prepare_barrier_bag(config, output, source_audit)
             audit = _read_bag(derived_config)

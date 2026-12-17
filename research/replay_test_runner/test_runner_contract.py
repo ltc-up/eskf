@@ -307,6 +307,29 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "global_init -> ESKF"):
             runner._runtime_contract(self.config)
 
+    def test_loop44_ros2_topic_pub_init_pins_bag_pose_endpoint(self):
+        contract = self.config["runtime_contract"]
+        contract.update({"dataset": "Loop44", "domain": "real_vehicle",
+                         "clock_source": "rosbag_player"})
+        self.config["initialization"].update({
+            "mode": "topic_pub", "topic": "/initialpose3d",
+            "type": "geometry_msgs/msg/PoseWithCovarianceStamped", "frame_id": "map"})
+        self.config["native_initialization"] = {
+            "max_warmup_ns": 30_000_000_000, "publisher_node": "/loop44_init_publisher",
+            "source_topic": "/localization/pose_with_covariance", "pose_header_ns": 1_000_000_001,
+            "source_payload_sha256": "b" * 64,
+            "pose_message": {"header": {"stamp": {"sec": 1, "nanosec": 1}, "frame_id": "map"}}
+        }
+        self.config["clock_publish_hz"] = 200
+        self.config["internal_topic_checks"] = {
+            "/initialpose3d": {"publisher": "/loop44_init_publisher",
+                               "subscriber": "/eskf_localizer",
+                               "type": "geometry_msgs/msg/PoseWithCovarianceStamped"}}
+        runner._runtime_contract(self.config)
+        self.config["native_initialization"]["pose_header_ns"] += 1
+        with self.assertRaisesRegex(RuntimeError, "pose Header and payload"):
+            runner._runtime_contract(self.config)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {
