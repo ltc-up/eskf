@@ -372,6 +372,13 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "beyond the selected playback event window"):
             runner.topic_pub_delivery_index(rows, 500)
 
+    def test_topic_pub_burst_stops_before_pose_delivery(self):
+        self.assertEqual(runner.topic_pub_burst_count(0, 150, 64), 64)
+        self.assertEqual(runner.topic_pub_burst_count(128, 150, 64), 22)
+        self.assertEqual(runner.topic_pub_burst_count(150, 150, 64), 0)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            runner.topic_pub_burst_count(0, 150, 0)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {

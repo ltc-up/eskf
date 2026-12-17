@@ -71,6 +71,13 @@ def check_topic_pub_warmup_bound(rows: list[tuple[int, str, int | None]],
     return index
 
 
+def topic_pub_burst_count(index: int, delivery_index: int, batch_size: int) -> int:
+    """Batch only events strictly before the clock can reach the source pose."""
+    if batch_size < 1:
+        raise ValueError("pre_roll_batch_size must be positive")
+    return min(batch_size, max(0, delivery_index - index))
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -916,7 +923,7 @@ class ReplayCoordinator:
         from std_msgs.msg import String
         from diagnostic_msgs.msg import DiagnosticArray
         from nav_msgs.msg import Odometry
-        from rosbag2_interfaces.srv import PlayNext, TogglePaused, IsPaused
+        from rosbag2_interfaces.srv import Burst, PlayNext, TogglePaused, IsPaused
         from std_srvs.srv import Trigger, SetBool
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
 
@@ -951,9 +958,10 @@ class ReplayCoordinator:
         if config.get("output_topic"):
             self.node.create_subscription(Odometry, config["output_topic"], self._output_cb, 100)
         self.play_next = self.node.create_client(PlayNext, "/rosbag2_player/play_next")
+        self.burst = self.node.create_client(Burst, "/rosbag2_player/burst")
         self.toggle = self.node.create_client(TogglePaused, "/rosbag2_player/toggle_paused")
         self.is_paused = self.node.create_client(IsPaused, "/rosbag2_player/is_paused")
-        self._PlayNext, self._TogglePaused, self._IsPaused, self._Trigger = PlayNext, TogglePaused, IsPaused, Trigger
+        self._Burst, self._PlayNext, self._TogglePaused, self._IsPaused, self._Trigger = Burst, PlayNext, TogglePaused, IsPaused, Trigger
         self._SetBool = SetBool
         self.activation_cfg = config.get("activation_service")
         self.activation_client = (self.node.create_client(SetBool, self.activation_cfg["name"])
@@ -1366,6 +1374,8 @@ class ReplayCoordinator:
             raise RuntimeError("stack or bag player exited before pre-roll")
         if not self.play_next.wait_for_service(timeout_sec=timeout):
             raise RuntimeError("rosbag2 play_next control service unavailable")
+        if init_mode == "topic_pub" and not self.burst.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError("rosbag2 burst control service unavailable")
         paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused")
         if not paused.paused:
             raise RuntimeError("player failed to start paused")
@@ -1381,7 +1391,32 @@ class ReplayCoordinator:
             start_record = self.audit["first_record_ns"]
             max_record = start_record + int(init_gate["max_warmup_ns"])
             external_published = False
-            for index, (record_ns, topic, _) in enumerate(rows):
+            delivery_index = (topic_pub_delivery_index(rows, int(init_gate["pose_header_ns"]))
+                              if init_mode == "topic_pub" else None)
+            index = 0
+            while index < len(rows):
+                burst_count = (topic_pub_burst_count(index, delivery_index, batch_size)
+                               if delivery_index is not None else 0)
+                if burst_count:
+                    last_record_ns = rows[index + burst_count - 1][0]
+                    if last_record_ns > max_record:
+                        raise RuntimeError("native initialization did not occur inside bounded warmup: "
+                                           f"last_record_ns={last_record_ns}, limit_ns={max_record}")
+                    request = self._Burst.Request()
+                    request.num_messages = burst_count
+                    response = self._call(self.burst, request, 30.0, "native-init burst")
+                    if response.actually_burst != burst_count:
+                        raise RuntimeError(f"player burst delivered {response.actually_burst}/{burst_count} events")
+                    for _, topic, _ in rows[index:index + burst_count]:
+                        if topic in expected:
+                            expected[topic] += 1
+                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                    self.rclpy.spin_once(self.node, timeout_sec=0.001)
+                    if stack.poll() is not None:
+                        raise RuntimeError("localization stack exited during native initialization")
+                    index += burst_count
+                    continue
+                record_ns, topic, _ = rows[index]
                 if record_ns > max_record:
                     raise RuntimeError(f"native initialization did not occur inside bounded warmup: "
                                        f"last_record_ns={record_ns}, limit_ns={max_record}")
@@ -1411,6 +1446,7 @@ class ReplayCoordinator:
                 if self.diag.get("eskf_localizer/state", {}).get("initialized") == "true":
                     init_index = index
                     break
+                index += 1
             if init_index is None:
                 raise RuntimeError("ESKF did not initialize inside bounded warmup")
             self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
