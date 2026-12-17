@@ -14,15 +14,17 @@ def _nodes(context):
     ndt_config = LaunchConfiguration("ndt_config").perform(context)
     global_init_config = LaunchConfiguration("global_init_config").perform(context)
     start_global_init = LaunchConfiguration("start_global_init").perform(context).lower() == "true"
+    start_vectornav = LaunchConfiguration("start_vectornav").perform(context).lower() == "true"
     vectornav_config = LaunchConfiguration("vectornav_config").perform(context)
     ndt_log_dir = LaunchConfiguration("ndt_log_dir").perform(context)
 
     nodes = [
         Node(package="a2rl_ahrs", executable="ahrs_node", name="a2rl_ahrs",
              parameters=[{"use_sim_time": use_sim_time}], output="screen"),
-        Node(package="vectornav", executable="vn_sensor_msgs_node", name="vn_sensor_msgs",
-             parameters=[vectornav_config, {"use_sim_time": use_sim_time}], output="screen"),
     ]
+    if start_vectornav:
+        nodes.append(Node(package="vectornav", executable="vn_sensor_msgs_node", name="vn_sensor_msgs",
+                          parameters=[vectornav_config, {"use_sim_time": use_sim_time}], output="screen"))
     if start_global_init:
         nodes.append(Node(package="global_init", executable="global_init", name="global_init_node",
                           parameters=[{"config_file": global_init_config, "use_sim_time": use_sim_time}],
@@ -56,6 +58,7 @@ def generate_launch_description():
         DeclareLaunchArgument("ndt_config"),
         DeclareLaunchArgument("global_init_config"),
         DeclareLaunchArgument("start_global_init", default_value="true"),
+        DeclareLaunchArgument("start_vectornav", default_value="false"),
         DeclareLaunchArgument("vectornav_config"),
         DeclareLaunchArgument("ndt_log_dir"),
         OpaqueFunction(function=_nodes),
