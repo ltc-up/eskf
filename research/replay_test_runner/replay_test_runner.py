@@ -505,7 +505,7 @@ class ReplayCoordinator:
         from std_msgs.msg import String
         from diagnostic_msgs.msg import DiagnosticArray
         from rosbag2_interfaces.srv import PlayNext, TogglePaused, IsPaused
-        from std_srvs.srv import Trigger
+        from std_srvs.srv import Trigger, SetBool
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
 
         self.rclpy = rclpy
@@ -534,6 +534,10 @@ class ReplayCoordinator:
         self.toggle = self.node.create_client(TogglePaused, "/rosbag2_player/toggle_paused")
         self.is_paused = self.node.create_client(IsPaused, "/rosbag2_player/is_paused")
         self._PlayNext, self._TogglePaused, self._IsPaused, self._Trigger = PlayNext, TogglePaused, IsPaused, Trigger
+        self._SetBool = SetBool
+        self.activation_cfg = config.get("activation_service")
+        self.activation_client = (self.node.create_client(SetBool, self.activation_cfg["name"])
+                                  if self.activation_cfg else None)
         self.map_switch_cfg = config.get("map_switch")
         self.map_switch_client = (self.node.create_client(Trigger, self.map_switch_cfg["service"])
                                   if self.map_switch_cfg else None)
@@ -589,6 +593,34 @@ class ReplayCoordinator:
 
     def _subscriptions_visible(self) -> bool:
         return all(self._target_endpoints(topic) for topic in self.config["subscription_topics"])
+
+    def _check_internal_topics(self) -> dict[str, Any]:
+        report = {}
+        for topic, contract in self.config.get("internal_topic_checks", {}).items():
+            expected_pub = str(contract["publisher"]).rstrip("/")
+            expected_sub = str(contract["subscriber"]).rstrip("/")
+            pubs = [ep for ep in self._endpoints(topic, publisher=True)
+                    if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_pub]
+            subs = [ep for ep in self._endpoints(topic)
+                    if f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == expected_sub]
+            if len(pubs) != 1 or len(subs) != 1:
+                raise RuntimeError(f"internal topic endpoints do not match {topic}: "
+                                   f"publisher={len(pubs)} subscriber={len(subs)}")
+            expected_type = contract.get("type")
+            pub_type = getattr(pubs[0], "topic_type", None)
+            sub_type = getattr(subs[0], "topic_type", None)
+            if expected_type and (pub_type != expected_type or sub_type != expected_type):
+                raise RuntimeError(f"internal topic type mismatch on {topic}: "
+                                   f"expected={expected_type}, publisher={pub_type}, subscriber={sub_type}")
+            offered_profile, requested_profile = pubs[0].qos_profile, subs[0].qos_profile
+            offered = {"reliability": qos_label(offered_profile.reliability, "reliability"),
+                       "durability": qos_label(offered_profile.durability, "durability")}
+            requested = {"reliability": qos_label(requested_profile.reliability, "reliability"),
+                         "durability": qos_label(requested_profile.durability, "durability")}
+            _check_qos_compatible(offered, requested, topic)
+            report[topic] = {"publisher": expected_pub, "subscriber": expected_sub,
+                             "type": pub_type, "offered_qos": offered, "requested_qos": requested}
+        return report
 
     def _check_subscriptions(self) -> dict[str, Any]:
         qos_report = {}
@@ -702,6 +734,16 @@ class ReplayCoordinator:
             sensor_publisher_qos[topic] = offered
             for requested in qos_report[topic]:
                 _check_qos_compatible(offered, requested, topic)
+        internal_contracts = self.config.get("internal_topic_checks", {})
+        if internal_contracts:
+            self.spin_until(lambda: all(
+                any(f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == contract["publisher"]
+                    for ep in self._endpoints(topic, publisher=True)) and
+                any(f"{ep.node_namespace.rstrip('/')}/{ep.node_name}" == contract["subscriber"]
+                    for ep in self._endpoints(topic))
+                for topic, contract in internal_contracts.items()), timeout,
+                "configured internal matcher-to-ESKF topics")
+        internal_qos = self._check_internal_topics()
         if not self.play_next.wait_for_service(timeout_sec=timeout):
             raise RuntimeError("rosbag2 play_next control service unavailable")
         paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused")
@@ -747,6 +789,30 @@ class ReplayCoordinator:
                                          "player is_paused after resume")
         if paused_after_resume.paused:
             raise RuntimeError("rosbag2 toggle service returned but the player remains paused")
+
+        # Activation requires live sensor freshness, so request it only after the
+        # same rosbag player has resumed its original /clock and sensor stream.
+        # The production SetBool service persists the request until healthy.
+        activation_result = None
+        if self.activation_cfg:
+            request = self._SetBool.Request()
+            request.data = bool(self.activation_cfg.get("data", True))
+            response = self._call(self.activation_client, request,
+                                  float(self.activation_cfg.get("timeout_s", 15)),
+                                  f"native activation {self.activation_cfg['name']}")
+            if not response.success:
+                raise RuntimeError(f"native activation rejected: {response.message}")
+            self.spin_until(lambda: self.diag.get("eskf_localizer/state", {}).get(
+                "publication_active") == "true",
+                float(self.activation_cfg.get("timeout_s", 15)),
+                "native ESKF publication activation")
+            activation_state = self.diag.get("eskf_localizer/state", {})
+            activation_result = {"service": self.activation_cfg["name"],
+                                 "response_success": bool(response.success),
+                                 "response_message": response.message,
+                                 "publication_active": activation_state.get("publication_active"),
+                                 "activation": activation_state.get("activation"),
+                                 "activation_requested": activation_state.get("activation_requested")}
 
         deadline = time.monotonic() + float(self.config.get("playback_timeout_s", 900))
         while player.poll() is None and time.monotonic() < deadline:
@@ -796,6 +862,13 @@ class ReplayCoordinator:
         self.spin_until(lambda: self.clock_ns is not None and self.clock_ns >=
                         self.audit["last_record_ns"] - int(self.config.get("clock_eof_tolerance_ns", 100_000_000)),
                         float(self.config.get("completion_barrier_timeout_s", 30)), "final /clock")
+        internal_counts = {}
+        for source, minimum in self.config.get("internal_source_min_counts", {}).items():
+            row = self.diag.get(f"eskf_localizer/receive/{source}", {})
+            received = int(row.get("received", 0))
+            internal_counts[source] = received
+            if received < int(minimum):
+                raise RuntimeError(f"internal input {source} received {received}, below required {minimum}")
         return {
             "status": "PASS", "domain_id": self.domain_id, "init": self.audit["init"],
             "init_index": init_index, "native_init_log": init_log,
@@ -806,6 +879,7 @@ class ReplayCoordinator:
                             "barrier_clock_index": max(i for i, row in enumerate(rows[:init_index])
                                                        if row[1] == self.config.get("clock_topic", "/clock"))},
             "native_initialized": self.diag.get("eskf_localizer/state", {}).get("initialized"),
+            "native_activation": activation_result,
             "final_native_state": self.states[-1] if self.states else None,
             "pre_init_receive_counts": expected, "final_receive_counts": self._counts(),
             "expected_total_counts": self.audit["total_counts"],
@@ -813,6 +887,7 @@ class ReplayCoordinator:
             "clock_observed_count": self.clock_count, "clock_backwards": self.clock_backwards,
             "qos_subscriptions": qos_report, "continuous_playback_complete": True,
             "sensor_publisher_qos": sensor_publisher_qos,
+            "internal_topic_qos": internal_qos, "internal_receive_counts": internal_counts,
             "map_switch": self.map_switch_result,
             "player_returncode": player.returncode,
         }
@@ -1177,11 +1252,14 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
         receive_counts = [item["final_receive_counts"] for item in results]
         init_headers = [item["init"]["header_ns"] for item in results]
         init_hashes = [item["init"]["payload_sha256"] for item in results]
+        activation_ok = all(not config.get("activation_service") or
+                            (item.get("native_activation") or {}).get("publication_active") == "true"
+                            for item in results)
         repeatable = (max_delta <= tolerance and len(set(init_headers)) == 1 and
                       len(set(init_hashes)) == 1 and all(order == event_order[0] for order in event_order) and
                       all(counts == audit["total_counts"] for counts in receive_counts) and
                       all(item["native_initialized"] == "true" and item["continuous_playback_complete"]
-                          for item in results) and all(item["complete"] for item in traces))
+                          for item in results) and activation_ok and all(item["complete"] for item in traces))
         trajectory_check = _trace_repeatability(trajectory_data, tolerance)
         repeatable = repeatable and trajectory_check["repeatable"]
         report["gates"] = {
@@ -1198,7 +1276,9 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                 "status": "PASS" if len(results) == runs and all(
                     item["continuous_playback_complete"] for item in results) else "NOT_RUN",
                 "runs_completed": len(results), "runs_requested": runs,
-                "input_counts_match": all(counts == audit["total_counts"] for counts in receive_counts)},
+                "input_counts_match": all(counts == audit["total_counts"] for counts in receive_counts),
+                "native_activation_required": bool(config.get("activation_service")),
+                "native_activation_passed": activation_ok},
             "multi_run_repeatability": {
                 "status": "NOT_RUN" if single_run_diagnostic else "PASS" if repeatable else "NOT_RUN",
                 "max_final_vector_delta": max_delta, "trajectory": trajectory_check,

@@ -85,6 +85,17 @@ These rules apply to every research phase in this repository.
   external research volume, change only its configuration-path binding, keep the
   matcher algorithm unchanged, and verify the runtime log reports the intended
   map before replay begins.
+- Before **every** experiment run, write and inspect a run-specific effective
+  configuration audit covering the selected bag identity, fusion package and
+  YAML, all sensor extrinsics, time/deskew policy, matcher package/build and
+  effective map, source preprocessing, estimator package/build, estimator YAML,
+  `use_sim_time`, QoS overrides, and output window. Record resolved ROS package
+  prefixes and relevant file hashes in the run manifest. Never infer that a
+  previous run's configuration is still active after sourcing another overlay.
+  Select simulation or real-car configuration solely from the experiment input
+  contract; simulation bags must use the matching simulator fusion package,
+  simulator extrinsics, and simulator estimator/matcher parameters. Do not mix
+  real-car packages or parameters into simulator experiments (or vice versa).
 - Do not start the `global_init` module unless the user explicitly asks for it;
   it performs global map initialization and is not the default ESKF initializer.
   If explicitly used, configure and qualify it through the unified replay
