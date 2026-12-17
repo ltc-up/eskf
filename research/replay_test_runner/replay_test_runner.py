@@ -1095,12 +1095,20 @@ class ReplayCoordinator:
         client = self.parameters if node == self.config["expected_node"] else AsyncParameterClient(self.node, node)
         if not client.wait_for_services(timeout_sec=5.0):
             raise RuntimeError(f"parameter services unavailable for {node}")
-        future = client.get_parameters(names)
-        self.spin_until(future.done, 5.0, f"effective parameters for {node}")
-        values = future.result().values
-        if len(values) != len(names):
-            raise RuntimeError(f"incomplete parameter response from {node}")
-        return {k: parameter_value_to_python(v) for k, v in zip(names, values)}
+        # A composable node may advertise its parameter service just before
+        # parameter declaration finishes. Keep the full value check, but let
+        # that bounded startup race settle before failing the hard gate.
+        deadline = time.monotonic() + 10.0
+        while True:
+            future = client.get_parameters(names)
+            self.spin_until(future.done, 5.0, f"effective parameters for {node}")
+            values = future.result().values
+            if len(values) == len(names):
+                return {k: parameter_value_to_python(v) for k, v in zip(names, values)}
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"incomplete parameter response from {node}: "
+                                   f"expected {len(names)}, got {len(values)}")
+            time.sleep(0.1)
 
     def _check_runtime_parameters(self, param: Path) -> dict:
         # YAML is the requested state, never evidence of the active state.

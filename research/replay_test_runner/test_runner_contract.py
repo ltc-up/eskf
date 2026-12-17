@@ -2,6 +2,7 @@ import importlib.util
 import math
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +15,30 @@ SPEC.loader.exec_module(runner)
 
 
 class ReplayRunnerContractTests(unittest.TestCase):
+    def test_composable_parameter_service_retries_empty_startup_response(self):
+        responses = [[], [SimpleNamespace(bool_value=True)]]
+        class Client:
+            def __init__(self, *_args):
+                pass
+            def wait_for_services(self, timeout_sec):
+                return True
+            def get_parameters(self, _names):
+                return SimpleNamespace(done=lambda: True,
+                                       result=lambda: SimpleNamespace(values=responses.pop(0)))
+        coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
+        coordinator.config = {"expected_node": "/eskf_localizer"}
+        coordinator.node = object()
+        coordinator.spin_until = lambda *_args: None
+        modules = {
+            "rclpy": SimpleNamespace(),
+            "rclpy.parameter": SimpleNamespace(parameter_value_to_python=lambda v: v.bool_value),
+            "rclpy.parameter_client": SimpleNamespace(AsyncParameterClient=Client),
+        }
+        with patch.dict(sys.modules, modules), patch.object(runner.time, "sleep"):
+            self.assertEqual(coordinator._read_parameters("/ndt_node", ["use_sim_time"]),
+                             {"use_sim_time": True})
+        self.assertEqual(responses, [])
+
     def test_all_requested_trace_files_must_be_open_before_playback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
