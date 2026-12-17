@@ -263,3 +263,21 @@ Yaw 权重只完成冻结 prior 的单步矩阵反事实，不能称为 B0–B3 
 | 当前 ESKF Loop44 实车闭环 | **NOT_RUN** | 外置盘未发现完整 Loop44 原始 bag；无当前研究栈实车资格及独立真值 |
 
 本轮值得实施的一项精度方向是完整冻结事件的 Yaw 响应顺序重算（需记录/恢复每个事件的状态转移和候选决策）；现有单步结果只构成优先级信号。前端/地图局部误差仍是当前主要可见的剩余量，但匹配器与后端误差相关、不足以声称所有约 10 cm 误差来自前端。当前不具备生产替代资格，也不具备 Loop44 受控影子运行资格；需要先将完整 Loop44 输入、实车 Fusion/Deskew/NDT/TF 外参链及当前研究 ESKF runtime contract 纳入统一数据根并过硬资格，再评估无真值环境下的稳定性和延迟。外置分析文件包括 `analysis/frozen_capture_summary.json`、`frozen_lidar_event_metrics.csv`、`yaw_weight_frozen_prior_response.csv` 与 `frontier_event_effects.csv`。
+
+### FA13-C SIM-1 收尾补充：运行 08（2026-12-17）
+
+针对运行 07 的输入接收计数缺口，在同一已认证 SIM-1 输入、同一 Map-B 留出窗和冻结算法配置下，以 0.5x rate 进行一次 `DIAGNOSTIC` 恢复回放。运行前重新读取仓库规则并执行 runner `--preflight-only`，静态预检 PASS。运行到 bag EOF，ESKF 初始化和 TRACKING 激活通过；Bosch 39,643/39,643、VectorNav 99,119/99,119、Kistler measurement 39,646/39,646、Kistler status 39,640/39,640、Wheel 39,647/39,647，内部 LiDAR 收到 3,854 次。Map-B epoch 1 首帧 Header 为 `1796629460668958976`，与预注册切换 Header 相同。运行输出在外置 `runs/map_b_full_diag_08/`。
+
+runner 最终 `qualification.json` 仍是 `NOT_RUN`：状态轨迹最后 Header `1796629540660222000` 比注册终点 `1796629540669686016` 早 9.464 ms，精确 `end_ns` 门未通过。异常里的 155.198 ms 是该文件测得的最大相邻间隔，不是本配置设定的失败阈值（配置没有 `max_gap_ns`）。这是完整 EOF 播放但终端状态 Header 覆盖门失败；不把它包装成 runner PASS。state trace 3,133 行、8.86 Hz，seed trace 37,676 行、100.01 Hz。
+
+本次 primary/shadow 事件流各记录 8,000 IMU、8,000 Kistler、796 LiDAR；320,514 次同序比较中状态差异和事件身份差异均为 0。LiDAR 事件有 scan-time prior/posterior 及矩阵；IMU/Kistler 事件有前后状态快照，但没有足以重新驱动 native estimator 的完整原始观测量，也没有完整 revision 链。故这次数据不能建立物理时间排序参考分支、完整传播 replay 或 Yaw-R 顺序 shadow。现有捕获支持机制侧统计，不能回答上述因果问题。
+
+复用 `audit_mapb_residuals.py` 对运行 08 冻结数据离线重算，机器可读结果在 `runs/map_b_full_diag_08/analysis/`：796 对 scan-time 样本的 NDT Match XY/GT-body 横向/纵向 RMSE 为 9.87/5.94/7.89 cm；ESKF scan prior 为 9.43/6.49/6.84 cm、Yaw 0.0988°，posterior 为 9.08/6.10/6.72 cm、Yaw 0.0927°。高速弯 173 帧 Match/ESKF posterior 横向 RMSE 为 4.88/7.72 cm，后端横向 P95 为 18.10 cm。更新前后平方误差净变化分别为 XY 减少 0.519 m²（635 改善、161 恶化）、横向减少 0.390 m²（588/208）、纵向减少 0.128 m²（503/293）、Yaw 减少 0.927 deg²（655/141）。
+
+IMU 同 frontier Header 的 342 个事件 XY 平方误差变化 RMS 为 `1.19e-5 m²`；Kistler 同 Header 的 1,637 个事件为 `2.80e-5 m²`；LiDAR 同 Header 796 个事件为 `1.37e-3 m²`。其他 IMU/Kistler 事件跨物理时间，变化混合状态传播、其他观测和重播。这既不支持当前就修改 IMU/Kistler，也不能当成其累计误差归因。Shadow 仅证明与 primary 同输入顺序的一致性；延迟重传播的排序等价尚未检验。
+
+Yaw 观测标准差 1°、0.5°、0.2°、0.1°的重算仍是对每个 B0 scan prior 独立执行单步更新，不是候选连续轨迹。单步横向 RMSE 为 6.10/5.94/5.51/5.31 cm，Yaw RMSE 为 0.0927/0.0850/0.0648/0.0574°；高速弯横向 P95 为 18.10/17.59/16.48/15.67 cm。但段 242 在 0.1°条件横向 RMSE 由 8.53 升至 9.94 cm。**Yaw-R 调整 NO-GO**；暂不改生产参数。Propagation、延迟重传播和 Yaw 权重三个后端方向均没有通过足以晋级算法的顺序对照。
+
+Loop44 位置已由用户更正并确认：宿主机包位于 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`，大小 70,760,001,536 bytes，旁有 `metadata.yaml`。它未包含在统一 `eskf_data` 清单不等于宿主机没有包。用户要求 SIM-1 完成后暂停，因此本轮未做 Loop44 预检/回放，也未计算 bag 哈希或改动原包。实车当前研究 ESKF 的精度、实时性及资格仍为 **NOT_RUN**。
+
+本轮 SIM 决策：暂不改后端或生产滤波参数，Map-B/NDT 弯道的空间误差仍优先研究；但不能由当前结果断言误差全来自前端，后端和前端误差存在相关性。单次完整播放和单次 runner 末状态边界失败不支持运行间方差或性能验收。下一次实验需记录 NDT 完整初始/匹配姿态和消费 Seed 身份、raw IMU/Kistler/Wheel 测量、完整 delayed-revision 历史，并让终端 Header 覆盖门与实际最后可用输入 Header 采用可验证的一致时间语义。

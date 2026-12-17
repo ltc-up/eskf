@@ -9,23 +9,28 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 The stale SIM Fusion/NDT paths and R3 runner config were repaired in an
 external research overlay/config; no alias was created and no historical
 artifact was overwritten. The full certified 391.475 s Map-B SIM-1 input was
-played to EOF once (`DIAGNOSTIC`), with Map-B epoch switch and ESKF activation
-observed. The runtime delivery hard gate still failed by 12 Kistler, 12
-Kistler-status and 7 Wheel callbacks, so this is complete diagnostic capture,
-not qualified performance evidence. Offline trace reanalysis found that the
+played to EOF twice (`DIAGNOSTIC`): the first run missed 12 Kistler, 12
+Kistler-status and 7 Wheel callbacks; a single 0.5x recovery run matched every
+input count but its final state Header was 9.464 ms before the exact configured
+end Header, so the strict runner status remains `NOT_RUN`. Offline trace
+reanalysis found that the
 previous new-run evaluator wrongly subtracted an IMU lever arm from NDT's
 already-base_link position; fixed result is 9.90 cm XY and 5.96 cm lateral
 Match RMSE. The event trace does not preserve enough orientation data for
-current-run NDT yaw. Scan-time LiDAR prior/posterior was 9.41/9.06 cm XY and
-0.0989/0.0929° yaw. Frozen-prior Yaw-R one-step counterfactuals are not full
-trajectory shadow arms; no parameter candidate is promoted. Delayed replay
-and isolated IMU/Kistler causality remain untested. The external Loop44
-inventory did not find the full raw bag; legacy I5 telemetry is production
-stack continuity evidence only. Current research ESKF Loop44 validation and
-production replacement remain NOT_RUN. See the continuation section of the
+current-run NDT yaw. Run 08 has 796 Map-B scan pairs: scan-time LiDAR prior /
+posterior XY is 9.43/9.08 cm and Yaw 0.0988/0.0927°. The 100.01 Hz seed trace
+has 37,676 rows. Primary/shadow same-order comparison had 320,514 comparisons
+with zero state or event-identity mismatches. Frozen-prior Yaw-R one-step
+counterfactuals are not full trajectory shadow arms; no parameter candidate
+is promoted. Delayed replay ordering and isolated IMU/Kistler causality remain
+untested. The raw Loop44 bag is present on the host at
+`/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3` (70,760,001,536 bytes);
+the user asked to pause after SIM-1, so no Loop44 preflight or replay was
+started. Current research ESKF Loop44 validation and production replacement
+remain NOT_RUN. See the continuation section of the
 [FA13 audit](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md) and the
 external capture at
-`experiments/phase_fa13c_final_diagnostic_2026-12-17/runs/map_b_full_diag_07/`.
+`experiments/phase_fa13c_final_diagnostic_2026-12-17/runs/map_b_full_diag_08/`.
 
 ## FA13-C: 当前运行资格复核（2026-12-17）
 
