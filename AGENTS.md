@@ -62,11 +62,19 @@ These rules apply to every research phase in this repository.
   history counts and Header freshness in the selected warmup. A short-window
   failure must remain `NOT RUN`; never fall back to the remainder of the source
   bag to make an initialization test pass.
-- The runner's regression suite must execute the same configured replay at least
-  three independent times and compare initialization ordering, Headers, native
-  acceptance, full playback completion, input delivery counts, and final result
-  consistency. Future initialization experiments must reuse this runner; update
-  its config/test coverage rather than creating another timing path.
+- Declare the replay experiment mode before execution. `STRICT_REGRESSION` is
+  the runner's deterministic regression suite: at least three independent runs,
+  the existing event-order checks, and the original 1e-6 numerical criterion.
+  `DIAGNOSTIC` permits one complete ROS 2 closed-loop run; record asynchronous
+  event-order and trajectory differences without treating them as a configuration
+  failure. `PERFORMANCE_VALIDATION` requires independent repetitions and a
+  preregistered accuracy and variability analysis. A diagnostic run cannot be
+  reported as performance validation. Completed runs that fail deterministic
+  comparison are `COMPLETED_NONDETERMINISTIC`; `NOT_RUN` is reserved for work
+  that did not execute or failed a hard input, time, initialization, or delivery
+  gate. Preserve historic reports unchanged and add a separate reinterpretation.
+  Future initialization experiments must reuse this runner; update its
+  config/test coverage rather than creating another timing path.
 - Replay raw recorded sensor bags with ROS `use_sim_time=true` and a `/clock`
   derived from that same bag. Header stamps can differ substantially from host
   wall time; wall-time replay can make Wheel and Deskew data appear stale and

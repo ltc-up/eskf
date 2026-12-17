@@ -1154,9 +1154,13 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                                   "multi_run_repeatability": {"status": "NOT_RUN"}}}
     try:
         config = load_config(config_path)
-        single_run_diagnostic = runs == 1 and bool(config.get("single_run_diagnostic", False))
-        if runs < 3 and not single_run_diagnostic:
+        mode = config.get("experiment_mode", "DIAGNOSTIC" if config.get("single_run_diagnostic", False) else "STRICT_REGRESSION")
+        if mode not in {"STRICT_REGRESSION", "DIAGNOSTIC", "PERFORMANCE_VALIDATION"}:
+            raise ValueError(f"unknown experiment_mode: {mode}")
+        diagnostic = mode == "DIAGNOSTIC"
+        if runs < 3 and not diagnostic:
             raise RuntimeError("replay qualification requires at least three independent runs")
+        report["experiment_mode"] = mode
         source_audit = _read_bag(config)
         report["source_input_audit"] = {key: value for key, value in source_audit.items() if key != "rows"}
         certificate_path = config.get("prepared_input_certificate")
@@ -1280,13 +1284,16 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                 "native_activation_required": bool(config.get("activation_service")),
                 "native_activation_passed": activation_ok},
             "multi_run_repeatability": {
-                "status": "NOT_RUN" if single_run_diagnostic else "PASS" if repeatable else "NOT_RUN",
+                "status": "NOT_RUN" if runs == 1 else "PASS" if repeatable else "FAIL",
                 "max_final_vector_delta": max_delta, "trajectory": trajectory_check,
                 "initialization_headers_identical": len(set(init_headers)) == 1,
                 "initialization_payloads_identical": len(set(init_hashes)) == 1,
                 "per_run_input_counts_identical": all(counts == audit["total_counts"]
                                                         for counts in receive_counts)}}
-        report.update({"status": "DIAGNOSTIC_ONLY" if single_run_diagnostic else "PASS" if repeatable else "NOT_RUN",
+        mode_status = ("DIAGNOSTIC_ONLY" if diagnostic else
+                       "PERFORMANCE_PENDING_EVALUATION" if mode == "PERFORMANCE_VALIDATION" else
+                       "PASS" if repeatable else "COMPLETED_NONDETERMINISTIC")
+        report.update({"status": mode_status,
                        "init_header_ns": init_headers, "init_payload_sha256": init_hashes,
                        "event_order_by_run": event_order, "final_receive_counts_by_run": receive_counts,
                        "native_init_logs": [item["native_init_log"] for item in results],
@@ -1294,12 +1301,14 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                        "final_result_vectors": vectors, "max_final_result_delta": max_delta,
                        "trajectory_repeatability": trajectory_check,
                        "repeatability_tolerance": tolerance, "repeatable": repeatable,
+                       "performance_accuracy_evaluation_required": mode == "PERFORMANCE_VALIDATION",
                        "input_bag_sha256": audit["bag_sha256"]})
-        if not repeatable and not single_run_diagnostic:
+        if not repeatable and mode == "STRICT_REGRESSION":
             raise RuntimeError("three-run initialization, delivery, event order, trace, or final vector differs")
         return report
     except Exception as exc:
-        report["status"] = "NOT_RUN"
+        if report.get("status") != "COMPLETED_NONDETERMINISTIC":
+            report["status"] = "NOT_RUN"
         report["reason"] = f"{type(exc).__name__}: {exc}"
         if report["gates"]["input_and_initialization_qualification"]["status"] == "PASS":
             if report["gates"]["complete_short_window_replay"]["status"] != "PASS":
@@ -1307,7 +1316,8 @@ def qualify(config_path: Path, output: Path, runs: int) -> dict[str, Any]:
                     "status": "NOT_RUN", "runs_completed": report.get("runs_passed", 0),
                     "runs_requested": runs, "reason": report["reason"]}
             report["gates"]["multi_run_repeatability"].update(
-                {"status": "NOT_RUN", "reason": report["reason"]})
+                {"status": "FAIL" if report["status"] == "COMPLETED_NONDETERMINISTIC" else "NOT_RUN",
+                 "reason": report["reason"]})
         else:
             report["gates"]["input_and_initialization_qualification"] = {
                 "status": "NOT_RUN", "reason": report["reason"]}

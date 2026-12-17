@@ -211,10 +211,10 @@ class ReplayRunnerContractTests(unittest.TestCase):
                         runner.qualify(config_path, output, 3)
                 report = runner.json.loads((output / "qualification.json").read_text())
                 self.assertIsInstance(report["gates"], dict)
-                self.assertEqual(report["status"], "NOT_RUN" if divergent else "PASS")
+                self.assertEqual(report["status"], "COMPLETED_NONDETERMINISTIC" if divergent else "PASS")
                 self.assertEqual(report["gates"]["complete_short_window_replay"]["status"], "PASS")
                 self.assertEqual(report["gates"]["multi_run_repeatability"]["status"],
-                                 "NOT_RUN" if divergent else "PASS")
+                                 "FAIL" if divergent else "PASS")
 
 
 if __name__ == "__main__":
