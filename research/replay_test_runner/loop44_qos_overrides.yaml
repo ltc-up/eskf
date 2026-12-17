@@ -1,0 +1,70 @@
+/sensor/lidar_front/points:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/sensor/lidar_left/points:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/sensor/lidar_right/points:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/sensor/bosch/imu:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/sensor/kistler/measurement:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/sensor/kistler/status:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/localization/wheel_velocity:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/flyeagle/a2rl/eav25_bsu/wheels_speed_01:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/vectornav/raw/imu:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/vectornav/raw/common:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/vectornav/raw/attitude:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 100
+/vectornav/raw/gps:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 20
+/vectornav/raw/gps2:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 20
+/tf_static:
+  reliability: reliable
+  durability: transient_local
+  history: keep_last
+  depth: 1

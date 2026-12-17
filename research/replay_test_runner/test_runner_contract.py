@@ -290,6 +290,44 @@ class RuntimeQualificationTests(unittest.TestCase):
         with patch.dict(self.config, {"prepared_input_certificate": "old.json"}), self.assertRaises(RuntimeError):
             runner._runtime_contract(self.config)
 
+    def test_native_vehicle_clock_and_init_endpoint_must_be_pinned(self):
+        contract = self.config["runtime_contract"]
+        contract.update({"dataset": "Loop44", "domain": "real_vehicle",
+                         "clock_source": "rosbag_player"})
+        self.config["initialization"].update({
+            "mode": "native", "type": "geometry_msgs/msg/PoseWithCovarianceStamped"})
+        self.config["native_initialization"] = {"max_warmup_ns": 30_000_000_000}
+        self.config["clock_publish_hz"] = 200
+        self.config["internal_topic_checks"] = {
+            "/initialpose3d": {"publisher": "/global_init_node",
+                               "subscriber": "/eskf_localizer",
+                               "type": "geometry_msgs/msg/PoseWithCovarianceStamped"}}
+        runner._runtime_contract(self.config)
+        self.config["internal_topic_checks"] = {}
+        with self.assertRaisesRegex(RuntimeError, "global_init -> ESKF"):
+            runner._runtime_contract(self.config)
+
+    def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
+        coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
+        coordinator.config = {
+            "expected_node": "/eskf_localizer",
+            "initialization": {"mode": "native", "topic": "/initialpose3d",
+                               "type": "geometry_msgs/msg/PoseWithCovarianceStamped"},
+            "subscription_topics": ["/initialpose3d", "/localization/ndt_pose"],
+            "internal_topic_checks": {
+                "/initialpose3d": {"type": "geometry_msgs/msg/PoseWithCovarianceStamped"},
+                "/localization/ndt_pose": {"type": "geometry_msgs/msg/PoseWithCovarianceStamped"}},
+            "qos_override_file": str(self.root / "qos.yaml")}
+        coordinator.audit = {"topic_types": {}}
+        init = SimpleNamespace(topic_type="geometry_msgs/msg/PoseWithCovarianceStamped",
+                               qos_profile=SimpleNamespace(reliability=1, durability=1,
+                                                           history=1, depth=1))
+        ndt = SimpleNamespace(topic_type="geometry_msgs/msg/PoseWithCovarianceStamped",
+                              qos_profile=SimpleNamespace(reliability=2, durability=2,
+                                                          history=1, depth=10))
+        coordinator._target_endpoints = lambda topic: [init if topic == "/initialpose3d" else ndt]
+        coordinator._check_subscriptions()
+
     def test_trace_coverage_checks_physical_interval_not_only_sample_count(self):
         trace = self.root / "state_trace.csv"
         trace.write_text("state_header_ns,event_cutoff_id,px\n100,1,0\n200,2,0\n300,3,0\n")

@@ -169,24 +169,30 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     topics = list(config["topics"])
     init_topic = config["initialization"]["topic"]
     clock_topic = config.get("clock_topic", "/clock")
-    if clock_topic not in topics:
+    contract = config.get("runtime_contract", {})
+    native_init = config["initialization"].get("mode", "bag") == "native"
+    generated_clock = contract.get("clock_source", "recorded") == "rosbag_player"
+    if generated_clock and (contract.get("domain") != "real_vehicle" or not native_init):
+        raise RuntimeError("rosbag_player clock is restricted to real-vehicle native initialization")
+    if not generated_clock and clock_topic not in topics:
         raise RuntimeError("playback must include the single recorded /clock source")
-    if init_topic not in topics:
+    if not native_init and init_topic not in topics:
         raise RuntimeError("initialization topic must be selected from the input bag")
 
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=config.get("storage_id", "mcap")),
                 rosbag2_py.ConverterOptions("", ""))
     topic_types = {item.name: item.type for item in reader.get_all_topics_and_types()}
-    missing = sorted(set(topics + [clock_topic]) - set(topic_types))
+    missing = sorted(set(topics + ([] if generated_clock else [clock_topic])) - set(topic_types))
     if missing:
         raise RuntimeError(f"bag lacks required topics: {missing}")
-    init_type = config["initialization"].get("type", topic_types[init_topic])
-    if init_type != topic_types[init_topic]:
-        raise RuntimeError(f"initialization type mismatch: config={init_type}, bag={topic_types[init_topic]}")
+    if not native_init:
+        init_type = config["initialization"].get("type", topic_types[init_topic])
+        if init_type != topic_types[init_topic]:
+            raise RuntimeError(f"initialization type mismatch: config={init_type}, bag={topic_types[init_topic]}")
 
-    init_class = get_message(init_type)
-    clock_class = get_message(topic_types[clock_topic])
+    init_class = None if native_init else get_message(init_type)
+    clock_class = None if generated_clock else get_message(topic_types[clock_topic])
     required_topics = list(config.get("required_sensor_topics", []))
     header_topics = set(required_topics) - set(config.get("headerless_sensor_topics", []))
     header_classes = {topic: get_message(topic_types[topic]) for topic in header_topics if topic in topic_types}
@@ -202,7 +208,7 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
         if record_ns < last_record:
             raise RuntimeError("selected bag events are not monotone in MCAP record time")
         last_record = record_ns
-        if topic == clock_topic:
+        if not generated_clock and topic == clock_topic:
             msg = deserialize_message(payload, clock_class)
             clock_ns = stamp_ns(msg.clock)
             if clock_rows and clock_ns < clock_rows[-1][1]:
@@ -212,7 +218,7 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
             rows.append((record_ns, topic, clock_ns))
             continue
         header_ns = None
-        if topic == init_topic:
+        if not native_init and topic == init_topic:
             msg = deserialize_message(payload, init_class)
             header = header_for(topic, msg, config["initialization"].get("header_path", "header"))
             header_ns = stamp_ns(header.stamp)
@@ -227,61 +233,80 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
             header_ns = stamp_ns(header_for(topic, msg).stamp)
         rows.append((record_ns, topic, header_ns))
 
-    if len(init_events) != 1:
-        raise RuntimeError(f"expected exactly one initialization event in bag, found {len(init_events)}")
-    init = init_events[0]
-    if init["frame_id"] != config["initialization"].get("frame_id", "map"):
-        raise RuntimeError(f"initialization frame_id={init['frame_id']!r} violates configured frame contract")
-    if abs(init["record_ns"] - init["header_ns"]) > int(
-            config["initialization"].get("max_record_header_delta_ns", 5_000_000)):
-        raise RuntimeError("initialization MCAP record time and unchanged Header time are misaligned")
-    if not clock_rows:
-        raise RuntimeError("bag contains no recorded /clock source to qualify against")
-    if max_clock_record_delta > int(config.get("max_clock_record_delta_ns", 5_000_000)):
-        raise RuntimeError("recorded /clock payload differs from its MCAP record timeline")
-
-    window_start_ns, window_end_ns = _window_bounds(config, init["record_ns"])
+    if native_init:
+        init = {"mode": "native", "topic": init_topic, "header_ns": None, "record_ns": None,
+                "frame_id": None, "payload_sha256": None}
+        if clock_rows:
+            raise RuntimeError("native real-vehicle mode must use the configured rosbag_player clock")
+        if "record_window_start_ns" not in config or "record_window_end_ns" not in config:
+            raise RuntimeError("native initialization needs explicit record-window bounds")
+        window_start_ns = int(config["record_window_start_ns"])
+        window_end_ns = int(config["record_window_end_ns"])
+        init_index = None
+    else:
+        if len(init_events) != 1:
+            raise RuntimeError(f"expected exactly one initialization event in bag, found {len(init_events)}")
+        init = init_events[0]
+        if init["frame_id"] != config["initialization"].get("frame_id", "map"):
+            raise RuntimeError(f"initialization frame_id={init['frame_id']!r} violates configured frame contract")
+        if abs(init["record_ns"] - init["header_ns"]) > int(
+                config["initialization"].get("max_record_header_delta_ns", 5_000_000)):
+            raise RuntimeError("initialization MCAP record time and unchanged Header time are misaligned")
+        if not clock_rows:
+            raise RuntimeError("bag contains no recorded /clock source to qualify against")
+        if max_clock_record_delta > int(config.get("max_clock_record_delta_ns", 5_000_000)):
+            raise RuntimeError("recorded /clock payload differs from its MCAP record timeline")
+        window_start_ns, window_end_ns = _window_bounds(config, init["record_ns"])
     window_start_ns = int(config.get("record_window_start_ns", window_start_ns))
     window_end_ns = int(config.get("record_window_end_ns", window_end_ns))
     rows = [row for row in rows if window_start_ns <= row[0] <= window_end_ns]
     clock_rows = [row for row in clock_rows if window_start_ns <= row[0] <= window_end_ns]
-    if not rows or not clock_rows:
-        raise RuntimeError("selected short window has no events or /clock samples")
+    if not rows or (not generated_clock and not clock_rows):
+        raise RuntimeError("selected input window has no events or clock samples")
 
-    init_index = next(i for i, row in enumerate(rows)
-                      if row[0] == init["record_ns"] and row[1] == init_topic)
+    if not native_init:
+        init_index = next(i for i, row in enumerate(rows)
+                          if row[0] == init["record_ns"] and row[1] == init_topic)
     before_counts = {topic: 0 for topic in required_topics}
     total_counts = {topic: 0 for topic in config.get("diagnostic_source_map", {})}
+    selected_topic_counts = {topic: 0 for topic in topics}
     if not set(total_counts).issubset(topics):
         raise RuntimeError("every diagnostic-count topic must be selected for playback")
     for index, (_, topic, _) in enumerate(rows):
+        selected_topic_counts[topic] += 1
         if topic in total_counts:
             total_counts[topic] += 1
-        if index < init_index and topic in before_counts:
+        if (init_index is not None and index < init_index and topic in before_counts):
             before_counts[topic] += 1
     minimums = config["pre_init_min_counts"]
     if set(minimums) != set(required_topics) or any(int(count) <= 0 for count in minimums.values()):
         raise RuntimeError("pre_init_min_counts must give a positive count for every required sensor topic")
     shortfall = {topic: {"observed": count, "minimum": int(minimums[topic])}
                  for topic, count in before_counts.items() if count < int(minimums[topic])}
-    if shortfall:
+    if shortfall and not native_init:
         raise RuntimeError(f"required sensor history is insufficient in short warmup window: {shortfall}")
 
     histories: dict[str, list[int]] = {topic: [] for topic in header_topics}
-    for _, topic, h_ns in rows[:init_index]:
+    history_rows = rows[:init_index] if init_index is not None else rows
+    for _, topic, h_ns in history_rows:
         if topic in histories:
             histories[topic].append(h_ns)
-            if h_ns > init["header_ns"]:
+            if init["header_ns"] is not None and h_ns > init["header_ns"]:
                 raise RuntimeError(f"pre-initialization sensor Header exceeds init Header: {topic} "
                                    f"{h_ns} > {init['header_ns']}")
-    header_history = _check_header_history(config, init["header_ns"], histories)
+    header_history = (_check_header_history(config, init["header_ns"], histories)
+                      if init["header_ns"] is not None else
+                      {topic: {"history_count": len(stamps), "runtime_checked_at_native_init": True}
+                       for topic, stamps in histories.items()})
 
     return {
         "bag_path": str(bag), "bag_sha256": _bag_sha256(bag), "topic_types": topic_types,
         "rows": rows, "init_index": init_index, "init": init,
         "pre_init_counts": before_counts, "total_counts": total_counts,
+        "selected_topic_counts": selected_topic_counts,
         "sensor_header_history": header_history,
         "recorded_clock_count": len(clock_rows), "max_clock_record_delta_ns": max_clock_record_delta,
+        "clock_source": "rosbag2_player_record_timeline" if generated_clock else "recorded_bag_topic",
         "first_record_ns": rows[0][0], "last_record_ns": rows[-1][0],
         "record_window_start_ns": window_start_ns, "record_window_end_ns": window_end_ns,
         "selected_duration_ns": rows[-1][0] - rows[0][0],
@@ -545,12 +570,32 @@ def _runtime_contract(config: dict[str, Any], source_audit: dict[str, Any] | Non
         raise RuntimeError("runtime_contract requires a dataset and domain: simulation or real_vehicle")
     if dataset.upper().startswith("SIM-") and domain != "simulation":
         raise RuntimeError("SIM dataset cannot use a real_vehicle contract")
+    clock_source = contract.get("clock_source", "recorded")
+    init_mode = config["initialization"].get("mode", "bag")
+    target = config["expected_node"]
+    if clock_source not in {"recorded", "rosbag_player"}:
+        raise RuntimeError("runtime_contract.clock_source must be recorded or rosbag_player")
+    if clock_source == "rosbag_player" and (domain != "real_vehicle" or init_mode != "native"):
+        raise RuntimeError("rosbag_player clock requires a real_vehicle native-initialization contract")
+    if init_mode not in {"bag", "native"} or (init_mode == "native" and
+            (domain != "real_vehicle" or not config.get("native_initialization", {}).get("max_warmup_ns"))):
+        raise RuntimeError("native initialization requires a bounded real-vehicle warmup contract")
+    if init_mode == "native":
+        init = config["initialization"]
+        check = config.get("internal_topic_checks", {}).get(init.get("topic"), {})
+        if (init.get("type") != "geometry_msgs/msg/PoseWithCovarianceStamped" or
+                check.get("publisher") != "/global_init_node" or
+                check.get("subscriber") != target or check.get("type") != init.get("type")):
+            raise RuntimeError("native initialization must pin the global_init -> ESKF pose endpoint")
+    if clock_source == "rosbag_player":
+        hz = config.get("clock_publish_hz")
+        if type(hz) not in (int, float) or not 1 <= hz <= 1000:
+            raise RuntimeError("rosbag_player clock requires clock_publish_hz in [1, 1000]")
     if not re.fullmatch("[0-9a-f]{64}", str(contract.get("bag_sha256", ""))):
         raise RuntimeError("runtime_contract.bag_sha256 must pin the configured input")
     for group in ("artifacts", "loaded_files", "parameters"):
         if not isinstance(contract.get(group), dict) or not contract[group]:
             raise RuntimeError(f"runtime_contract.{group} must be a nonempty mapping")
-    target = config["expected_node"]
     if not contract["parameters"].get(target):
         raise RuntimeError(f"runtime_contract.parameters must pin effective parameters for {target}")
     for node, values in contract["parameters"].items():
@@ -741,6 +786,7 @@ class ReplayCoordinator:
         from rosgraph_msgs.msg import Clock
         from std_msgs.msg import String
         from diagnostic_msgs.msg import DiagnosticArray
+        from nav_msgs.msg import Odometry
         from rosbag2_interfaces.srv import PlayNext, TogglePaused, IsPaused
         from std_srvs.srv import Trigger, SetBool
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
@@ -751,7 +797,9 @@ class ReplayCoordinator:
         self.domain_id = domain_id
         self.audit = bag_audit
         self.event_log = stack_log
-        self.init_header = bag_audit["init"]["header_ns"]
+        self.init_header = bag_audit["init"].get("header_ns")
+        self.native_init_log: str | None = None
+        self.native_init_details: dict[str, Any] | None = None
         rclpy.init(args=None)
         self.node = Node("replay_test_runner")
         self.clock_ns: int | None = None
@@ -760,6 +808,7 @@ class ReplayCoordinator:
         self.clock_backwards = 0
         self.states: list[str] = []
         self.diag: dict[str, dict[str, str]] = {}
+        self.output_samples: list[tuple[int, int | None, int]] = []
         clock_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                                reliability=ReliabilityPolicy.BEST_EFFORT,
                                durability=DurabilityPolicy.VOLATILE)
@@ -767,6 +816,8 @@ class ReplayCoordinator:
         self.node.create_subscription(String, config.get("state_topic", "/eskf_state"), self._state_cb, 100)
         self.node.create_subscription(DiagnosticArray, config.get("diagnostics_topic", "/diagnostics"),
                                       self._diag_cb, 100)
+        if config.get("output_topic"):
+            self.node.create_subscription(Odometry, config["output_topic"], self._output_cb, 100)
         self.play_next = self.node.create_client(PlayNext, "/rosbag2_player/play_next")
         self.toggle = self.node.create_client(TogglePaused, "/rosbag2_player/toggle_paused")
         self.is_paused = self.node.create_client(IsPaused, "/rosbag2_player/is_paused")
@@ -797,6 +848,11 @@ class ReplayCoordinator:
         for status in msg.status:
             self.diag[status.name] = {item.key: item.value for item in status.values}
             self.diag[status.name]["message"] = status.message
+
+    def _output_cb(self, msg: Any) -> None:
+        header_ns = stamp_ns(msg.header.stamp)
+        steady_ns = time.monotonic_ns()
+        self.output_samples.append((header_ns, self.clock_ns, steady_ns))
 
     def spin_until(self, predicate, timeout: float, what: str) -> None:
         deadline = time.monotonic() + timeout
@@ -866,7 +922,16 @@ class ReplayCoordinator:
             eps = self._target_endpoints(topic)
             if not eps:
                 raise RuntimeError(f"expected node has no subscription on {topic}")
-            _check_topic_types(topic, self.audit["topic_types"][topic], eps)
+            if topic in self.audit["topic_types"]:
+                expected_type = self.audit["topic_types"][topic]
+            elif topic in self.config.get("internal_topic_checks", {}):
+                expected_type = self.config["internal_topic_checks"][topic].get("type")
+            elif topic == self.config["initialization"]["topic"] and \
+                    self.config["initialization"].get("mode") == "native":
+                expected_type = self.config["initialization"].get("type")
+            else:
+                raise RuntimeError(f"no pinned message type for ESKF subscription {topic}")
+            _check_topic_types(topic, expected_type, eps)
             profiles = [ep.qos_profile for ep in eps]
             qos_report[topic] = [{"reliability": qos_label(p.reliability, "reliability"),
                                   "durability": qos_label(p.durability, "durability"),
@@ -876,7 +941,7 @@ class ReplayCoordinator:
                 if any(p["reliability"] != "RELIABLE" or p["durability"] != "TRANSIENT_LOCAL"
                        for p in qos_report[topic]):
                     raise RuntimeError(f"initial pose subscription QoS mismatch: {qos_report[topic]}")
-            if topic in _qos_checked_topics(self.config):
+            if topic in self.audit["topic_types"] and topic in _qos_checked_topics(self.config):
                 offered = overrides.get(topic)
                 if not offered:
                     raise RuntimeError(f"required sensor publisher has no explicit QoS override: {topic}")
@@ -1017,6 +1082,26 @@ class ReplayCoordinator:
         def initialized() -> bool:
             return self.diag.get("eskf_localizer/state", {}).get("initialized") == "true"
         self.spin_until(initialized, timeout, "native initialization diagnostic")
+        if self.init_header is None:
+            pattern = re.compile(r"ESKF_INITIALIZED pose_header_ns=(\d+) state_stamp_ns=(\d+) "
+                                 r"pose_age_ms=([0-9.eE+-]+) repropagated=(\d+) aligned=(\d+) "
+                                 r"seed=([^ ]+) seed_vx=([0-9.eE+-]+)")
+            def native_line():
+                if not self.event_log.exists(): return None
+                for line in self.event_log.read_text(errors="replace").splitlines():
+                    match = pattern.search(line)
+                    if match:
+                        self.native_init_details = {
+                            "pose_header_ns": int(match.group(1)), "state_stamp_ns": int(match.group(2)),
+                            "pose_age_ms": float(match.group(3)), "repropagated": bool(int(match.group(4))),
+                            "aligned": bool(int(match.group(5))), "seed": match.group(6),
+                            "seed_vx": float(match.group(7))}
+                        self.init_header = self.native_init_details["pose_header_ns"]
+                        return line.strip()
+                return None
+            self.spin_until(lambda: native_line() is not None, timeout, "native ESKF_INITIALIZED event")
+            self.native_init_log = native_line()
+            return self.native_init_log
         pattern = re.compile(rf"ESKF_INITIALIZED pose_header_ns={self.init_header}(?:\s|$)")
         self.spin_until(lambda: self.event_log.exists() and pattern.search(self.event_log.read_text(errors="replace")),
                         timeout, "native ESKF_INITIALIZED event")
@@ -1035,20 +1120,24 @@ class ReplayCoordinator:
                 publishers[0].node_namespace != "/"):
             raise RuntimeError(f"expected unique player /clock source, observed {[p.node_name for p in publishers]}")
         init_topic = self.config["initialization"]["topic"]
-        self.spin_until(lambda: any(ep.node_name == "rosbag2_player" for ep in
-                                    self._endpoints(init_topic, publisher=True)),
-                        timeout, "rosbag2 initialization publisher discovery")
-        init_publishers = [ep for ep in self._endpoints(init_topic, publisher=True)
-                           if ep.node_name == "rosbag2_player"]
-        if (len(init_publishers) != 1 or len(self._endpoints(init_topic, publisher=True)) != 1 or
-                init_publishers[0].node_namespace != "/"):
-            raise RuntimeError("bag player did not create exactly one initialization publisher")
-        _check_topic_types(init_topic, self.audit["topic_types"][init_topic], init_publishers)
-        _check_topic_types(clock_topic, self.audit["topic_types"][clock_topic], publishers)
-        init_qos = init_publishers[0].qos_profile
-        if qos_label(init_qos.reliability, "reliability") != "RELIABLE" or \
-                qos_label(init_qos.durability, "durability") != "TRANSIENT_LOCAL":
-            raise RuntimeError("bag initialization publisher QoS is not reliable/transient-local")
+        native_init = self.config["initialization"].get("mode", "bag") == "native"
+        generated_clock = self.config["runtime_contract"].get("clock_source", "recorded") == "rosbag_player"
+        if not generated_clock:
+            _check_topic_types(clock_topic, self.audit["topic_types"][clock_topic], publishers)
+        if not native_init:
+            self.spin_until(lambda: any(ep.node_name == "rosbag2_player" for ep in
+                                        self._endpoints(init_topic, publisher=True)),
+                            timeout, "rosbag2 initialization publisher discovery")
+            init_publishers = [ep for ep in self._endpoints(init_topic, publisher=True)
+                               if ep.node_name == "rosbag2_player"]
+            if (len(init_publishers) != 1 or len(self._endpoints(init_topic, publisher=True)) != 1 or
+                    init_publishers[0].node_namespace != "/"):
+                raise RuntimeError("bag player did not create exactly one initialization publisher")
+            _check_topic_types(init_topic, self.audit["topic_types"][init_topic], init_publishers)
+            init_qos = init_publishers[0].qos_profile
+            if qos_label(init_qos.reliability, "reliability") != "RELIABLE" or \
+                    qos_label(init_qos.durability, "durability") != "TRANSIENT_LOCAL":
+                raise RuntimeError("bag initialization publisher QoS is not reliable/transient-local")
         sensor_publisher_qos = {}
         for topic in _qos_checked_topics(self.config):
             self.spin_until(lambda topic=topic: any(ep.node_name == "rosbag2_player" and
@@ -1086,36 +1175,84 @@ class ReplayCoordinator:
             raise RuntimeError("player failed to start paused")
 
         rows = self.audit["rows"]
-        init_index = int(self.audit["init_index"])
+        native_init = self.config["initialization"].get("mode", "bag") == "native"
+        init_index = None if native_init else int(self.audit["init_index"])
         expected = {topic: 0 for topic in self.config.get("diagnostic_source_map", {})}
         batch_size = int(self.config.get("pre_roll_batch_size", 64))
         batch = 0
-        for index, (_, topic, _) in enumerate(rows[:init_index]):
-            response = self._call(self.play_next, self._PlayNext.Request(), 10.0, "player play_next")
-            if not response.success:
-                raise RuntimeError(f"player refused pre-initialization event {index}")
-            if topic in expected:
-                expected[topic] += 1
-                batch += 1
-            if batch >= batch_size:
-                self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
-                batch = 0
-            if stack.poll() is not None:
-                raise RuntimeError("ESKF process exited during pre-roll")
-        self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
-        self.spin_until(lambda: self.clock_ns is not None and self.clock_ns >= self.init_header,
-                        float(self.config.get("initialization_timeout_s", 15)),
-                        "ROS /clock reaches the original initialization Header")
-        clock_age_limit = int(self.config["initialization"]["max_clock_header_age_ns"])
-        if self.clock_ns - self.init_header > clock_age_limit:
-            raise RuntimeError(f"live /clock passed initialization Header by {self.clock_ns - self.init_header} ns; "
-                               f"production limit is {clock_age_limit} ns")
-
-        # Deliver the unchanged bag event; do not advance the same player past
-        # this point until the native state machine confirms initialization.
-        if not self._call(self.play_next, self._PlayNext.Request(), 10.0, "player initialization step").success:
-            raise RuntimeError("player refused initialization event")
-        init_log = self._wait_init(float(self.config.get("initialization_timeout_s", 15)))
+        if native_init:
+            init_gate = self.config["native_initialization"]
+            start_record = self.audit["first_record_ns"]
+            max_record = start_record + int(init_gate["max_warmup_ns"])
+            for index, (record_ns, topic, _) in enumerate(rows):
+                if record_ns > max_record:
+                    raise RuntimeError(f"native initialization did not occur inside bounded warmup: "
+                                       f"last_record_ns={record_ns}, limit_ns={max_record}")
+                response = self._call(self.play_next, self._PlayNext.Request(), 10.0, "native-init play_next")
+                if not response.success:
+                    raise RuntimeError(f"player refused native-init event {index}")
+                if topic in expected:
+                    expected[topic] += 1
+                    batch += 1
+                if batch >= batch_size:
+                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                    batch = 0
+                self.rclpy.spin_once(self.node, timeout_sec=0.001)
+                if stack.poll() is not None:
+                    raise RuntimeError("localization stack exited during native initialization")
+                if self.diag.get("eskf_localizer/state", {}).get("initialized") == "true":
+                    init_index = index
+                    break
+            if init_index is None:
+                raise RuntimeError("native ESKF did not initialize inside bounded warmup")
+            self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+            init_log = self._wait_init(float(init_gate.get("event_timeout_s", 15)))
+            assert self.native_init_details is not None
+            if self.native_init_details["pose_age_ms"] > float(init_gate.get("max_pose_age_ms", 500.0)):
+                raise RuntimeError(f"native initialization pose age exceeds production bound: "
+                                   f"{self.native_init_details['pose_age_ms']} ms")
+            required = set(self.config.get("required_sensor_topics", []))
+            missing_init_map = required - set(self.config.get("diagnostic_source_map", {}))
+            if missing_init_map:
+                raise RuntimeError(f"native initialization delivery is not counted for {sorted(missing_init_map)}")
+            for topic, minimum in self.config["pre_init_min_counts"].items():
+                if topic in required and expected.get(topic, 0) < int(minimum):
+                    raise RuntimeError(f"native initialization lacks pre-init delivery for {topic}: "
+                                       f"{expected.get(topic, 0)} < {minimum}")
+            histories = {topic: [] for topic in required - set(self.config.get("headerless_sensor_topics", []))}
+            for _, topic, header_ns in rows[:init_index + 1]:
+                if topic in histories and header_ns is not None:
+                    histories[topic].append(header_ns)
+            self.audit["sensor_header_history"] = _check_header_history(
+                self.config, self.native_init_details["pose_header_ns"], histories)
+            self.audit["init"] = {"mode": "native", "topic": init_topic,
+                                   "header_ns": self.native_init_details["pose_header_ns"],
+                                   "record_ns": rows[init_index][0], "frame_id": "map",
+                                   "payload_sha256": None}
+        else:
+            for index, (_, topic, _) in enumerate(rows[:init_index]):
+                response = self._call(self.play_next, self._PlayNext.Request(), 10.0, "player play_next")
+                if not response.success:
+                    raise RuntimeError(f"player refused pre-initialization event {index}")
+                if topic in expected:
+                    expected[topic] += 1
+                    batch += 1
+                if batch >= batch_size:
+                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                    batch = 0
+                if stack.poll() is not None:
+                    raise RuntimeError("ESKF process exited during pre-roll")
+            self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+            self.spin_until(lambda: self.clock_ns is not None and self.clock_ns >= self.init_header,
+                            float(self.config.get("initialization_timeout_s", 15)),
+                            "ROS /clock reaches the original initialization Header")
+            clock_age_limit = int(self.config["initialization"]["max_clock_header_age_ns"])
+            if self.clock_ns - self.init_header > clock_age_limit:
+                raise RuntimeError(f"live /clock passed initialization Header by {self.clock_ns - self.init_header} ns; "
+                                   f"production limit is {clock_age_limit} ns")
+            if not self._call(self.play_next, self._PlayNext.Request(), 10.0, "player initialization step").success:
+                raise RuntimeError("player refused initialization event")
+            init_log = self._wait_init(float(self.config.get("initialization_timeout_s", 15)))
         paused = self._call(self.is_paused, self._IsPaused.Request(), 5.0, "player is_paused after init")
         if not paused.paused:
             raise RuntimeError("player was not paused after initialization event")
@@ -1205,6 +1342,22 @@ class ReplayCoordinator:
             internal_counts[source] = received
             if received < int(minimum):
                 raise RuntimeError(f"internal input {source} received {received}, below required {minimum}")
+        output_gaps = [b[0] - a[0] for a, b in zip(self.output_samples, self.output_samples[1:])]
+        output_latencies = sorted((clock - header) / 1e6 for header, clock, _ in self.output_samples
+                                  if clock is not None)
+        def percentile(values: list[float], p: float) -> float | None:
+            if not values: return None
+            return values[min(len(values) - 1, int(math.ceil(p * len(values))) - 1)]
+        output_trace_path = None
+        if self.config.get("output_topic") and self.output_samples:
+            output_trace_path = self.run_dir / "output_trace.csv"
+            with output_trace_path.open("w", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("header_ns", "clock_ns_at_receive", "steady_time_ns"))
+                writer.writerows(self.output_samples)
+            minimum = int(self.config.get("output_min_samples", 1))
+            if len(self.output_samples) < minimum:
+                raise RuntimeError(f"formal ESKF output samples {len(self.output_samples)} below {minimum}")
         return {
             "status": "PASS", "domain_id": self.domain_id, "init": self.audit["init"],
             "init_index": init_index, "native_init_log": init_log,
@@ -1212,8 +1365,11 @@ class ReplayCoordinator:
                 "record_window_start_ns", "record_window_end_ns", "first_record_ns",
                 "last_record_ns", "selected_duration_ns", "selected_event_count")},
             "event_order": {"init_index": init_index,
-                            "barrier_clock_index": max(i for i, row in enumerate(rows[:init_index])
-                                                       if row[1] == self.config.get("clock_topic", "/clock"))},
+                            "barrier_clock_index": ("rosbag2_player_generated" if generated_clock else
+                                max(i for i, row in enumerate(rows[:init_index])
+                                    if row[1] == self.config.get("clock_topic", "/clock")))},
+            "native_init_details": self.native_init_details,
+            "native_init_sensor_header_history": self.audit.get("sensor_header_history"),
             "native_initialized": self.diag.get("eskf_localizer/state", {}).get("initialized"),
             "native_activation": activation_result,
             "final_native_state": self.states[-1] if self.states else None,
@@ -1221,6 +1377,20 @@ class ReplayCoordinator:
             "expected_total_counts": self.audit["total_counts"],
             "clock_first_ns": self.clock_first_ns, "clock_final_ns": self.clock_ns,
             "clock_observed_count": self.clock_count, "clock_backwards": self.clock_backwards,
+            "output_topic": self.config.get("output_topic"),
+            "output_sample_count": len(self.output_samples),
+            "output_header_first_ns": self.output_samples[0][0] if self.output_samples else None,
+            "output_header_last_ns": self.output_samples[-1][0] if self.output_samples else None,
+            "output_header_average_hz": (len(self.output_samples) * 1e9 /
+                (self.output_samples[-1][0] - self.output_samples[0][0])
+                if len(self.output_samples) > 1 and
+                self.output_samples[-1][0] > self.output_samples[0][0] else None),
+            "output_header_max_gap_ns": max(output_gaps) if output_gaps else None,
+            "output_clock_minus_header_ms_p50": percentile(output_latencies, 0.50),
+            "output_clock_minus_header_ms_p95": percentile(output_latencies, 0.95),
+            "output_clock_minus_header_ms_p99": percentile(output_latencies, 0.99),
+            "output_clock_minus_header_ms_max": max(output_latencies) if output_latencies else None,
+            "output_trace": str(output_trace_path) if output_trace_path else None,
             "qos_subscriptions": qos_report, "continuous_playback_complete": True,
             "sensor_publisher_qos": sensor_publisher_qos, "additional_input_qos": additional_inputs,
             "internal_topic_qos": internal_qos, "internal_receive_counts": internal_counts,
@@ -1475,7 +1645,10 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
                           "--disable-keyboard-controls", "--rate", str(config.get("rate", 1.0)),
                           "--wait-for-all-acked",
                           str(config.get("wait_for_all_acked_ms", 1000)),
-                          "--qos-profile-overrides-path", str(qos_override), "--topics", *config["topics"]]
+                          "--qos-profile-overrides-path", str(qos_override)]
+        if config["runtime_contract"].get("clock_source", "recorded") == "rosbag_player":
+            player_command.extend(["--clock", str(config.get("clock_publish_hz", 200))])
+        player_command.extend(["--topics", *config["topics"]])
         player = subprocess.Popen(player_command, env=env, stdout=player_log,
                                   stderr=subprocess.STDOUT, start_new_session=True, text=True)
         result = coordinator.run(player, stack, qos_report)
@@ -1615,13 +1788,19 @@ def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool 
             report["reason"] = "static inputs only; live stack, initialization and playback NOT_RUN"
             (output / "input_preflight.json").write_text(json.dumps(report, indent=2) + "\n")
             return report
-        if not certificate_path:
+        native_init = config["initialization"].get("mode", "bag") == "native"
+        if not certificate_path and not native_init:
             derived_config, prep_manifest = _prepare_barrier_bag(config, output, source_audit)
             audit = _read_bag(derived_config)
+        elif native_init:
+            derived_config, audit = config, source_audit
+            prep_manifest = {"status": "NATIVE_INITIALIZATION_PENDING_RUNTIME",
+                             "clock_source": source_audit["clock_source"],
+                             "native_initializer": config.get("native_initialization", {})}
         report["prepared_input_manifest"] = prep_manifest
         audit_summary = {key: value for key, value in audit.items() if key != "rows"}
-        audit_summary.update({"status": "PASS", "source_init_record_ns": source_audit["init"]["record_ns"],
-                              "source_init_header_ns": source_audit["init"]["header_ns"],
+        audit_summary.update({"status": "PASS", "source_init_record_ns": source_audit["init"].get("record_ns"),
+                              "source_init_header_ns": source_audit["init"].get("header_ns"),
                               "source_short_window": {key: source_audit[key] for key in (
                                   "first_record_ns", "last_record_ns", "selected_duration_ns",
                                   "selected_event_count", "record_window_start_ns", "record_window_end_ns")}})
@@ -1629,14 +1808,16 @@ def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool 
         report.update({"phase": "short_window_playback", "input_preflight": audit_summary,
                        "prepared_input_manifest": prep_manifest})
         report["gates"]["input_and_initialization_qualification"] = {
-            "status": "PASS", "window_start_ns": audit["record_window_start_ns"],
+            "status": "NOT_RUN" if native_init else "PASS", "window_start_ns": audit["record_window_start_ns"],
             "window_end_ns": audit["record_window_end_ns"],
             "pre_init_warmup_ns": audit["pre_init_warmup_ns"],
             "post_init_window_ns": audit["event_window_after_init_ns"],
             "pre_init_counts": audit["pre_init_counts"],
             "sensor_header_history": audit["sensor_header_history"],
-            "clock_payload_age_ns": prep_manifest["initialization_clock_age_ns"],
-            "production_clock_age_limit_ns": config["initialization"]["max_clock_header_age_ns"]}
+            "clock_source": audit.get("clock_source", "recorded_bag_topic"),
+            "clock_payload_age_ns": prep_manifest.get("initialization_clock_age_ns"),
+            "production_clock_age_limit_ns": config["initialization"].get("max_clock_header_age_ns"),
+            "reason": "native initializer has not run" if native_init else None}
         results = []
         vectors = []
         traces = []
@@ -1662,6 +1843,11 @@ def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool 
             if native:
                 result["state_trace_coverage"] = _check_trace_coverage(trace, stamps, contract)
             report["runs_passed"] = len(results)
+            if native_init:
+                report["gates"]["input_and_initialization_qualification"].update({
+                    "status": "PASS", "native_init": result.get("native_init_details"),
+                    "sensor_header_history": result.get("native_init_sensor_header_history"),
+                    "reason": None})
             trajectory_data.append((stamps, trajectory, trace_columns))
             trace_rows = len(stamps)
             traces.append({"path": str(trace), "sha256": sha256(trace), "rows": trace_rows,
@@ -1692,8 +1878,9 @@ def qualify(config_path: Path, output: Path, runs: int, *, preflight_only: bool 
                 "post_init_window_ns": audit["event_window_after_init_ns"],
                 "pre_init_counts": audit["pre_init_counts"],
                 "sensor_header_history": audit["sensor_header_history"],
-                "clock_payload_age_ns": prep_manifest["initialization_clock_age_ns"],
-                "production_clock_age_limit_ns": config["initialization"]["max_clock_header_age_ns"]},
+                "clock_source": audit.get("clock_source", "recorded_bag_topic"),
+                "clock_payload_age_ns": prep_manifest.get("initialization_clock_age_ns"),
+                "production_clock_age_limit_ns": config["initialization"].get("max_clock_header_age_ns")},
             "complete_short_window_replay": {
                 "status": "PASS" if len(results) == runs and all(
                     item["continuous_playback_complete"] for item in results) else "NOT_RUN",
