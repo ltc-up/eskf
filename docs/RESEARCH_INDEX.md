@@ -4,6 +4,38 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA13-B: backend decision and Loop44 evidence boundary (2026-12-17)
+
+FA13-B reused the complete FA12-R3 Map-B archive and the existing I5-Final
+Loop44 full-package telemetry. The external research volume is presently
+mounted read-only (`ntfs3,ro`), so no new replay or experiment artifact could
+be written; no remount was attempted. FA12-R3's DIAGNOSTIC_ONLY event trace
+does not preserve request-level NDT seed identity, complete scan-time prior /
+posterior, full frontier state revisions, or event H/P/S/K. Its native
+shadow trace implementation can preserve those fields, but they were not
+enabled in the archived run. Thus delayed-vs-time-sorted equivalence,
+IMU/Kistler causal contribution, and the 1°/0.5°/0.2°/0.1° yaw-R sweep are
+**NOT_RUN**, not inferred from the G/D budget.
+
+The existing Loop44 I5-Final run completed 917.804 s with 18,263 NDT outputs
+(19.90 Hz), 18,226 accepted / 37 rejected LiDAR updates, 275,129 IMU inputs,
+zero IMU input/queue drops, NDT quality 837 Good / 53 Poor, and no LOST state.
+IMU replay P95/max was 0.364/0.710 ms; queue wait P95/max 1.134/2.121 ms.
+This is useful legacy real-time/continuity evidence, not validation of the
+current research ESKF: it used the production I5 stack/configuration and has no
+independent absolute trajectory truth. The archive records the static fusion
+branch's +50 ms shift as a source-path issue, but does not establish that this
+branch was used in I5-Final. See [FA13 report](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md)
+and [Loop44 I5-Final report](/home/ltc/flyagle/data/rosbag/loop44/i5_final_cfg_917/REPORT.md).
+
+Decision: do not promote an ESKF backend parameter or propagation change from
+the current evidence. The only live-vehicle candidate is a research-only
+shadow comparison after the experiment volume is writable and a qualified
+current-ESKF real-input runtime contract exists. The immediate precision
+priority remains distinguishing Map-B/NDT bend residuals from scan-time ESKF
+response with one complete native diagnostic record; no production change is
+authorized by these results.
+
 ## Phase FA13-A2: corrected Map-B time and error audit (2026-12-17)
 
 FA13-A2 independently rechecks FA13-A against the archived FA12-R3 traces and

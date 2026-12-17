@@ -158,3 +158,52 @@ Map-B yaw RMSE 差异修正为 0.0504°，不再用错时 Seed 误差解释；�
 FA13-B 最小补充应只选 Map-B 覆盖 segment 241/242 及 222/223 的闭环窗口，并在请求端记录：Scan Header/序号、精确 seed message Header/pose/收取与选择时间、NDT 实际初值和 map epoch、prior/posterior 完整 SE(3)、对应物理 Header、update 接受原因和实际创新/H/R/S/K/P/注入、frontier revision id 与 before/after 全状态、介入期间 IMU/Kistler event id 和状态快照。高频状态需要带可比较版本号；不需重复记录每帧控制台输出。启动前须复用当前 runner `--preflight-only`，明确该单次诊断不算性能验收。若要估计运行间精度波动，再另行预注册 `PERFORMANCE_VALIDATION`，每臂至少三次运行。
 
 A2 可复算 CSV/JSON 与图表已在 `/tmp/fa13-mapb-a2` 生成；实验卷 `/media/ltc/新加卷` 仍为只读 NTFS，因此外置实验目录无法写入。本轮没有重挂载、启动回放、复制大文件或改生产算法。回归测试位于 `research/adaptive_ndt_20261210/fa13/tests/test_audit_mapb_residuals.py`。
+
+## FA13-B：仿真后端决策与 Loop44 既有包验证
+
+### 执行状态与仿真决策
+
+本轮复核仓库时 HEAD 为 `a900b10`、分支为 `codex/fa8-spatial-bias-limit`，工作树干净。统一实验卷 `/media/ltc/新加卷` 当前仍以 `ntfs3,ro` 挂载，剩余空间约 114 GB。统一 build 入口也位于该只读卷。按 `AGENTS.md` 未重挂载、未把回放产物写到系统盘，因此本轮**没有启动 SIM-1 回放**。
+
+已有 Map-B 归档可以回答精度基线和 A2 评价修正，但不足以执行本轮三个机制对照：
+
+| 计划对照 | 归档缺失的关键输入/状态 | 状态 | 决策含义 |
+|---|---|---|---|
+| DelayedReplay 到达顺序 vs 物理时间排序 | 无可恢复的同一输入事件集合、完整初始 P/状态版本及逐事件历史快照；`revised_decisions` 为空不等于无历史修订 | NOT_RUN | 不能确认或排除实现偏差；现有 G/D 不是 replay 对照 |
+| IMU / Kistler / Wheel / LiDAR 贡献及 0.1–2 s 分支 | event trace 仅保留有限位置、速度增量及观测摘要；不含完整逐事件姿态、bias、P 和可重放输入载荷 | NOT_RUN | D 的增长不能归为传播、Kistler 或 LiDAR 任一项；FA8-R/NM7/NM8 旧结果仍有控制臂/持续性限制 |
+| Yaw R = 1°/0.5°/0.2°/0.1°冻结观测对照 | 无逐帧冻结 NDT 全姿态及同一原生事件历史的离线 replay 接口；R3 没有 scan-time prior/posterior 和全量状态输出 | NOT_RUN | 不晋级固定航向 R 候选，也不修改生产默认值 |
+
+源码审计确认当前 ESKF 已有 `research.native_shadow_seed_trace_path` 和 `research.shadow_event_trace_*`。shadow event writer 可以记录两臂的接受决策、innovation、H/R/S/K、P 前后及完整状态；它必须在一个新合格运行中启用。R3 的 `export_lidar_matrices=true` 不能替代该 trace：归档主 event_trace 没有持久化矩阵。NDT 的 seed 选择发生在消费端缓存最近消息（允许前后邻近）并直接形成初值；旧归档没有消费端请求 ID/所选 Header，seed_trace 不足以代替。
+
+据此，本轮仿真结论是**证据不足以改变算法优先级**，而不是证明延迟重传播、IMU/Kistler 或姿态响应没有问题。A2 的 667/798 次 G 改善与 687/797 次 D 增长只描述事件前后平方误差方向，不足以作三个对照的替代。没有观察到可据此归因的生产滤波缺陷；也没有有效的航向 R 收益或副作用数字。按当前证据，不应在仿真侧继续盲目调参；恢复可写实验卷后，最小有决策价值的完整记录应一次同时启用 native shadow 全事件状态矩阵、实际 NDT consumed-seed 元数据及低开销高频状态，随后离线冻结事件做 replay-order、sensor contribution 和 yaw-R 分支。
+
+### Loop44：复用全包工程稳定性结果
+
+主动复核了本机已有 Loop44 `i5_final_cfg_917` 全包报告、结构化汇总和压缩遥测；没有重新播放 70.8 GB 原始 bag。其记录显示：
+
+| 项目 | 已有全包证据 | 适用边界 |
+|---|---:|---|
+| 连续包时长 | 917.804 s | 从包起点连续播放 |
+| IMU 输入 | 275,129 条，接收=处理 | 输入丢弃、队列丢弃、pending retry、时间回退均为 0 |
+| LiDAR/NDT 输出 | 18,263，约 19.90 Hz | 20 Hz 输入链路的历史工程运行记录 |
+| LiDAR 融合 | 接受 18,226、拒绝 37；延迟 0 | 35 次门控拒绝集中在约 230–242 s，之后恢复；2 次为启动期历史不足 |
+| IMU replay 耗时 | P50/P95/max 0.226/0.364/0.710 ms | 是 ESKF 的 Replay 指标，不含 NDT、Deskew 或完整端到端延迟 |
+| 队列等待 | P50/P95/max 1.046/1.134/2.121 ms | 未见队列积压趋势；不是全链路延迟 |
+| 状态/质量 | 全包只见 UNINITIALIZED→TRACKING；NDT Good 837、Poor 53、Bad/Failed 0 | 生产 I5 工程健康检查，不是当前研究 ESKF 精度验收 |
+
+这份 Loop44 运行使用生产 I5 配置和二进制，报告中的地图 hash 为 `8561cd22…7ad52a`，Deskew 使用 `lidar_deskew_i4`、point time 为 `timestamp`；它不是本仓库研究 overlay 的当前 ESKF 运行，也没有可信独立绝对轨迹真值。NDT 与最近 ESKF 的差异属于一致性量，不是真值误差。实车 fusion v1 静态分支 `+50 ms` Header 偏移已在 FA12-R2 被源码审计，但 I5-Final 实际链使用 Deskew i4；现有 I5 记录不证明该 v1 静态分支被加载或触发。故这一条在 Loop44 的状态为**未确认触发**，不能声称现有实车包已验证或复现。
+
+该复用结果支持旧生产链路在 Loop44 的全包连续性和实时余量，不支持当前研究 ESKF 对生产 EKF 的替代判断。当前研究 ESKF 的 Loop44 全闭环/影子验证仍为 **NOT_RUN**。没有为新研究 ESKF 选择可运行实车配置：唯一现存完整包路径 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3` 不在统一外置数据根；源于旧 `auto-eagle` 工作区的配置、Deskew、NDT、融合二进制及 TF/外参资格也不能移植为当前研究 overlay 证据。实车不应沿用 SIM-1 参数、TF 或外参。独立地图真值、当前 ESKF 的实车初始化/激活、消费端种子、全链路 20 Hz 端到端尾延迟和异常恢复，仍缺合格证据。
+
+### FA13-B 决策表
+
+| 决策项 | 本轮结论 |
+|---|---|
+| 延迟重传播实现缺陷 | 未验证；现有归档不足以做同流双排序比对 |
+| IMU/Kistler 异常误差增长 | 未验证；D 混合多类事件，旧消融存在控制限制 |
+| 航向观测权重收益 | 未测试；没有固定观测同流 B0–B3 结果 |
+| 前端还是后端优先 | Map-B Match 仍有路线相关共同误差，但因果占比不能分离；没有证据支持改后端参数。暂缓生产改动，优先补齐闭环事件证据与实车当前 ESKF 影子资格 |
+| 进入真实车辆影子运行 | **当前不具备**：只有旧生产链的 I5 工程记录，当前研究 overlay 的实车包身份、配置/runtime contract 和影子输出资格未通过验证 |
+| 替代生产 EKF | 仍缺当前 ESKF 实车完整闭环、独立真值误差、异常/恢复、长尾实时性、运行间波动及与生产链同输入配对比较 |
+
+本轮完成了离线归档和源码能力审计及 Loop44 既有遥测复核；仿真三个对照和当前研究 ESKF 实车运行均未运行，首要阻塞是统一实验卷只读，其次是现存事件/实车运行资格证据不完整。没有修改滤波器生产参数、地图、外参或输入包，也没有改动 runner。无需为文档结论新增测试。外置目录恢复可写且完成当前研究 overlay 的实车 runtime contract 后，才有资格开展一次完整 DIAGNOSTIC；不能把本次已有生产 I5 结果充作该次运行。
