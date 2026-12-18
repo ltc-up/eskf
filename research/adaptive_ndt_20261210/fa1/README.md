@@ -3,7 +3,7 @@
 Research-only audits for NDT/GICP/VGICP and continuous distance-field front ends. This branch does not modify production registration or ESKF observation models.
 
 Large inputs, results, and caches are archived under:
-`/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/`.
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/`.
 
 ## Reproduction
 

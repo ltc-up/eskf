@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT=/home/ltc/flyagle/eskf_localizer
-ARCHIVE=/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05
+ARCHIVE=/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05
 SOURCE=/home/ltc/flyagle/analyzer/lidar_ndt/audits/native_covariance_20261024/frozen
 MANIFEST=$SOURCE/manifest.json
 GROUP=${1:?G0/G1/G2}

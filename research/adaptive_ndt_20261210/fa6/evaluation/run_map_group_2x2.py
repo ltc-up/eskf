@@ -11,7 +11,7 @@ from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels im
 from research.adaptive_ndt_20261210.fa4.evaluation.map_density_ablation import read_raw_roi
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
-FA3=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json');FA5=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json');RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd');MAN=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/manifest.json');OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
+FA3=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json');FA5=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json');RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd');MAN=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/manifest.json');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def main():
  expected=json.load(open(MAN))['hashes'][str(RAW)];actual=sha(RAW)

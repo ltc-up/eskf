@@ -1,6 +1,6 @@
 # SIM-6A：异常观测条件下的定位鲁棒性基线
 
-本轮以提交 `273768a` 的 ESKF + NDT-OMP 配置为基线，未修改默认滤波门限、速度仲裁、LiDAR Yaw 权重或运动学约束。实验数据和回放输出位于 `/media/ltc/新加卷/autoeagle/SIM-6A/`。
+本轮以提交 `273768a` 的 ESKF + NDT-OMP 配置为基线，未修改默认滤波门限、速度仲裁、LiDAR Yaw 权重或运动学约束。实验数据和回放输出位于 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-6A/`。
 
 ## 实验方法与边界
 

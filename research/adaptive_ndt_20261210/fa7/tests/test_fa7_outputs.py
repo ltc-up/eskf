@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-ARCH = Path('/media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15')
+ARCH = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15')
 
 
 def csvrows(path):

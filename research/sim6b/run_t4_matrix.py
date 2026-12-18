@@ -13,8 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SIM6B = Path('/media/ltc/新加卷/autoeagle/SIM-6B')
-SRC = Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
+SIM6B = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-6B')
+SRC = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
 OVERLAY = SIM6B / 'install/eskf_localizer'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_t1_matrix import CASES

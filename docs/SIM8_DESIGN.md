@@ -51,7 +51,7 @@
 
 ### 2.1 数据窗口
 
-正常设计窗口：SIM-1 固定输出 `output_0.mcap` 的 bag 相对 [20,200] s，n=1748 个 NDT 帧；Bosch IMU、Kistler、Wheel 同步。统计文件：`/media/ltc/新加卷/autoeagle/SIM-8/scores/normal_quality_motion_design_window.json`。实车只读锚点：`/media/ltc/T7/loop7_loc`、`loop8_loc`。
+正常设计窗口：SIM-1 固定输出 `output_0.mcap` 的 bag 相对 [20,200] s，n=1748 个 NDT 帧；Bosch IMU、Kistler、Wheel 同步。统计文件：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/scores/normal_quality_motion_design_window.json`。实车只读锚点：`/media/ltc/T7/loop7_loc`、`loop8_loc`。
 
 ### 2.2 注册内部质量：单标量、弱判别、只作诊断
 

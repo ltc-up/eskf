@@ -1,6 +1,6 @@
 # FA5 continuous geometry research
 
-Independent research branch `codex/fa5-continuous-geometric-field`, based on FA4 commit `5be5127d82fee313a5043251630683490ef4ed34`. Production code and maps are read-only. Large results are stored under `/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/`.
+Independent research branch `codex/fa5-continuous-geometric-field`, based on FA4 commit `5be5127d82fee313a5043251630683490ef4ed34`. Production code and maps are read-only. Large results are stored under `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/`.
 
 The external `plan.md` and `candidate_math.md` are frozen pre-result copies. `candidate_math_final.md` records the later G3S semantic correction separately. `gate_results.json` and `REPORT.md` are generated from the actual structured results by `evaluation/finalize_fa5.py`.
 

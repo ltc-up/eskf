@@ -331,7 +331,7 @@ handoff under TRACKING, and the full Loop44 regression were not run after that
 gate failed. Current release deployment remains NO-GO pending resolution of the
 NDT target-size failure and successful closed-loop revalidation. Raw logs and
 the phase results are archived on the added volume under
-`/media/ltc/新加卷/autoeagle/phase_i1_eskf/acceptance_2026-11-28/`.
+`/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i1_eskf/acceptance_2026-11-28/`.
 
 A Release build and the current Core/Adapter/StateMachine/VelocityInputManager
 tests pass. This result covers module behavior; it does not certify a new full

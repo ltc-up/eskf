@@ -14,10 +14,10 @@ from research.adaptive_ndt_20261210.fa4.evaluation.map_density_ablation import r
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json')
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native')
 RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/map_expression_diagnostic.json')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/map_expression_diagnostic.json')
 KEEP={('E1',475),('T8',1011)}
 
 def main():

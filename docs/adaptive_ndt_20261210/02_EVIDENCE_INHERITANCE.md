@@ -21,7 +21,7 @@
 | 原GICP错误Seed退出 | [G1-R](</home/ltc/flyagle/ieskf_history/ieskf-gicp15d/experiments/phase_gicp15d_pipeline/g1_recovery/G1_RECOVERY_CONCLUSION.md>)；C4_22真实历史Seed代理偏离.331m vs历史CUDA2.908m；重建target差1点、无GT；负向扰动仍可进更强inlier错误盆地 | V单帧代理退出；I连续错误Seed/绝对恢复；不宣传GICP普遍更鲁棒 |
 | 旧G2闭环回放器 | [G2 summary](</home/ltc/flyagle/ieskf_history/ieskf-gicp15d/experiments/phase_gicp15d_pipeline/g2_closed_loop/G2_EXECUTIVE_SUMMARY.md>)；1468帧反馈成立，但实测latency决定推进时刻，两次相同二进制后验max差.53m | V工程反馈，I精度；不复用其“20Hz足够”总判断，端到端max206.72ms |
 | FAR工程框架审查 | [Phase AK](</home/ltc/flyagle/ieskf_history/ieskf/experiments/phase_ak_fusion_architecture/FINAL_CONCLUSION.md>)、[G2 FAR工程审计](</home/ltc/flyagle/ieskf_history/ieskf-gicp15d/experiments/phase_gicp15d_pipeline/g2_closed_loop/G2_FARLIO_ENGINEERING_AUDIT.md>) | V源码/合成契约；源健康、延迟、地图切换可借鉴；不是A2RL自适应阈值收益实验 |
-| Phase BG native FAR实车 | [连续比较](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../phase_bg_far_lio/c1/continuous_analysis/comparison.json>)与verification；原生FAR返回4209个LiDAR结果、发布4216个cloud Header，含1个未收敛与7个缺输出Header；normal8/right3 common grid129/89，0/75/150ms仅工程参考；callback P99/max23.00/144.78ms | V真实pipeline/时序与有界参考，I绝对精度和adaptive单项收益；不把0 covariance计时解释为无uncertainty代价或20Hz签核 |
+| Phase BG native FAR实车 | [连续比较](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../phase_bg_far_lio/c1/continuous_analysis/comparison.json>)与verification；原生FAR返回4209个LiDAR结果、发布4216个cloud Header，含1个未收敛与7个缺输出Header；normal8/right3 common grid129/89，0/75/150ms仅工程参考；callback P99/max23.00/144.78ms | V真实pipeline/时序与有界参考，I绝对精度和adaptive单项收益；不把0 covariance计时解释为无uncertainty代价或20Hz签核 |
 | I7 FAR融合框架 | [I7-I](</home/ltc/flyagle/eskf_localizer/research/i6_9c_loop10/i7i_far_lio/REPORT.md>)；选定ESKF IMU/速度trace缺完整NDT covariance；重复periodic submission计数不是融合量 | V接口发现，I完整原生FAR因果比较；不拿早期trace代替SIM2 |
 | I10-P2 G0/G1/G2 | [FIRST_LAP_RESULTS](</home/ltc/flyagle/eskf_localizer/research/i10p2/FIRST_LAP_RESULTS.md>)；G0/G2完成，G1静止后分支/姿态重力耦合发散；G2多1014 invalid，max速度19.86m/s | F G1候选，V运行/机制，I高速>25m/s及绝对精度；G2调用固定阈值registration，不验证adaptive handler |
 | I10-P3 G2 88帧 | [G2_CONVERGENCE](</home/ltc/flyagle/eskf_localizer/docs/i10p3/G2_CONVERGENCE.md>)；899相同scan，88个G2 MAX_ITER，全部G0收敛、78个G1收敛，correspondence_ratio=1 | V求解限制，I慢收敛/振荡具体原因；更多对应不等于可靠匹配 |
@@ -34,8 +34,8 @@
 | SIM-7 | [SIM7](</home/ltc/flyagle/eskf_localizer/docs/SIM7_RESULTS.md>)；固定观测质量拒绝与真实Seed闭环明确区分 | V机制；I用拒绝注入替代map1013故障 |
 | SIM-8 | [SIM8](</home/ltc/flyagle/eskf_localizer/docs/SIM8_RESULTS.md>)；C1部分抑制有效，但抑制延迟/误拒验收不通过；C2所有闭环未激活 | F整体默认方案；I C2修正能力，不把未触发当成功 |
 | SIM-8B | [RESULTS](</home/ltc/flyagle/eskf_localizer/docs/SIM8B_RESULTS.md>)、[DESIGN](</home/ltc/flyagle/eskf_localizer/docs/SIM8B_DESIGN.md>)；Oracle受控长拒绝RMSE11.318 vs接纳.353m；无扰动短拒绝baseR恢复；+.5m后稳定收敛约4.2–4.5s | V Oracle与baseR；F anchor，禁止重启C1/C2/P/R补参数 |
-| SIM8B正/负例与Loop44 | [结构化R4评分](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../SIM-8B/oracle/anchor_m2/score_r4_positive_negative.json>)；80+80两臂都78span未知+2coverage未知、0准入；Loop44 Kistler/Bosch仅1准入、无GT | F可辨识/可达性验收；Loop44仅V逻辑可达，不是正确性证据 |
-| 正常SIM-0 managed机会 | [本轮只读统计](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/sim0_managed_opportunity.json>)；4597帧全部F≤1.0482，跨4/10为0 | V此输入无需门控A/B；不冒称完整SIM8B普通路径回归完成 |
+| SIM8B正/负例与Loop44 | [结构化R4评分](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../SIM-8B/oracle/anchor_m2/score_r4_positive_negative.json>)；80+80两臂都78span未知+2coverage未知、0准入；Loop44 Kistler/Bosch仅1准入、无GT | F可辨识/可达性验收；Loop44仅V逻辑可达，不是正确性证据 |
+| 正常SIM-0 managed机会 | [本轮只读统计](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/sim0_managed_opportunity.json>)；4597帧全部F≤1.0482，跨4/10为0 | V此输入无需门控A/B；不冒称完整SIM8B普通路径回归完成 |
 | KISS adaptive→NDT、LIO-EKF关联不确定性、MAD结构选择 | 当前检索到源码/历史报告，无上述单项NDT干预+GT固定输入收益实验 | U机制级迁移；可以提出最小候选，不预认有效 |
 
 ## 2. 三个“G2”不能混用

@@ -4,7 +4,7 @@ import numpy as np,rosbag2_py
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation
-B=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+B=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
 topics={'/flyeagle/ground_truth':'geometry_msgs/msg/PoseStamped','/sensor/kistler/measurement':'eav25_bsu_msgs/msg/Kistler','/vehicle/eav26_bsu/wheels_speed':'eav26_bsu_msgs/msg/WheelSpeed','/vehicle/eav26_bsu/psa_status':'eav26_bsu_msgs/msg/PsaStatus','/sensor/bosch/imu':'sensor_msgs/msg/Imu'}
 r=rosbag2_py.SequentialReader();r.open(rosbag2_py.StorageOptions(uri=str(B),storage_id='mcap'),rosbag2_py.ConverterOptions('',''));r.set_filter(rosbag2_py.StorageFilter(topics=list(topics)));d={k:[] for k in topics}
 def ts(h):return h.stamp.sec+h.stamp.nanosec*1e-9

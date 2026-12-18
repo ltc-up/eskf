@@ -170,7 +170,7 @@ scan or evidence on a real map.
 
 The same test script writes structured results with `--output PATH`.
 The archived result is
-`/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/synthetic_h1_matrix.json`.
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/synthetic_h1_matrix.json`.
 The new cases do not alter the preregistered `R=1.5 m`, `sigma` floor,
 DIRECT7 semantics, real inputs, or gates. The earlier `R=0.3 m` compact
 construction remains a mathematical finite-support counterexample, not a

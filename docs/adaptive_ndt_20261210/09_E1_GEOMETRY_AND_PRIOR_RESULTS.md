@@ -6,7 +6,7 @@
 
 B 的同状态 P 在 69/69 帧可从实际发布且前端首次消费的 Seed 唯一配对，点空间尺度及交叉项可量化；其中 **37/69 帧状态 Header 晚于 scan Header**，故不能把该 P 统称严格 scan-time causal prior。3σ 搜索 shadow 展示 DIRECT7 之外确有候选支持，但该支持不能证明对应正确；**B-only 在线配准精度证据不足**，没有用 posterior P 或 GT 决定线上候选。
 
-证据根目录：[E1 外置结果](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10>)；主要结构化文件为 `analysis/geometry_cells.csv`、`geometry_summary.json`、`gt_pairs.csv`、`c_only_align.csv`、`c_only_path.csv`、`c_only_gt.json`、`b_prior_join.json`。源码工具位于 [research/adaptive_ndt_20261210](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210>)，研究构建和输入 PCD 均在上述外置卷。生产源码、默认配置、原始 bag 未修改。
+证据根目录：[E1 外置结果](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10>)；主要结构化文件为 `analysis/geometry_cells.csv`、`geometry_summary.json`、`gt_pairs.csv`、`c_only_align.csv`、`c_only_path.csv`、`c_only_gt.json`、`b_prior_join.json`。源码工具位于 [research/adaptive_ndt_20261210](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210>)，研究构建和输入 PCD 均在上述外置卷。生产源码、默认配置、原始 bag 未修改。
 
 ## 资格、GT 与时间契约
 

@@ -20,7 +20,7 @@ G = np.array([0.0, 0.0, -9.80665])
 # [1.465, 0.172, 0.0403, 0.0, 0.0, 1.0, 0.0] -> q=(0,0,1,0) = 180 deg about z,
 # so Bosch accel/gyro reach the ESKF body frame as (-x,-y,z).
 R_IMU_BOSCH = np.diag([-1.0, -1.0, 1.0])
-SOURCE = Path('/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05/replays')
+SOURCE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05/replays')
 RUNS = {'G0': 'G0_first_lap_live_20261205',
         'G1': 'G1_small_gicp_omp4_first_lap_live_20261205'}
 SNAP = [270, 275, 280, 285, 289, 295, 300, 310, 400, 410, 413, 415, 416, 418, 420, 426, 435, 445, 450, 455, 460, 470]
@@ -317,7 +317,7 @@ def main():
         result['wheel_windows'][f'{lo}-{hi}'] = event_window(
             [r for r in events if r['source'] == 'WHEEL'], lo, hi)
     result['lidar_timeline'] = lidar_timeline(lidar, 280, 470)
-    b1 = Path('/media/ltc/新加卷/autoeagle/phase_i10p3_state_information_2026-12-05/analysis/'
+    b1 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p3_state_information_2026-12-05/analysis/'
               'R-G1_B1_attitude_only/odom.csv')
     if b1.is_file():
         result['b1_closure'] = b1_closure(b1)

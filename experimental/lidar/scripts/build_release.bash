@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # This script builds and runs synthetic unit tests only. It never reads a bag/PCD or launches ROS nodes.
 set -euo pipefail
-I10_ARCHIVE=${I10_ARCHIVE:-/media/ltc/新加卷/autoeagle/phase_i10p1_gicp_residual_2026-12-05}
+I10_ARCHIVE=${I10_ARCHIVE:-/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p1_gicp_residual_2026-12-05}
 I10_SOURCE=${I10_SOURCE:-/home/ltc/flyagle/eskf_localizer}
 I10_LINK=${I10_LINK:-/tmp/i10p1_archive}
 if [[ -e "$I10_LINK" || -L "$I10_LINK" ]]; then

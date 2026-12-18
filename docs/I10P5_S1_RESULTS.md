@@ -3,7 +3,7 @@
 日期：2026-12-07
 代码起点：`5b5a8c1`，分支 `codex/i10p3-state-information`。
 基线：P5 H1 = CUDA-NDT + `calibrated_fixed` 15D ESKF，位置方差 XYZ=0.25 m²、姿态标准差=1°、hard gate。生产 EKF 仅为工程轨迹参照。
-实验归档：`/media/ltc/新加卷/autoeagle/phase_i10p5_s1_seed_observability_2026-12-07/`。
+实验归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_seed_observability_2026-12-07/`。
 地图：P5 使用的 `map_1224.pcd`，SHA-256 `976af9e2ffc3ba28fa6741e56b93d209988952b64674c7572a22caa8714d4828`。
 
 ## 结论摘要

@@ -9,8 +9,8 @@ from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa7.evaluation.same_pose_objective_analysis import NDTField,UDFField,g1_eval,profile_with_nuisance
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15';E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
-CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv';PRIOR=ARCH/'prior_reconstruction.json';UDFJ=BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json';FA6=BASE/'phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json';NMAN=ARCH/'native_exports/manifest.json'
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15';E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
+CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv';PRIOR=ARCH/'prior_reconstruction.json';UDFJ=BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json';FA6=BASE/'eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json';NMAN=ARCH/'native_exports/manifest.json'
 def rows(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))
 def sha(p):import hashlib;return hashlib.sha256(Path(p).read_bytes()).hexdigest()

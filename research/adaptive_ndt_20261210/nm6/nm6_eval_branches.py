@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 sys.path.insert(0,'/home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210')
 import e1_geometry
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11/eskf_branches');BASE=Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11/eskf_branches');BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2')
 LEVER=np.array([1.465,-.172,.353]);H=(.1,.5,1.,2.,5.,10.)
 def read(p):return list(csv.DictReader(open(p)))
 def wrap(x):return (x+np.pi)%(2*np.pi)-np.pi

@@ -4,7 +4,7 @@
 
 This is an isolated offline experiment. Production mode A, NDT Seed, Deskew, Observer and ROS routing were not changed. No ROS node, bag playback or NDT loop was started. The source is the I7-G full causal trace and its full 15D seed on the new volume; no bag or map was copied.
 
-- Source trace: `/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv`
+- Source trace: `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv`
 - Seed stamp: `1792252428095245774 ns`
 - Windows relative to the seed: `836–870`, `888–910`, `921.214946–941.214946`, `974–1000`, `1025–1075`, `1121.214946–1141.214946 s`
 - Converter: the existing three-state `[v,a,j]` filter, Header-time prediction, and prediction at each recorded IMU Header. ESKF vx/vy arbitration remains in force; Kistler vy is preserved; no Wheel semantics are changed.
@@ -67,4 +67,4 @@ ctest --test-dir /tmp/i8b2_build/eskf_localizer --output-on-failure
 ```
 
 The derived CSV/JSON artifacts and exact replay commands are archived at:
-`/media/ltc/新加卷/autoeagle/phase_i8b2_kistler_ablation_2026-12-01/`.
+`/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8b2_kistler_ablation_2026-12-01/`.

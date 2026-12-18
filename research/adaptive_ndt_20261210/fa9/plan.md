@@ -20,7 +20,7 @@ Date: 2026-12-16. Branch: `codex/fa8-spatial-bias-limit`; starting revision: `38
 
 ## Outputs
 
-External archive: `/media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/`. Store input manifest, map source/audit, shadow timebase audit, Map-B builder, PCDs, alignments, plots, gate JSON, report, negative results, and SHA256 list. Keep reusable scripts and concise results in this repository.
+External archive: `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa9_map_consistency_2026-12-16/`. Store input manifest, map source/audit, shadow timebase audit, Map-B builder, PCDs, alignments, plots, gate JSON, report, negative results, and SHA256 list. Keep reusable scripts and concise results in this repository.
 
 ## Execution amendment (recorded before interpreting corrected map results)
 

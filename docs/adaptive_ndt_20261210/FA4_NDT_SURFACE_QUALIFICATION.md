@@ -2,7 +2,7 @@
 
 FA4 在独立分支 `codex/fa4-ndt-surface-qualification`、FA3 提交 `c7179bc` 上继续研究。生产源码、默认参数、原始 bag、地图文件和 ESKF 观测模型均未修改。完整计划、逐帧结果、优化轨迹、GT 配对诊断及散列归档位于：
 
-[`phase_fa4_ndt_surface_2026-12-14`](</media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/REPORT.md>)。
+[`phase_fa4_ndt_surface_2026-12-14`](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14/REPORT.md>)。
 
 ## 结论
 

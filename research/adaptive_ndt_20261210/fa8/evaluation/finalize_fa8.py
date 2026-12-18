@@ -4,9 +4,9 @@ import csv, json, math, hashlib, subprocess
 from pathlib import Path
 import numpy as np
 
-ROOT=Path('/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16')
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16')
 REPO=Path(__file__).resolve().parents[4]
-SRC=Path('/media/ltc/新加卷/autoeagle/phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv')
+SRC=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv')
 INDEX=ROOT/'motion_vs_spatial_analysis/estimated_pose_route_index.csv'
 LAP=2965.9041534156104
 
@@ -88,7 +88,7 @@ def main():
              'qualification':'GT-supervised same-route prediction; not an online correction or map-causal result'})
     write(ROOT/'cross_lap_prediction_skill.csv',summ)
     # Motion ablation is not inferred from NM8 gain-row ablations.
-    q=json.loads((Path('/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/native_shadow_qualification.json')).read_text())
+    q=json.loads((Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/native_shadow_qualification.json')).read_text())
     shadow_q=json.loads((ROOT/'motion_ablation'/'shadow_states.csv.qualification.json').read_text())
     modes=[]
     for name,desc in [('M-C','native IMU + Kistler vx/vy control'),('M-D','remove only Kistler vy measurement; retain vx'),('M-E','IMU-only, no Kistler velocity update')]:
@@ -181,7 +181,7 @@ def main():
     try:commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip()
     except Exception:commit='unknown'
     manifest={'phase':'FA8','created_utc':'2026-12-16','research_base_commit':'ab79213','research_branch':'codex/fa8-spatial-bias-limit',
-      'source_commit_at_finalize':commit,'analysis_inputs':{'scored_sim1_csv':str(SRC),'historical_pair_csv':str(BASE/'phase_fa7r_motion_udf_2026-12-15/lap_phase_repeatability.csv'),
+      'source_commit_at_finalize':commit,'analysis_inputs':{'scored_sim1_csv':str(SRC),'historical_pair_csv':str(SRC.with_name('lap_phase_repeatability.csv')),
         'prior_mcap_audit':str(ROOT/'prior_event_mcap_audit.csv'),'native_sensor_bag_manifest':str(ROOT/'motion_ablation/native_synced_inputs_manifest.json')},
       'files_excluding_build_install_and_manifest':files,'motion_ablation_status':json.loads((ROOT/'motion_ablation/qualification.json').read_text())['status']}
     (ROOT/'manifest.json').write_text(json.dumps(manifest,indent=2,allow_nan=False)+'\n')

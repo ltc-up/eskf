@@ -12,8 +12,8 @@ from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import bui
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose,scale_and_bounds
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 
-FA5=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results')
-FA2=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native')
+FA5=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results')
+FA2=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native')
 
 def describe(H,R):
     H=.5*(H+H.T)

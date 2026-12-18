@@ -3,7 +3,7 @@
 日期：2026-12-06  
 代码基线：I10-P4 `dc22c1a`，分支 `codex/i10p3-state-information`。  
 主候选：H1 = CUDA-NDT + `calibrated_fixed` 15D ESKF，XYZ 方差均为 0.25 m²、姿态标准差均为 1°，hard gate；GNSS 不在线融合。  
-归档：`/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/`。
+归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_high_speed_recovery_2026-12-06/`。
 
 ## 阶段结论
 

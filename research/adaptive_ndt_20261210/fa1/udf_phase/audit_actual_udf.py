@@ -7,9 +7,9 @@ import csv, hashlib, importlib.util, json, sys
 from pathlib import Path
 import numpy as np
 
-REFERENCE_IMPL = Path("/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_t8_udf_u1_2026-12-11/udf/udf_field_impl.py")
+REFERENCE_IMPL = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_t8_udf_u1_2026-12-11/udf/udf_field_impl.py")
 IMPL = Path(__file__).resolve().parents[1] / "historical_audit/udf_field_impl_snapshot.py"
-OUT = Path("/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results")
+OUT = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results")
 sys.path.insert(0, str(IMPL.parent))
 import udf_field_impl_snapshot as impl
 

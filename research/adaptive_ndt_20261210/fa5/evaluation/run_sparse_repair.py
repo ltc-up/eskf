@@ -13,9 +13,9 @@ from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels im
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json')
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results')
 def main():
     rows=[]
     # Reproduce the historical FA5 arm; the corrected G3S is not a FA5 result.

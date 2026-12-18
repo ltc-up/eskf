@@ -4,9 +4,9 @@ import argparse, csv, hashlib, json, subprocess, time
 from pathlib import Path
 
 ROOT = Path('/media/ltc/新加卷/autoeagle')
-CAP = ROOT/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
-BINARY = ROOT/'phase_fa2_ndt_surface_2026-12-12/build/native_ndt_probe'
-OUT = ROOT/'phase_fa6r_frontend_audit_2026-12-15/results/native_ndt_replay.json'
+CAP = ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
+BINARY = ROOT/'eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/build/native_ndt_probe'
+OUT = ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/results/native_ndt_replay.json'
 
 def sha(path):
     h=hashlib.sha256()

@@ -12,9 +12,9 @@ import rosbag2_py
 from rclpy.serialization import deserialize_message, serialize_message
 from rosidl_runtime_py.utilities import get_message
 
-RAW=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag/rosbag_0.mcap')
-OUTRUN=Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output/output_0.mcap')
-DEST=Path('/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/motion_ablation/native_synced_inputs_fresh_start')
+RAW=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag/rosbag_0.mcap')
+OUTRUN=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output/output_0.mcap')
+DEST=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16/motion_ablation/native_synced_inputs_fresh_start')
 RAW_TOPICS=['/clock','/sensor/bosch/imu','/sensor/kistler/measurement','/sensor/kistler/status','/vehicle/eav26_bsu/wheels_speed']
 OUT_TOPICS=['/initialpose3d','/localization/lidar_match']
 def main():

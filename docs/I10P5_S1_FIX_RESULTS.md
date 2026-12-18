@@ -3,8 +3,8 @@
 日期：2026-12-07
 代码起点：`df608fde2e6f336464cf137f177822bfd7e4cddd`，分支 `codex/i10p3-state-information`。
 基线：P5 H1，CUDA-NDT + `calibrated_fixed` 15D ESKF；未修改滤波参数、NDT 优化参数或默认定位行为。
-补充归档：`/media/ltc/新加卷/autoeagle/phase_i10p5_s1_fix_2026-12-07/`。
-引用 S1/P5 归档：`/media/ltc/新加卷/autoeagle/phase_i10p5_s1_seed_observability_2026-12-07/`、`/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/`。
+补充归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_fix_2026-12-07/`。
+引用 S1/P5 归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_seed_observability_2026-12-07/`、`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_high_speed_recovery_2026-12-06/`。
 
 ## 结论
 
@@ -74,7 +74,7 @@ P5 生产参考配对只是在有限前缀内提供位置/切向。低 NIS、小
 
 ## P2 ROS 固定输入路径补测（2026-12-07）
 
-本补测沿用检查点 `33ff264`，不再调用 standalone matcher。使用 I10-P2 的 `lidar_ndt_only.launch.py` ROS 组件和 `publish_frozen_scans.py` 固定输入发布器，开启原子 `/localization/lidar_match` 并按扫描 Header ACK；实际加载 `/media/ltc/新加卷/autoeagle/phase_i10p5_s1_fix_2026-12-07/install/frontend_gicp/lib/liblidar_ndt.so`。P2、P5 和归档 G0 配置 SHA-256 一致：`5279b946d0a763191731fb1f46a88363cee92ce98f39a990a15e965e4f920a65`。地图仍为 `map_1224.pcd`，SHA-256 `976af9e2ffc3ba28fa6741e56b93d209988952b64674c7572a22caa8714d4828`。
+本补测沿用检查点 `33ff264`，不再调用 standalone matcher。使用 I10-P2 的 `lidar_ndt_only.launch.py` ROS 组件和 `publish_frozen_scans.py` 固定输入发布器，开启原子 `/localization/lidar_match` 并按扫描 Header ACK；实际加载 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_fix_2026-12-07/install/frontend_gicp/lib/liblidar_ndt.so`。P2、P5 和归档 G0 配置 SHA-256 一致：`5279b946d0a763191731fb1f46a88363cee92ce98f39a990a15e965e4f920a65`。地图仍为 `map_1224.pcd`，SHA-256 `976af9e2ffc3ba28fa6741e56b93d209988952b64674c7572a22caa8714d4828`。
 
 为保持 P5 活动区固定，每个样本先用 P5 记录的 `map_header_ns` 和 ROI 中心 pose 初始化同一 ROS 节点的 `LocalMapManager`；该 priming 扫描的匹配结果不计入分析。随后发布 P5 原始固定 Scan 负载和实际 Seed。扰动序列沿用原 S1 的地图系平移/Yaw 定义，每帧使用唯一递增 Header，Seed 与 Scan 的时间差保持原记录值。所有样本到 ROI 中心的距离低于 `map_update_threshold=10 m`，实际 profile 的中心、generation 与 target 点数在整组序列内保持不变。四个重点帧（22620、22718、23166、41388）的 ROS 前端活动地图点云与 P5 保存的 ROI PCD 按 `(x,y,z,intensity)` 排序后逐点完全相同，最大坐标差为 0；点集 SHA-256 见归档 `roi_pointset_comparison.csv`。帧 13209 的记录 ROI 中心仅保存到有限小数位，重建快照多出 1 个边界点（83,703 对 83,702），故该帧只作为匹配状态/位姿对照，不纳入严格同 ROI 扰动统计。
 
@@ -121,11 +121,11 @@ frame 22718 的纵向 −2 m Seed 扰动在三种前端都出现约米级分支�
 3. 对 frame 22718，三种前端都在纵向 −2 m 进入离原输出约 2.5–3.0 m 的分支；此次没有证据表明 NDT 避免了该分支变化，也没有证据断言任何一支正确。23166 的 NDT 收敛数高于既有 GICP 记录，但不构成精度优势。
 4. 当前证据回答的是局部初值敏感性和有限 Seed 扰动下的优化响应，不回答绝对定位精度、真实错误 Seed 恢复率、闭环稳定性或生产实时性。
 
-归档目录：`/media/ltc/新加卷/autoeagle/phase_i10p5_s1_fix_2026-12-07/p2_ros_replay/`，含 P2 ROS 日志、逐帧 profile、固定输入清单、环境指纹、ROI 点集比较、分析脚本和对照 CSV。本轮未改配准/ESKF 源码、R/Q/P、门控或父工程；未重跑 GICP、全 Loop8、协方差扫描或 P6。由于仅新增实验报告、没有编译代码改动，复用本检查点已有 Release 构建及 5/5 CTest 结果；本轮对归档分析脚本执行成功，并通过 `bash -n`。
+归档目录：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_fix_2026-12-07/p2_ros_replay/`，含 P2 ROS 日志、逐帧 profile、固定输入清单、环境指纹、ROI 点集比较、分析脚本和对照 CSV。本轮未改配准/ESKF 源码、R/Q/P、门控或父工程；未重跑 GICP、全 Loop8、协方差扫描或 P6。由于仅新增实验报告、没有编译代码改动，复用本检查点已有 Release 构建及 5/5 CTest 结果；本轮对归档分析脚本执行成功，并通过 `bash -n`。
 
 ## I10-P5-S1-Close：姿态交叉敏感性与后端更新贡献（2026-12-07）
 
-本补充从 `f960281` 开始，仅读取 P5、S1、S1-Fix/P2 ROS 已有归档。没有回放 bag、重新调用配准器、修改滤波数学、R/Q/P、门控或默认配置。分析脚本为 `research/i10p5/analyze_attitude_cross_coupling.py`；输出归档在 `/media/ltc/新加卷/autoeagle/phase_i10p5_s1_fix_2026-12-07/attitude_cross_sensitivity/`。
+本补充从 `f960281` 开始，仅读取 P5、S1、S1-Fix/P2 ROS 已有归档。没有回放 bag、重新调用配准器、修改滤波数学、R/Q/P、门控或默认配置。分析脚本为 `research/i10p5/analyze_attitude_cross_coupling.py`；输出归档在 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_s1_fix_2026-12-07/attitude_cross_sensitivity/`。
 
 ### 契约和计算方法
 

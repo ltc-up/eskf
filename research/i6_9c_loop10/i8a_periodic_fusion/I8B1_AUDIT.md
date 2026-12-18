@@ -14,7 +14,7 @@ The offline replay writes a separate `*.observation_updates.csv` containing exac
 
 ## Real causal replay results
 
-The read-only archive is at `/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`. It was reprocessed from the original seed through 1142 s in A mode, selecting the same six A4 windows. All 535,698 events matched the archived A results: accepted/fused flags had zero mismatches; maximum state errors were `3.5e-13 m` position, `2.7e-13 m/s` velocity, `4.1e-14 rad` attitude, `4.8e-15` accel bias and `1.8e-15` covariance. No raw bag or map was copied. The 46,295 update records are in the temporary `/tmp/i8b1_A_observation_trace.observation_updates.csv`; durable per-window summaries are in `I8B1_PURE_UPDATE_SUMMARY.csv`.
+The read-only archive is at `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`. It was reprocessed from the original seed through 1142 s in A mode, selecting the same six A4 windows. All 535,698 events matched the archived A results: accepted/fused flags had zero mismatches; maximum state errors were `3.5e-13 m` position, `2.7e-13 m/s` velocity, `4.1e-14 rad` attitude, `4.8e-15` accel bias and `1.8e-15` covariance. No raw bag or map was copied. The 46,295 update records are in the temporary `/tmp/i8b1_A_observation_trace.observation_updates.csv`; durable per-window summaries are in `I8B1_PURE_UPDATE_SUMMARY.csv`.
 
 Across the six windows, the median per-window P95 **actual exact-header** correction magnitudes were:
 
@@ -98,8 +98,8 @@ colcon build --base-paths /home/ltc/flyagle/auto-eagle/src/a2rl_localization \
   --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 source /tmp/i8b1_install/setup.bash
 /tmp/i8b1_build/eskf_localizer/i8a3_replay \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
   /tmp/i8b1_A --duration-s=1142 --wall-timeout-s=600 \
   --windows=836:870,888:910,921.214946:941.214946,974:1000,1025:1075,1121.214946:1141.214946 \
   --modes=A

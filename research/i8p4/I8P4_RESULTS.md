@@ -41,7 +41,7 @@ R=.25现代路径与A的NIS统计基本相同，但3帧拒绝原因分别表现�
 
 ## 编译、测试与实时性
 
-- Release build：外部仓库 `/home/ltc/flyagle/eskf_localizer`，编译产物归档 `/media/ltc/新加卷/autoeagle/phase_i8p4_2026-12-04/build_release`。
+- Release build：外部仓库 `/home/ltc/flyagle/eskf_localizer`，编译产物归档 `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p4_2026-12-04/build_release`。
 - CTest：`test_lidar_manager`、`test_core`、`test_adapters`、`test_periodic_candidate`、`test_converter_speed_filter`，5/5通过。新增R5人工测试覆盖保留修正与最终R的一致性、小创新等价R4、绝对方差上限以及参考/物理门控不可旁路。
 - 固定历史观测测试显示约99.65Hz状态发布；不包含当前NDT匹配、点云处理、完整闭环队列及状态年龄负载，因此不能据此确认20Hz NDT或闭环P95/P99实时性。
 

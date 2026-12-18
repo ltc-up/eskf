@@ -6,9 +6,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 sys.path.insert(0,str(Path(__file__).parent))
 import e1_geometry
-E1=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10')
-SIM1=Path('/media/ltc/新加卷/autoeagle/SIM-1')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm4_frontend_system_2026-12-11')
+E1=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10')
+SIM1=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm4_frontend_system_2026-12-11')
 def csvread(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))
 def med(a):return float(np.median(a))

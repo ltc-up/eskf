@@ -17,7 +17,7 @@ I9 源码检查点：`ecc1f2dc4531d910e1a23a1668afb174d2c7c635` (`I9: make start
 - 外部 ESKF 仓库在 `codex/i8p3-lidar-validation`，HEAD 为 `ecc1f2d`，工作树干净，未 push。
 - 父工程 `/home/ltc/flyagle/auto-eagle` 位于 `eskf_test` 分支，原有多处已修改文件及未跟踪内容保持原样。本轮没有触碰父工作区。
 - 回放使用 `/home/ltc/flyagle/auto-eagle/install` overlay；`eskf_localizer` 与 `lidar_ndt` 包前缀分别解析至其对应 install 目录。ESKF安装文件时间为 2026-12-04，和I9 Release同步记录相符。
-- I9 Release构建及107个单元测试在前一轮已通过，依据 `/media/ltc/新加卷/autoeagle/phase_i9_startup_refactor_2026-12-04/report/06_final_summary_and_startup.md`。本轮没有源码修改，因此没有重复构建或重复测试。当前失败发生于主机CUDA驱动/库环境，不能由单测覆盖。
+- I9 Release构建及107个单元测试在前一轮已通过，依据 `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9_startup_refactor_2026-12-04/report/06_final_summary_and_startup.md`。本轮没有源码修改，因此没有重复构建或重复测试。当前失败发生于主机CUDA驱动/库环境，不能由单测覆盖。
 
 ## 本轮 tmux 发车启动记录
 

@@ -305,8 +305,8 @@ Run the Release test targets:
 ```bash
 ctest --test-dir /tmp/i8a3_build/eskf_localizer --output-on-failure
 /tmp/i8a3_build/eskf_localizer/i8a3_replay \
-  '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv' \
-  '/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv' \
+  '/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv' \
+  '/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv' \
   /tmp/i8a3_short --duration-s=10
 ```
 

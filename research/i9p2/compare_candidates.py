@@ -4,7 +4,7 @@ import csv, json
 from pathlib import Path
 import numpy as np
 
-ROOT=Path('/media/ltc/新加卷/autoeagle/phase_i9p2_closed_loop_2026-12-05')
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9p2_closed_loop_2026-12-05')
 AN=ROOT/'analysis'
 BASE=1791995938851263474
 CANDS=['A_startline_full_loop8_after_reboot','R1_startline_full_loop8_after_reboot','R5_startline_full_loop8_after_reboot']

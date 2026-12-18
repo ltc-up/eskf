@@ -6,8 +6,8 @@ import numpy as np
 from scipy.stats import pearsonr, spearmanr
 
 BASE=Path('/media/ltc/新加卷/autoeagle')
-SRC=BASE/'phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv'
-OUT=BASE/'phase_fa8_spatial_bias_2026-12-16'
+SRC=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv'
+OUT=BASE/'eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16'
 LAP=2965.9041534156104
 BIN=5.0
 

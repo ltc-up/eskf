@@ -4,7 +4,7 @@ import ast,csv,json,math,hashlib
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
-BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'phase_fa7r_motion_udf_2026-12-15';ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
+BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15';ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
 REPO=Path(__file__).resolve().parents[4]
 def read(p):
  with p.open(newline='') as f:return list(csv.DictReader(f))
@@ -19,7 +19,7 @@ def interp(t,rows):
 def stats(x):
  a=np.asarray(x,float);return {'n':int(len(a)),'median':float(np.median(a)),'p95':float(np.percentile(a,95)),'mean':float(np.mean(a))}
 def main():
- motion=read(OUT/'motion_prediction.csv');gt=read(BASE/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv');gtt=np.array([int(x['header_ns']) for x in gt],np.int64);gtr=Rotation.from_quat([[float(x[k]) for k in ('qx','qy','qz','qw')] for x in gt]);gts=Slerp(gtt.astype(float),gtr);by={}
+ motion=read(OUT/'motion_prediction.csv');gt=read(BASE/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv');gtt=np.array([int(x['header_ns']) for x in gt],np.int64);gtr=Rotation.from_quat([[float(x[k]) for k in ('qx','qy','qz','qw')] for x in gt]);gts=Slerp(gtt.astype(float),gtr);by={}
  for r in motion:by.setdefault((float(r['anchor_s']),float(r['horizon_s'])),{})[r['model']]=r
  mr=[]
  for (anchor,horizon),group in sorted(by.items()):
@@ -47,7 +47,7 @@ def main():
  write(OUT/'udf_direction_window_summary.csv',win)
  write(OUT/'local_correction_results.csv',[x for x in udf if x['method'] in ('udf_gradient_full_6d','udf_gradient_lateral_yaw')])
  # Rebuild method-valid subsets from per-frame qualification flags; assert frame and input identity.
- e1=read(ARCH/'seed_prior_match_gt.csv');cap=read(BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv');cap_by={int(x['event_id']):x for x in cap};ids=[]
+ e1=read(ARCH/'seed_prior_match_gt.csv');cap=read(BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv');cap_by={int(x['event_id']):x for x in cap};ids=[]
  if len(e1)!=69 or len({int(x['header_ns']) for x in e1})!=69:raise ValueError('E1 endpoint rows/Header identity invalid')
  for r in e1:
   c=cap_by[int(r['event_id'])]

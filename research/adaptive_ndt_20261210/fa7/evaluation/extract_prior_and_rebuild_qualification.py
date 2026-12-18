@@ -9,11 +9,11 @@ from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation
 
 ROOT=Path('/media/ltc/新加卷/autoeagle')
-ARCH=ROOT/'phase_fa7_spatial_bias_2026-12-15'
-E1=ROOT/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
-SIMGT=ROOT/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
-CHAIN=ROOT/'phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.json'
-FLAT=ROOT/'phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.csv'
+ARCH=ROOT/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
+E1=ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
+SIMGT=ROOT/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+CHAIN=ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.json'
+FLAT=ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.csv'
 
 def qpose(pos, quat): return np.asarray(pos,float), Rotation.from_quat(np.asarray(quat,float))
 def readcsv(p):

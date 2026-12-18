@@ -59,7 +59,7 @@ def audit(config_path: Path, repo: Path, phase: Path, expected_map: Path) -> dic
     probe = source_only + " && printf '\\n' && ros2 pkg prefix lidar_fusion_undistorition && ros2 pkg prefix lidar_ndt && ros2 pkg prefix eskf_localizer"
     resolved = subprocess.run(["bash", "-lc", probe], capture_output=True, text=True, timeout=30)
     prefixes = resolved.stdout.strip().splitlines()[-3:] if resolved.returncode == 0 else []
-    checks["resolved_sim_fusion_prefix"] = bool(prefixes and prefixes[0] == "/media/ltc/新加卷/autoeagle/SIM-1/install_fusion/lidar_fusion_undistorition")
+    checks["resolved_sim_fusion_prefix"] = bool(prefixes and prefixes[0] == "/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/install_fusion/lidar_fusion_undistorition")
     checks["resolved_ndt_overlay_prefix"] = bool(prefixes and prefixes[1] == f"{phase}/install/ndt_overlay/lidar_ndt")
     checks["resolved_eskf_overlay_prefix"] = bool(prefixes and prefixes[2] == f"{phase}/install/eskf_overlay/eskf_localizer")
     file_hashes = {str(p): digest(p) for p in (physical / "lidar_fusion_sim.yaml", physical / "ndt_sim.yaml",

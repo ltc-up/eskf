@@ -7,8 +7,8 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 ROOT=Path(__file__).resolve().parents[4];sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
 from historical_audit import udf_field_impl_snapshot as pcd
-BASE=Path('/media/ltc/新加卷/autoeagle'); OUT=BASE/'phase_fa7r_motion_udf_2026-12-15'
-E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'; RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
+BASE=Path('/media/ltc/新加卷/autoeagle'); OUT=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15'
+E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'; RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
 FRAME_IDS=[843,1170,1911,938,1439]
 def rows(p):
  with p.open(newline='') as f:return list(csv.DictReader(f))

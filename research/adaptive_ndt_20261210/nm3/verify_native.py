@@ -22,7 +22,7 @@ def load_source(path):
   p=np.fromfile(f,dtype='<f4',count=n*4).reshape(n,4)
  return p[:,:3]
 
-cap=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
+cap=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
 rows={int(r['physical_frame_id']):r for r in csv.DictReader(cap.open())}
 probes={x['frame']:x for x in json.loads((ROOT/'native_probe_stage2a.json').read_text())}
 results=[]

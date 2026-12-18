@@ -2,7 +2,7 @@
 
 日期：2026-12-12（Asia/Shanghai）
 研究分支：`codex/fa1-frontend-qualification`
-外置归档：`/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/`
+外置归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/`
 
 ## 本轮已验证
 

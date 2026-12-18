@@ -4,7 +4,7 @@
 
 本次仅使用 SIM-1 仿真输入和配置。没有加载实车 MCAP、实车融合组件、实车外参或实车 ESKF/NDT 参数。实车版 `lidar_fusion_undistorition_v1` 的静态变换分支仍会在未执行运动补偿时把 Header 加 50 ms；这是独立的源码审计事实，本次 SIM-1 回放没有使用该组件。
 
-外置归档：`/media/ltc/新加卷/autoeagle/phase_fa12r2_timestamp_baseline_2026-12-17/`。
+外置归档：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r2_timestamp_baseline_2026-12-17/`。
 
 ## 运行配置核验
 
@@ -21,9 +21,9 @@
 
 | 包 | 实际前缀 |
 |---|---|
-| `lidar_fusion_undistorition` | `/media/ltc/新加卷/autoeagle/SIM-1/install_fusion/lidar_fusion_undistorition` |
-| `lidar_ndt` | `/media/ltc/新加卷/autoeagle/phase_fa12r2_timestamp_baseline_2026-12-17/install/ndt_overlay/lidar_ndt` |
-| `eskf_localizer` | `/media/ltc/新加卷/autoeagle/phase_fa12r2_timestamp_baseline_2026-12-17/install/eskf_overlay/eskf_localizer` |
+| `lidar_fusion_undistorition` | `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/install_fusion/lidar_fusion_undistorition` |
+| `lidar_ndt` | `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r2_timestamp_baseline_2026-12-17/install/ndt_overlay/lidar_ndt` |
+| `eskf_localizer` | `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12r2_timestamp_baseline_2026-12-17/install/eskf_overlay/eskf_localizer` |
 
 ## 短窗回归结果
 

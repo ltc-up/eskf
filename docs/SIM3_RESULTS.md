@@ -68,8 +68,8 @@ SIM-1 的9,440个 `map→base_link` TF 样本按该契约与变换后 GT 比较�
 
 ```bash
 python3 research/sim3/recompute_common_attitude.py \
-  --output /media/ltc/新加卷/autoeagle/SIM-3/common_attitude_metrics.json \
-  --summary-csv /media/ltc/新加卷/autoeagle/SIM-3/common_attitude_summary.csv
+  --output /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-3/common_attitude_metrics.json \
+  --summary-csv /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-3/common_attitude_summary.csv
 ```
 
 脚本固定使用 SIM-1 GT 四元数/位置契约、base_link 杆臂、A/B/C/D MCAP、GT Header 网格及30ms估计插值门限，不拟合轨迹、杆臂或时间偏移。JSON保留各组分段统计与地图系Euler指标；CSV按组/分段列出样本数、覆盖时长、测地RMSE、车体系轴RMSE/P95及地图系轴RMSE。原始 bag 与地图仍由 SIM-1/SIM-2 归档引用，不复制。

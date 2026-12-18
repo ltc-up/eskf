@@ -21,7 +21,7 @@ The corrected baseline is one continuous A-mode ESKF/NDT run from bag offset 0 t
 
 The full-run artifact directory is:
 
-`/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`
+`/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`
 
 It contains the exact bag command and environment/config/map hashes, 15D seed plus covariance and input-manager state, a 542,364-row causally ordered event trace, per-LiDAR state covariance snapshots, 1 Hz full-state/covariance/manager checkpoints, and compressed runtime telemetry. The rosbag and map were not copied. The bag is 1449.567 s; this capture covers the requested 0–1160 s interval.
 

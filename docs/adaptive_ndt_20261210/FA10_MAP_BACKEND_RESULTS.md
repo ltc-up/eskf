@@ -14,4 +14,4 @@ The corrected FA9 formal preceding-lap pair audit uses `full_probe_mapA.json` wi
 
 No Map-A-rigid NDT rematch, full Map-B ESKF replay, or second independent static map validation was performed. Current decision: prioritize verifying/rebuilding the prior map and then run same-initial-state backend replay with both map observations. The first Map-A event is sufficient to explain the immediate ESKF frontier jump, but not the entire later 39.35 cm endpoint. No production correction is authorized by these research results.
 
-Reproducible scripts and machine-readable results are in `research/adaptive_ndt_20261210/fa10/` and `/media/ltc/新加卷/autoeagle/phase_fa10_map_error_decomposition_2026-12-16/`.
+Reproducible scripts and machine-readable results are in `research/adaptive_ndt_20261210/fa10/` and `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa10_map_error_decomposition_2026-12-16/`.

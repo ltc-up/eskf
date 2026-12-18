@@ -1,6 +1,6 @@
 # Phase NM4：独立前端精度与系统基线实测
 
-本轮复用 E1 七窗、T8 89 帧与 SIM-1 完整回放归档，没有重放原始 bag 或更改生产算法。研究工具在 `research/adaptive_ndt_20261210/nm4_*.py`，结构化结果位于 `/media/ltc/新加卷/autoeagle/phase_nm4_frontend_system_2026-12-11/`。PF1b、PF2/PF3 与 F0/F1 结论继承 [17 NM3 补充](17_NM3_FINITE_SUPPLEMENT.md)，没有重复实验。
+本轮复用 E1 七窗、T8 89 帧与 SIM-1 完整回放归档，没有重放原始 bag 或更改生产算法。研究工具在 `research/adaptive_ndt_20261210/nm4_*.py`，结构化结果位于 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/`。PF1b、PF2/PF3 与 F0/F1 结论继承 [17 NM3 补充](17_NM3_FINITE_SUPPLEMENT.md)，没有重复实验。
 
 ## P0：评价链资格
 

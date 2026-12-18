@@ -35,7 +35,7 @@
 | L8K | T7 Loop8 实车注入 Kistler 1 s 错误速度（`loop8_kistler1_1802_60`） | 同上 | 60 s | 无在线 GT |
 
 - 地图：`/home/ltc/flyagle/data/map_data/map_1224.pcd`（sha256 `976af9e2ffc3ba28fa6741e56b93d209988952b64674c7572a22caa8714d4828`）。
-- 大文件全部位于 `/media/ltc/新加卷/autoeagle/SIM-8/`；T7 只读；生产仓库未修改。
+- 大文件全部位于 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/`；T7 只读；生产仓库未修改。
 - GT 只离线用于注入设计与评分；监督器在线不使用 GT。
 - 注意：各臂“首个 NDT”时刻存在最多约 0.1 s 的启动抖动，`windows_rel_to_first_ndt_s` 随之平移；故障窗时长固定为 1 s，但绝对起点按各臂首个 NDT 定义。
 
@@ -45,7 +45,7 @@
 |---|---|
 | 运行相关源码 | `src/delayed_replay.cpp`（02:52）、`src/state_estimator.cpp`（04:00）、`src/eskf_node.cpp`（04:08）、`src/sim8_credibility_supervisor.cpp`（内容哈希 `f0413f18…`）、头文件（`6b071b26…`） |
 | 端点积分修正 | `integrateRing` 双端闭合 + 线性插值（避免一个采样周期×速度的系统偏差） |
-| 最终安装 | 2026-12-09 04:27:04，`/media/ltc/新加卷/autoeagle/SIM-8/install/eskf_localizer/lib` |
+| 最终安装 | 2026-12-09 04:27:04，`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/install/eskf_localizer/lib` |
 | `libeskf_core.so` | sha256 `6ef0d62dcdf32d9aac80b108c03d40a88a2a9e52350b50fef399bebde7643849` |
 | `eskf_node` | sha256 `2ba2ce2d6e1d14014559fd46b5b9482b898e621c69c20e0d8a8fd63d4152ec43` |
 | 备份 | `SIM-8/build_provenance/validated_0427/`（与安装逐字节一致） |
@@ -229,8 +229,8 @@
 ```bash
 source /opt/ros/jazzy/setup.bash
 source /home/ltc/flyagle/auto-eagle/install/setup.bash
-source "/media/ltc/新加卷/autoeagle/SIM-1/install_fusion/setup.bash"
-export LD_LIBRARY_PATH="/media/ltc/新加卷/autoeagle/SIM-8/install/eskf_localizer/lib:$LD_LIBRARY_PATH"
+source "/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/install_fusion/setup.bash"
+export LD_LIBRARY_PATH="/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/install/eskf_localizer/lib:$LD_LIBRARY_PATH"
 cd /home/ltc/flyagle/eskf_localizer
 bash research/sim8/e5_final.sh          # N/K/K2 三臂，100 s，domain 192
 ```
@@ -240,16 +240,16 @@ Loop8 两臂（正常/故障）见 `research/sim8/loop8_e6de.sh` 与 `research/s
 构建与测试：
 
 ```bash
-cmake --build /media/ltc/新加卷/autoeagle/SIM-8/colcon_build/eskf_localizer -- -j32 -l32
-cmake --install /media/ltc/新加卷/autoeagle/SIM-8/colcon_build/eskf_localizer
-cd /media/ltc/新加卷/autoeagle/SIM-8/colcon_build/eskf_localizer && ctest --output-on-failure
+cmake --build /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/colcon_build/eskf_localizer -- -j32 -l32
+cmake --install /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/colcon_build/eskf_localizer
+cd /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/colcon_build/eskf_localizer && ctest --output-on-failure
 ```
 
 ## 12. 归档与哈希
 
-- 归档目录：`/media/ltc/新加卷/autoeagle/SIM-8/archive/SIM8_final_2026-12-09/`，含 `docs/`、`scripts/`、`provenance/`、14 个闭环与 8 个 Loop8 运行的小产物（events/states/score/日志，不含 52 GiB 回放 MCAP）、输入哈希、`MANIFEST.sha256`（768 个文件）与 `ARCHIVE.md`。
+- 归档目录：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/archive/SIM8_final_2026-12-09/`，含 `docs/`、`scripts/`、`provenance/`、14 个闭环与 8 个 Loop8 运行的小产物（events/states/score/日志，不含 52 GiB 回放 MCAP）、输入哈希、`MANIFEST.sha256`（768 个文件）与 `ARCHIVE.md`。
 - 整包：`SIM8_final_2026-12-09.tar.gz`（约 132 MB），sha256 见同目录 `SIM8_final_2026-12-09.tar.gz.sha256`。
-- 结果目录：`/media/ltc/新加卷/autoeagle/SIM-8/closed_loop/{N,K,K2}_{base,sim8c}`、`.../loop8/{L8_sim8_r2,L8K_sim8_r2}`、历史臂与失败臂保留原名。
+- 结果目录：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/closed_loop/{N,K,K2}_{base,sim8c}`、`.../loop8/{L8_sim8_r2,L8K_sim8_r2}`、历史臂与失败臂保留原名。
 - 构建溯源：`SIM-8/build_provenance/validated_0427/`。
 - 诊断实验保留：`SIM-8/closed_loop/N_diag`（含 `[SIM8_EV]/[SIM8_DEC]/[SIM8_SKIP]` stderr，用于解释唯一 hold 帧；二进制已还原为验证版本）。
 - 本地提交：`2bde3c3`（未 push）；补丁见归档 `commit_2bde3c3.patch`。

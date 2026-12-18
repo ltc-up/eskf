@@ -3,8 +3,8 @@
 import csv, json, math
 from pathlib import Path
 import numpy as np
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15')
-FA6R=Path('/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15')
+FA6R=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15')
 METHODS=['NDT','UDF','G1B']
 
 def write_csv(path,rows):

@@ -4,7 +4,7 @@ import hashlib,json,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[4]
 FA6=ROOT/'research/adaptive_ndt_20261210/fa6'
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15')
 BASE='5c273e11eaa972d4415a3113ff27f14630973264'
 def sha(p):
  h=hashlib.sha256()

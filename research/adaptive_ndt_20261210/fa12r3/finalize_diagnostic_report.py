@@ -241,7 +241,7 @@ ESKF 事件轨迹中，Map-A/Map-B 各有 `{event_summary['A']['events']}`/`{eve
         'repository_head': rev,
         'input_bag_sha256': next(iter(input_hashes)) if input_same else None,
         'map_a_sha256': audits['A']['sha256'].get('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd'),
-        'map_b_sha256': audits['B']['sha256'].get('/media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd'),
+        'map_b_sha256': audits['B']['sha256'].get('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd'),
         'configuration_audits': {arm: str(runs[arm] / 'effective_configuration_audit.json')
                                  for arm in ('A', 'B')},
         'qualification_files': {arm: str(runs[arm] / 'replay/qualification.json')

@@ -78,7 +78,7 @@ stack_command:
   - >-
     source /opt/ros/jazzy/setup.bash &&
     source /home/ltc/flyagle/auto-eagle-main/install/setup.bash &&
-    source /media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/install/setup.bash &&
+    source /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa11_mapb_eskf_transfer_2026-12-16/install/setup.bash &&
     source /REPLACE/phase_fa12/overlay_install/setup.bash &&
     export FA12_NDT_CONFIG=/REPLACE/phase_fa12/configs/ndt_map_a.yaml &&
     ros2 launch fa12_closed_loop_support closed_loop.launch.py eskf_params:=/REPLACE/phase_fa12/closed_loop/eskf_params.yaml

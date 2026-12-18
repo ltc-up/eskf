@@ -1,6 +1,6 @@
 # SIM-6B：LiDAR 异常条件下的多帧一致性检测与鲁棒融合
 
-本轮以 SIM-6A 基线提交 `0901fee`（分支 `codex/i10p3-state-information`）为起点，未修改物理门限、NIS 门限（22.457744）、速度仲裁默认逻辑、注册算法或车辆参数。所有新增回放、注入归档、日志与评分文件位于 `/media/ltc/新加卷/autoeagle/SIM-6B/`；原始 MCAP 未修改，生产工程 `/home/ltc/flyagle/auto-eagle` 保持只读。GT 仅用于离线构造注入方向和评分，未进入任何在线检测或估计逻辑。
+本轮以 SIM-6A 基线提交 `0901fee`（分支 `codex/i10p3-state-information`）为起点，未修改物理门限、NIS 门限（22.457744）、速度仲裁默认逻辑、注册算法或车辆参数。所有新增回放、注入归档、日志与评分文件位于 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-6B/`；原始 MCAP 未修改，生产工程 `/home/ltc/flyagle/auto-eagle` 保持只读。GT 仅用于离线构造注入方向和评分，未进入任何在线检测或估计逻辑。
 
 ## 1. 5 s LiDAR 中断后 2.697 m 的机理
 

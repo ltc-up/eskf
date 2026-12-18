@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(os.environ.get(
     "FA8_RESULTS_ROOT",
-    "/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16",
+    "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16",
 ))
 
 

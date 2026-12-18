@@ -8,8 +8,8 @@ from scipy.spatial.transform import Rotation
 ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT/'research/adaptive_ndt_20261210/fa1/historical_audit'))
 from udf_field_impl_snapshot import read_pcd_xyz
-BASE=Path('/media/ltc/新加卷/autoeagle'); OUT=BASE/'phase_fa8_spatial_bias_2026-12-16'
-E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
+BASE=Path('/media/ltc/新加卷/autoeagle'); OUT=BASE/'eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16'
+E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'
 RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
 FRAME_IDS=[843,938,1170,1439,1911]
 RADIUS=1.5; RAW_MIN=20; ROI_MIN=8; PLANARITY_MAX=.04; LINE_RATIO_MIN=.10; RMS_MAX=.15; LAYER_RANGE_MAX=.30; COMPAT_ANGLE_DEG=15.0

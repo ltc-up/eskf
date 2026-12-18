@@ -1,14 +1,14 @@
 # FA3 research source
 
-FA3 is an isolated continuation from FA2 commit `320d20df8d472e5cb1c0417896ff87f364845c4c` on `codex/fa3-ndt-surface`. Production sources, default configuration, raw bags and production maps were not modified. Native probe builds and all large result artifacts are stored in `/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`.
+FA3 is an isolated continuation from FA2 commit `320d20df8d472e5cb1c0417896ff87f364845c4c` on `codex/fa3-ndt-surface`. Production sources, default configuration, raw bags and production maps were not modified. Native probe builds and all large result artifacts are stored in `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/`.
 
 ## Reproduction
 
 From repository root:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m research.adaptive_ndt_20261210.fa3.synthetic.check_candidates --output /media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/synthetic_h1_matrix.json
-research/adaptive_ndt_20261210/fa3/build.sh /media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/build
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m research.adaptive_ndt_20261210.fa3.synthetic.check_candidates --output /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/synthetic_h1_matrix.json
+research/adaptive_ndt_20261210/fa3/build.sh /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/build
 PYTHONDONTWRITEBYTECODE=1 python3 research/adaptive_ndt_20261210/fa3/evaluation/replay_native_baseline.py
 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 python3 research/adaptive_ndt_20261210/fa3/evaluation/run_fa3_sentinels.py
 PYTHONDONTWRITEBYTECODE=1 python3 research/adaptive_ndt_20261210/fa3/evaluation/audit_dynamic_gradient.py

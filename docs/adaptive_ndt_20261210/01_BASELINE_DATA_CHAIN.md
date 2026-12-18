@@ -2,7 +2,7 @@
 
 ## 1. 身份与边界
 
-研究仓库 `/home/ltc/flyagle/eskf_localizer` HEAD 为 `39f7d71cf9938e0775e30e512472f6a8a616c648`；有既有未提交修改：`.gitignore`、`AGENTS.md`、`docs/SIM7_RESULTS.md`、ESKF node/state_estimator/SIM8 supervisor 头与源文件、`src/delayed_replay.cpp`、`test_core.cpp`、`test_sim8_c1.cpp`，另有未跟踪 `.vscode/`。这些内容作为实际基线，不用 GitHub HEAD 代替。完整逐文件身份见 [manifest](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)。没有清理、stash、reset、commit 或 push。
+研究仓库 `/home/ltc/flyagle/eskf_localizer` HEAD 为 `39f7d71cf9938e0775e30e512472f6a8a616c648`；有既有未提交修改：`.gitignore`、`AGENTS.md`、`docs/SIM7_RESULTS.md`、ESKF node/state_estimator/SIM8 supervisor 头与源文件、`src/delayed_replay.cpp`、`test_core.cpp`、`test_sim8_c1.cpp`，另有未跟踪 `.vscode/`。这些内容作为实际基线，不用 GitHub HEAD 代替。完整逐文件身份见 [manifest](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)。没有清理、stash、reset、commit 或 push。
 
 本轮实际阅读三层源码：研究 ESKF；研究 `experimental/lidar_ros` ROS 前端副本；生产只读 `/home/ltc/flyagle/auto-eagle/src/a2rl_localization` 中 deskew、NDT/ndt_gpu、EKF/converter/base_observer 与 `a2rl_3rdparty/ndt_omp`。研究 overlay 起源见 [I10_ORIGIN](</home/ltc/flyagle/eskf_localizer/experimental/lidar_ros/I10_ORIGIN.md>)。它有 config_file、atomic、capture、GICP 研究接口，不能假装生产副本已具备完全相同接口。
 
@@ -13,7 +13,7 @@
 | 研究默认 ESKF YAML | `lidar.mode=legacy_fixed`，atomic=false，fitness_backend 空；fixed R 0.25 m² 与 (1°)²；方向/subspace 关；formal_100hz=true、output.mode=A | [ESKF 默认 YAML](</home/ltc/flyagle/eskf_localizer/config/eskf_localizer.yaml:13>)；C++ formal_100hz 默认 false，launch 加载 YAML 后才为 true |
 | C++ 未写入 YAML 的默认 | monitor=false；sim8.enable=false；anchor=false；bounded inflation 需显式模式；低速 reliability_first=false | [SIM-8 默认关闭参数](</home/ltc/flyagle/eskf_localizer/src/eskf_node.cpp:117>)；编译进库不等于运行启用 |
 | 研究前端 YAML | GPU=true、map_1224；leaf=.8 m、resolution=1.5 m、max35、epsilon=.01、step=.2，DIRECT7 | 本轮研究目标 OMP，需要显式冻结完整运行 YAML，不能靠默认启动 |
-| SIM-1 B 正常基线 | calibrated_fixed、atomic=true、fitness_backend 空、OMP、yas_north_0911、Seed=`/localization/eskf/seed_odom`；10 Hz | [冻结配置](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/eskf.yaml>)、[NDT配置](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/ndt.yaml>) |
+| SIM-1 B 正常基线 | calibrated_fixed、atomic=true、fitness_backend 空、OMP、yas_north_0911、Seed=`/localization/eskf/seed_odom`；10 Hz | [冻结配置](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/eskf.yaml>)、[NDT配置](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/ndt.yaml>) |
 | SIM-8B Loop44 B0/M1/M2 | B0 原配置未启用 managed；M1 启用 managed 拒绝；M2 anchor 研究臂 | 是三个配置，不是当前默认功能；结论继承 NO-GO |
 | 可执行/库身份 | SIM-8B CMake 依赖生产 install 的 ndt_omp；前端源在外置 `frontend_src/lidar_ndt` | build cache 只能证明编译绑定，正式复现实验还需运行时库路径/哈希；本轮没启动旧二进制 |
 

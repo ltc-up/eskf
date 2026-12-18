@@ -8,9 +8,9 @@ ROOT=Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'research/adaptive_ndt_20261210/fa1'))
 from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa7.evaluation.same_pose_objective_analysis import UDFField,NDTField,apply_right,se3_right_delta,metric_errors
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15';OUT=BASE/'phase_fa7r_motion_udf_2026-12-15'
-CAP=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
-UDFMETA=BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15';OUT=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15'
+CAP=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
+UDFMETA=BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
 def rows(p):
  with p.open(newline='') as f:return list(csv.DictReader(f))
 def writecsv(p,rs):

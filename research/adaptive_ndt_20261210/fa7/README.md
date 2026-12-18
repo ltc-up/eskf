@@ -4,7 +4,7 @@ This branch is a research-only continuation from FA6-R `a8bfdaf`; the FA6-R fixe
 
 The large frozen inputs, MCAP, PCD exports, caches, per-frame results, plots, and manifests are in:
 
-`/media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15/`
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15/`
 
 ## Reproduction
 

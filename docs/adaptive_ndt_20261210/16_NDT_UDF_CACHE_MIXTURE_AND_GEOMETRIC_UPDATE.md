@@ -69,6 +69,6 @@ UDF 场按 23 个地图 hash 离线建成并以 `.npy` memmap 缓存。网格合
 
 ## 结构化证据与下一步
 
-外置数据根：`/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_t8_udf_u1_2026-12-11/`。包括 `udf/t8_cached/all_methods_summary.json`、`udf/t8_cached/raw_alignments.csv`、`world_mismatch/world_panel_manifest.json`、三方法逐帧 NDT/VGICP/UDF 结果、`world_mismatch/udf_summary.json`、UDF 场缓存 manifest、`udf/nu1_disk_cache_results.json` 和 `fusion/udf_point_factor_1055.json`。输入生成及评价工具在 `research/adaptive_ndt_20261210/t8_world_mismatch_inputs.py`、`t8_world_mismatch_udf.py`、`udf_t8_cached.py`；固定配准和 GT 配对由外置 runner 执行。
+外置数据根：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_t8_udf_u1_2026-12-11/`。包括 `udf/t8_cached/all_methods_summary.json`、`udf/t8_cached/raw_alignments.csv`、`world_mismatch/world_panel_manifest.json`、三方法逐帧 NDT/VGICP/UDF 结果、`world_mismatch/udf_summary.json`、UDF 场缓存 manifest、`udf/nu1_disk_cache_results.json` 和 `fusion/udf_point_factor_1055.json`。输入生成及评价工具在 `research/adaptive_ndt_20261210/t8_world_mismatch_inputs.py`、`t8_world_mismatch_udf.py`、`udf_t8_cached.py`；固定配准和 GT 配对由外置 runner 执行。
 
 后续主线：缓存 UDF 进入一个独立高速弯连续 GT 窗，并先处理成功率/停止判据及缓存域覆盖；同时保留 NDT 基准与相同地图、Source、Seed 的 T8 反事实。当前 NU1 warm-start 停止。NU2 联合目标暂无足够依据，不应预设权重；只有独立 UDF 精度在独立窗复现后，再从两目标在同一 pose 邻域的 per-point 梯度/曲率尺度和相关几何重复性推导一个最小联合候选。几何级融合与前端精度独立推进，但噪声/相关模型是准入前提。FastVGICP 保留参考，暂不投入 CUDA 优化；当前 CPU p95 长尾明显超过 20 Hz 单帧预算。

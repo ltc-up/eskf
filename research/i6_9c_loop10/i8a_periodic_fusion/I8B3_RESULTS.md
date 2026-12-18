@@ -121,4 +121,4 @@ python3 analyze_i8b3.py NORMAL_RUNS STRESS_RUNS ANALYSIS_OUT \
 
 Normal A/V1H commands are documented in I8-B2a; rerun those when the derived files are unavailable. Stress-mode archive mismatch counters are expected because inputs are deliberately changed; they must not be cited as an A baseline-reproduction failure. `i8b3_stress` is explicitly recorded in each run summary.
 
-Artifacts: `/media/ltc/新加卷/autoeagle/phase_i8b3_v1h_response_2026-12-02/`. They include metrics, derived curves, figures, reference quality, test XML, run summaries, resource usage and compressed derived state/update CSVs. Original bag/map and I7-G causal inputs remain in their existing locations.
+Artifacts: `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8b3_v1h_response_2026-12-02/`. They include metrics, derived curves, figures, reference quality, test XML, run summaries, resource usage and compressed derived state/update CSVs. Original bag/map and I7-G causal inputs remain in their existing locations.

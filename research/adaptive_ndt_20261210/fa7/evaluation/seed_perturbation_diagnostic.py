@@ -13,9 +13,9 @@ from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import bui
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose,scale_and_bounds
 from research.adaptive_ndt_20261210.fa7.evaluation.same_pose_objective_analysis import UDFField,sha,metric_errors
-BASE=Path('/media/ltc/新加卷/autoeagle'); ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
-E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'; CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv'
-UDFJ=json.load(open(BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json')); UDFMETA={x['map_sha256']:x for x in UDFJ['fields']}
+BASE=Path('/media/ltc/新加卷/autoeagle'); ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
+E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt'; CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv'
+UDFJ=json.load(open(BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json')); UDFMETA={x['map_sha256']:x for x in UDFJ['fields']}
 NATIVE=ARCH/'build/native_ndt_probe_fa7'
 OFFSETS=[('none',0.),('lat_m',-.50),('lat_m',-.25),('lat_m',.25),('lat_m',.50),('yaw_deg',-1.),('yaw_deg',-.5),('yaw_deg',.5),('yaw_deg',1.)]
 

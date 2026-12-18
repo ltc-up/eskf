@@ -6,7 +6,7 @@ import yaml, rosbag2_py
 from rosidl_runtime_py.utilities import get_message
 from rclpy.serialization import deserialize_message
 
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_i9p2_closed_loop_2026-12-05')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9p2_closed_loop_2026-12-05')
 WS=Path('/home/ltc/flyagle/auto-eagle')
 BAG=Path('/media/ltc/T7/loop8_loc')
 MAP=Path('/home/ltc/flyagle/data/map_data/map_1224.pcd')

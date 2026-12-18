@@ -6,7 +6,7 @@
 
 更重要的瓶颈定位：两个正常高速弯窗（118.6 s、197.7 s）实际 NDT Match 横向绝对误差中位分别约 **10.6/9.4 cm**，同 Header 的 LiDAR 更新前 ESKF prior 约 **1.6/1.9 cm**，对应 Seed 约 **0.8/1.3 cm**。Match 在这些窗把位姿从较准确的 prior 拉向较差位置；原有 ESKF 增益较小，单帧位置修正约 1 cm，反而减轻误差传递。窗口 85.8 s（约 50 m/s）也出现 prior 约 4.0 cm、Match 约 14.2 cm。当前最直接的精度问题是**正常场景配准目标/关联或地图与 GT 契约的系统偏差**，尚不能确定是哪一个构成绝对真因；没有证据支持为保住前端候选而改 R/P。
 
-结构化结果均在[外置 E1 目录](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10>)的 `analysis/e1r_b1_compare.json`、`e1r_b1_27_align.csv`、`e1r_b1_27_path.csv`、`e1r_source_audit.json`、`e1r_lidar_updates.json`、`e1r_transfer.json`、`e1r_summary.json`。工具源码位于[研究目录](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210>)；生产源码/默认配置/原始 bag 没有更改。继承 [09 E1](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) 的 GT 坐标契约、约 .23 m 共同纵向偏差和绝对精度上界未知限制。
+结构化结果均在[外置 E1 目录](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10>)的 `analysis/e1r_b1_compare.json`、`e1r_b1_27_align.csv`、`e1r_b1_27_path.csv`、`e1r_source_audit.json`、`e1r_lidar_updates.json`、`e1r_transfer.json`、`e1r_summary.json`。工具源码位于[研究目录](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210>)；生产源码/默认配置/原始 bag 没有更改。继承 [09 E1](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) 的 GT 坐标契约、约 .23 m 共同纵向偏差和绝对精度上界未知限制。
 
 ## C1 收口与历史边界
 

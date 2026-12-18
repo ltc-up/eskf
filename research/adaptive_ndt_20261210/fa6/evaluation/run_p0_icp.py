@@ -10,8 +10,8 @@ sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1'),str(ROOT/
 from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels import errors
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose,scale_and_bounds
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt')
-INDEX=BASE/'capture/capture_index_precise.csv';GT=BASE.parent/'analysis/gt_pairs.csv';OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt')
+INDEX=BASE/'capture/capture_index_precise.csv';GT=BASE.parent/'analysis/gt_pairs.csv';OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def rows(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))

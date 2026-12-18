@@ -9,11 +9,11 @@ from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation,Slerp
 
 BASE=Path('/media/ltc/新加卷/autoeagle')
-ARCH=BASE/'phase_fa7r_motion_udf_2026-12-15'
-RUN=BASE/'SIM-1/eskf_ndt_omp_full2'
+ARCH=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15'
+RUN=BASE/'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2'
 REC=RUN/'output/output_0.mcap'
-RAW=BASE/'SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag'
-GT=BASE/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+RAW=BASE/'eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag'
+GT=BASE/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
 SIM_URDF=Path('/home/ltc/flyagle/auto-eagle-main/src/a2rl_launch/urdf/a2rl_sim.urdf.xacro')
 PROD_URDF=Path('/home/ltc/flyagle/auto-eagle-main/src/a2rl_localization/fast_lio/config/a2rl_race.urdf.xacro')
 ESKF_YAML=RUN/'eskf.yaml'

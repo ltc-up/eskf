@@ -2,15 +2,15 @@
 """Re-run native NDT summary for seven frozen FA2 sentinels via FA3 build."""
 import json, subprocess, sys, hashlib
 from pathlib import Path
-ARCHIVE=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/native_replay')
-BIN=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/build/native_ndt_probe')
+ARCHIVE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/native_replay')
+BIN=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/build/native_ndt_probe')
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     events=json.loads((ARCHIVE/'candidate_alignments.json').read_text())['events']; results=[]
     for e in events:
         ds=e['dataset'].lower(); frame=int(e['frame'])
-        source=Path(f'/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native/native_{ds}_{frame}.json')
+        source=Path(f'/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native/native_{ds}_{frame}.json')
         old=json.loads(source.read_text()); out=OUT/f'native_{ds}_{frame}.json'
         seed=[str(x) for x in e['seed_xyz']+e['seed_qxyzw']]
         cmd=[str(BIN),old['map_path'],old['source_path'],str(out),*seed,str(frame),'summary']

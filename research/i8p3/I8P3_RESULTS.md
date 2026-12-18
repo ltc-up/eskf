@@ -44,6 +44,6 @@ R1正式输出99.81 Hz，Header间隔P50/P95/P99/最大值10.019/10.920/15.029/3
 
 Release验证：外部ESKF Release重建后CTest 5/5测试目标通过；本轮修正NDT profiler `log_dir`读取后重建Release，NDT测试4/4通过；runner和分析脚本`py_compile`通过。未执行超出本范围的真实数据回放或长时间ROS闭环；本报告中的两个810 s闭环回放为本轮授权实验。初次R1因CycloneDDS子网发现进入暂停，已保留失败记录；增加本机发现范围后完整R1完成。
 
-运行包与分析归档在`/media/ltc/新加卷/autoeagle/phase_i8p3_2026-12-04/`。完整运行分别为`A_350_1160/`和`R1_350_1160_retry1/`；失败片段为`R1_350_1160/`。每个MCAP包含真实Header与`metadata.yaml`中的话题类型/QoS。推荐PlotJuggler载入A、R1两份MCAP并分别使用`A/`、`R1/`前缀；查看R1 Header偏移499.234、502.934、900.284、900.334 s及对应`raw_innovation`、`reference_statistic`、`nis`、`kalman_gain`、`header_joseph_dp_map`、quality reason、fusion state和速度/角速度。
+运行包与分析归档在`/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p3_2026-12-04/`。完整运行分别为`A_350_1160/`和`R1_350_1160_retry1/`；失败片段为`R1_350_1160/`。每个MCAP包含真实Header与`metadata.yaml`中的话题类型/QoS。推荐PlotJuggler载入A、R1两份MCAP并分别使用`A/`、`R1/`前缀；查看R1 Header偏移499.234、502.934、900.284、900.334 s及对应`raw_innovation`、`reference_statistic`、`nis`、`kalman_gain`、`header_joseph_dp_map`、quality reason、fusion state和速度/角速度。
 
 详细逐帧表：各运行`analysis/observations.csv`；摘要：`analysis/metrics.json`；正式Odometry连续性分析及曲线：`analysis_i8p1/`。原始Loop10 bag与地图未复制，点云未录制。

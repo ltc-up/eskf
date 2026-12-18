@@ -4,7 +4,7 @@ This study requalifies the SIM-1 motion input contract, scores the archived SIM-
 
 The full rosbag/MCAP, maps, frame caches, per-frame evidence, and checksums live under:
 
-`/media/ltc/新加卷/autoeagle/phase_fa7r_motion_udf_2026-12-15/`
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/`
 
 Run order (ROS Python dependencies are required for the bag readers):
 

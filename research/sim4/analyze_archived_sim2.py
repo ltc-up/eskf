@@ -14,12 +14,12 @@ from scipy.spatial.transform import Rotation, Slerp
 
 ROOT = Path(__file__).resolve().parents[2]
 VOLUME = Path('/media/ltc/新加卷/autoeagle')
-GT_BAG = VOLUME / 'SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag'
+GT_BAG = VOLUME / 'eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag'
 RUNS = {
-    'A': (VOLUME/'SIM-1/ekf_ndt_omp_full2/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'SIM-1/ekf_ndt_omp_full2/ndt_profile'),
-    'B': (VOLUME/'SIM-1/eskf_ndt_omp_full2/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'SIM-1/eskf_ndt_omp_full2/ndt_profile'),
-    'C': (VOLUME/'SIM-2/cuda_ndt_eskf_full4/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'SIM-2/cuda_ndt_eskf_full4/ndt_profile'),
-    'D': (VOLUME/'SIM-2/far_lio_full1/output', '/core/state/odometry', '/sim2/far/lidar_measurement', 'nav_msgs/msg/Odometry', None),
+    'A': (VOLUME/'eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/ndt_profile'),
+    'B': (VOLUME/'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/ndt_profile'),
+    'C': (VOLUME/'eskf_data/experiments/SIM-2/cuda_ndt_eskf_full4/output', '/localization/pose_twist_fusion_filter/kinematic_state', '/localization/ndt_pose', 'geometry_msgs/msg/PoseWithCovarianceStamped', VOLUME/'eskf_data/experiments/SIM-2/cuda_ndt_eskf_full4/ndt_profile'),
+    'D': (VOLUME/'eskf_data/experiments/SIM-2/far_lio_full1/output', '/core/state/odometry', '/sim2/far/lidar_measurement', 'nav_msgs/msg/Odometry', None),
 }
 R_NED_ENU = Rotation.from_matrix([[0,1,0],[1,0,0],[0,0,-1]])
 R_NWU_ENU = Rotation.from_euler('z', 90, degrees=True)
@@ -96,7 +96,7 @@ def signed_forward(t,p,q,gt_t,gt_p,gt_r,gt_tangent,time):
 
 
 def read_events(group):
-    path=VOLUME/f'SIM-2/analysis/{group}_header.csv'
+    path=VOLUME/f'eskf_data/experiments/SIM-2/analysis/{group}_header.csv'
     with path.open() as f:return list(csv.DictReader(f))
 
 
@@ -134,7 +134,7 @@ def cdr_tsl(raw, definition):
 
 
 def read_far_tsl():
-    uri=VOLUME/'SIM-2/far_lio_full1/output'
+    uri=VOLUME/'eskf_data/experiments/SIM-2/far_lio_full1/output'
     reader=rosbag2_py.SequentialReader(); reader.open(rosbag2_py.StorageOptions(uri=str(uri),storage_id='mcap'),rosbag2_py.ConverterOptions('',''))
     topics=['/debug/core/state/StateEstimation/def','/debug/core/state/StateEstimation']
     reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
@@ -254,7 +254,7 @@ def analyze_far_reference(gt_t,gt_p,gt_r,speed,curvature):
     wrap=lambda x:np.arctan2(np.sin(x),np.cos(x))
     rp_err=wrap(ref_phi-gt_e[:,0]);tp_err=wrap(ref_theta-gt_e[:,1])
     sr_err=wrap(state_r-gt_e[:,0]);sp_err=wrap(state_p-gt_e[:,1]);sy_err=wrap(state_y-gt_e[:,2])
-    csv_path=VOLUME/'SIM-4/far_reference_angle_cycle.csv'
+    csv_path=VOLUME/'eskf_data/experiments/SIM-4/far_reference_angle_cycle.csv'
     csv_path.parent.mkdir(parents=True,exist_ok=True)
     with csv_path.open('w',newline='') as f:
         w=csv.writer(f);w.writerow(['state_header_s','cycle_index','ref_roll_rad','ref_pitch_rad','gt_roll_rad','gt_pitch_rad','state_roll_rad','state_pitch_rad','state_yaw_rad','ref_roll_error_rad','ref_pitch_error_rad','state_roll_error_rad','state_pitch_error_rad','state_yaw_error_rad','gicp_res_phi_rad','gicp_res_theta_rad','gicp_R_phi','gicp_R_theta','gicp_orientation_valid','gicp_position_valid','primary_imu_valid','gt_speed_mps','gt_curvature_inv_m','overall_state','record_time_delta_s'])
@@ -267,7 +267,7 @@ def analyze_far_reference(gt_t,gt_p,gt_r,speed,curvature):
     if not eligible: eligible=runs
     a,b=max(eligible,key=lambda ab:ts[ab[1]-1]-ts[ab[0]])
     b=min(b,a+int(20.0/np.median(np.diff(ts))))
-    bend_csv=VOLUME/'SIM-4/far_high_speed_bend_reference_vs_state.csv'
+    bend_csv=VOLUME/'eskf_data/experiments/SIM-4/far_high_speed_bend_reference_vs_state.csv'
     with bend_csv.open('w',newline='') as f:
         w=csv.writer(f)
         with csv_path.open(newline='') as full:
@@ -330,7 +330,7 @@ def analyze_far_reference(gt_t,gt_p,gt_r,speed,curvature):
 
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--output-dir',default=str(VOLUME/'SIM-4'));args=ap.parse_args();out=Path(args.output_dir);out.mkdir(parents=True,exist_ok=True)
+    ap=argparse.ArgumentParser();ap.add_argument('--output-dir',default=str(VOLUME/'eskf_data/experiments/SIM-4'));args=ap.parse_args();out=Path(args.output_dir);out.mkdir(parents=True,exist_ok=True)
     gt_t,gt_p,gt_r,speed,curvature,tangent=gt_data()
     parking=make_parking_table(gt_t,gt_p,gt_r,speed,curvature,tangent)
     p=out/'parking_selected_frames.json';p.write_text(json.dumps(parking,indent=2))

@@ -8,7 +8,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'phase_fa8_spatial_bias_2026-12-16';SRC=BASE/'phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv';LAP=2965.9041534156104
+BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16';SRC=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv';LAP=2965.9041534156104
 
 def read(p):
  with Path(p).open(newline='') as f:return list(csv.DictReader(f))

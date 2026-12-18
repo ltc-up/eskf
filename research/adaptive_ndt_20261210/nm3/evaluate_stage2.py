@@ -6,9 +6,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 ROOT=Path(sys.argv[1]);rows=[json.loads(l) for l in (ROOT/'results/stage2b_alignment.jsonl').open()]
 if len(rows)!=32 or len({(r['dataset'],r['frame'],r['mode']) for r in rows})!=32:raise ValueError('incomplete Stage2b')
-CAP={'T8':Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv'),'E1':Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')}
+CAP={'T8':Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv'),'E1':Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')}
 cap={tag:{int(r['physical_frame_id']):r for r in csv.DictReader(path.open())} for tag,path in CAP.items()}
-e1gt={int(r['frame']):r for r in csv.DictReader(open('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'))}
+e1gt={int(r['frame']):r for r in csv.DictReader(open('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'))}
 sys.path.insert(0,'/home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210')
 import e1_geometry
 t,p,q,_,_=e1_geometry.gt()

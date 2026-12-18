@@ -6,16 +6,16 @@ import numpy as np
 from scipy.spatial.transform import Rotation,Slerp
 
 ROOT=Path('/media/ltc/新加卷/autoeagle')
-CAP=ROOT/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
-GT=ROOT/'phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'
-SIMGT=ROOT/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
-FA6=ROOT/'phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
-P0GN=ROOT/'phase_fa6_geometry_validation_2026-12-15/results/p0_gn.json'
-UDF=ROOT/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
-UPDATES=ROOT/'phase_adaptive_ndt_e1_2026-12-10/analysis/e1r_lidar_updates.json'
-NDT=ROOT/'phase_fa6r_frontend_audit_2026-12-15/results/native_ndt_replay.json'
-GEOM=ROOT/'phase_fa6r_frontend_audit_2026-12-15/results/geometry_qualification_recheck_14f50b1.json'
-OUT=ROOT/'phase_fa6r_frontend_audit_2026-12-15'
+CAP=ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
+GT=ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'
+SIMGT=ROOT/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+FA6=ROOT/'eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
+P0GN=ROOT/'eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/p0_gn.json'
+UDF=ROOT/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
+UPDATES=ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/e1r_lidar_updates.json'
+NDT=ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/results/native_ndt_replay.json'
+GEOM=ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/results/geometry_qualification_recheck_14f50b1.json'
+OUT=ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15'
 
 def rows(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))

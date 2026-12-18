@@ -2,7 +2,7 @@
 
 ## 研究资格和数据
 
-继承 NM5/NM6 的有效负结果，不重启匹配器、R/P 扫描或几何级融合。生产仓库、默认配置、原始 MCAP 未改。原生 `DelayedReplay` 三臂均由同一个归档 15D 状态、完整 P、held IMU 初始化，并按已导出的 Bosch IMU、Kistler 和 atomic LiDAR Match 事件运行；三个主要 10 s 窗各约 1000 IMU、1000 Kistler、100 LiDAR，Kistler/LiDAR 事件均被接纳，没有 Wheel。另在 49.1 和 145.3 s 窗扩大速度耦合消融。研究产物在 `/media/ltc/新加卷/autoeagle/phase_nm7_motion_2026-12-11/`。基础分支输入由 NM6 的 `nm6_export_events.py` 导出；本轮产物含 `arrival_*.csv`、`decouple_*.csv`、Kistler 更新轨迹、`same_initial_kinematics.csv`、`velocity_audit.csv`、`yaw_counterfactual.csv` 和 Source 配准记录。
+继承 NM5/NM6 的有效负结果，不重启匹配器、R/P 扫描或几何级融合。生产仓库、默认配置、原始 MCAP 未改。原生 `DelayedReplay` 三臂均由同一个归档 15D 状态、完整 P、held IMU 初始化，并按已导出的 Bosch IMU、Kistler 和 atomic LiDAR Match 事件运行；三个主要 10 s 窗各约 1000 IMU、1000 Kistler、100 LiDAR，Kistler/LiDAR 事件均被接纳，没有 Wheel。另在 49.1 和 145.3 s 窗扩大速度耦合消融。研究产物在 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm7_motion_2026-12-11/`。基础分支输入由 NM6 的 `nm6_export_events.py` 导出；本轮产物含 `arrival_*.csv`、`decouple_*.csv`、Kistler 更新轨迹、`same_initial_kinematics.csv`、`velocity_audit.csv`、`yaw_counterfactual.csv` 和 Source 配准记录。
 
 **完整更新重放尚未合格。** 相同事件的 Header 顺序与归档 `event_id` 到达顺序重放，在三窗的查询轨迹数值一致；这排除了该两种排序作为所见差异的主要原因。归档 `states.csv` 的采样间隔中位约 102 ms。用归档自身的精确 Header 对照研究分支（仅对 100 ms 研究轨迹插值），以同一 base_link 杆臂换算后，49.1/85.8/118.6/145.3/197.7 s 窗的 XY 差异中位依次为 14.7/12.5/10.9/8.4/12.8 cm，最大为 19.4/17.2/15.9/34.3/16.0 cm。故旧查询时刻的 17.5 cm 差异不能归因于稀疏归档插值；研究状态不是可精确复现原生完整历史的 checkpoint。1 s 预滚动从更早归档状态重建反而产生约 1.3–1.5 m 差异，不能视为有效修复。未取得“完整更新控制臂复现原生轨迹”的资格，以下分支消融只支持**同初态、同事件、研究重放内部**机制结论，不支持生产闭环收益。
 

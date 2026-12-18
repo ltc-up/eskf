@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 MAP_A=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
-MAP_B=Path('/media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd')
+MAP_B=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd')
 EXPECTED_A='7d34abe29e3416400deeb9ddd51c1e549f42e19f4fcbd59568345712fce6d054'
 EXPECTED_B='07f39c4c55a47155bf7a2b06cd8fa5b42a5f2b9a5c43d8027506a09ba04f813c'
 

@@ -7,7 +7,7 @@ import statistics
 from pathlib import Path
 from scipy.spatial.transform import Rotation
 
-ROOT = Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15')
+ROOT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15')
 RES = ROOT / 'results'
 
 def read(name):
@@ -35,7 +35,7 @@ def scene(e):
 
 def main():
     data=read('e1_diagnostic.json'); rows=[]; by={}
-    gt_path=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
+    gt_path=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
     with gt_path.open(newline='') as f: gt_by_header={int(r['header_ns']):r for r in csv.DictReader(f)}
     arms=['N0','G0','G1A','G1B','P0']
     for e in data['events']:
@@ -128,7 +128,7 @@ def main():
     (RES/'window_manifest_recheck.json').write_text(json.dumps({'mapping_source':'E1 capture_header_windows_ns + gt_pairs.csv exact Header join','windows':windows},indent=2))
 
     p0=read('p0_gn.json'); maps=read('map_group_2x2.json'); num=read('numerical_trace.json'); eq=read('equivalence_checks.json'); budget=read('budget_60_vs_120.json'); geom=read('e1_geometry_qualification.json'); bridge=read('real_bridge_audit.json'); synth=read('bridge_synthetic.json')
-    fa5=json.loads(Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json').read_text())
+    fa5=json.loads(Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json').read_text())
     lookup={(r['scope'],r['method']):r for r in summaries}
     bend_windows=[s for s in summaries if s['method']=='N0' and s['scope'].startswith('window_') and
                   next(w for w in windows if f"window_{w['window']}"==s['scope'])['scene']=='high_speed_bend']

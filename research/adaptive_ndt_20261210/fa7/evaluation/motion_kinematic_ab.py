@@ -6,7 +6,7 @@ import numpy as np,rosbag2_py
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation,Slerp
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15';MCAP=BASE/'SIM-1/eskf_ndt_omp_full2/output/output_0.mcap';GT=BASE/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15';MCAP=BASE/'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output/output_0.mcap';GT=BASE/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
 ODOM='/localization/pose_twist_fusion_filter/kinematic_state';TWIST='/localization/twist_estimator/twist_from_ins';ANCHORS=[49.0,85.8,118.6,145.3,197.7];HORIZONS=[.1,.5,1.,2.,5.,10.]
 # From auto-eagle-main fast_lio/config/a2rl_race.urdf.xacro: base_link->front_wheel x=1.606m, front_wheel->kistler x=-0.049m, aligned axes. The kistlerCallback lever correction is v_base = v_sensor - omega x r_sensor.
 KISTLER_R_BASE_M=np.array([1.557,0.0,0.0])

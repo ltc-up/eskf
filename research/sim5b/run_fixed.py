@@ -10,8 +10,8 @@ import time
 
 import yaml
 
-DEFAULT_ARCHIVE = Path('/media/ltc/新加卷/autoeagle/SIM-5B')
-SOURCE = Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
+DEFAULT_ARCHIVE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-5B')
+SOURCE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ['/clock', '/initialpose3d', '/sensor/bosch/imu', '/sensor/kistler/measurement', '/sensor/kistler/status',
           '/vehicle/eav26_bsu/wheels_speed', '/localization/lidar_match']

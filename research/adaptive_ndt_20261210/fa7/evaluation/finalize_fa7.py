@@ -3,7 +3,7 @@
 import csv,json,hashlib,math,statistics,subprocess,sys
 from pathlib import Path
 import numpy as np
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15');ROOT=Path(__file__).resolve().parents[4]
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15');ROOT=Path(__file__).resolve().parents[4]
 def loadj(p):
  with open(p) as f:return json.load(f)
 def rows(p):
@@ -147,7 +147,7 @@ The production EKF source audit and system-level Header-time comparison remain h
  docs=ROOT/'docs/adaptive_ndt_20261210';docs.mkdir(parents=True,exist_ok=True);(docs/'FA7_SPATIAL_BIAS_RESULTS.md').write_text(report)
  # Update RESEARCH_INDEX and phase README minimally, idempotent.
  idx=ROOT/'docs/RESEARCH_INDEX.md';s=idx.read_text() if idx.exists() else '# Localization Research Index\n'
- section=f'## Phase FA7: spatial bias, objective complementarity and motion model checks (2026-12-15)\n\nFA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B gradients/profiles on {len(frames)} frozen frames, and tests {len(p4)} seed perturbations on the manifest-defined windows. 118.6/197.7 s are one physical bend; no non-GT online-identifiable complementarity was found, so no joint matcher was promoted. A same-origin raw map vs 0.8m ROI nearest-distance check shows representation-density effects but is not an oracle map. FA7-M verifies the production EKF planar equations and converter path; open-loop M-A/M-B shows mixed scene/horizon effects, while native 15D vy-only ablation and motion-Seed-to-NDT remain NOT_RUN. See [FA7 report](adaptive_ndt_20261210/FA7_SPATIAL_BIAS_RESULTS.md), [FA7 source](../research/adaptive_ndt_20261210/fa7/README.md), and [external archive](</media/ltc/新加卷/autoeagle/phase_fa7_spatial_bias_2026-12-15/REPORT.md>).\n\n'
+ section=f'## Phase FA7: spatial bias, objective complementarity and motion model checks (2026-12-15)\n\nFA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B gradients/profiles on {len(frames)} frozen frames, and tests {len(p4)} seed perturbations on the manifest-defined windows. 118.6/197.7 s are one physical bend; no non-GT online-identifiable complementarity was found, so no joint matcher was promoted. A same-origin raw map vs 0.8m ROI nearest-distance check shows representation-density effects but is not an oracle map. FA7-M verifies the production EKF planar equations and converter path; open-loop M-A/M-B shows mixed scene/horizon effects, while native 15D vy-only ablation and motion-Seed-to-NDT remain NOT_RUN. See [FA7 report](adaptive_ndt_20261210/FA7_SPATIAL_BIAS_RESULTS.md), [FA7 source](../research/adaptive_ndt_20261210/fa7/README.md), and [external archive](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15/REPORT.md>).\n\n'
  if '## Phase FA7:' not in s:idx.write_text(section+s)
  readme=docs/'README.md';r=readme.read_text() if readme.exists() else '# Adaptive NDT Research\n'
  if 'FA7_SPATIAL_BIAS_RESULTS.md' not in r:r+='\n## FA7\n\nSee [FA7 spatial bias, complementarity and motion model results](FA7_SPATIAL_BIAS_RESULTS.md).\n'

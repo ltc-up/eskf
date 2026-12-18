@@ -2,9 +2,9 @@
 
 行号按2026-12-10本地实际工作树自动解析；这些是本报告的源码证据，不是仅凭文件名推断。后续文件修改会使行号变化，应以manifest SHA和函数名再核对。
 
-- KISS: `1ffa7d7512f10bfc8b1185095011fa31184019e3`，源码 `/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp`。
-- LIOEKF: `5a76a92cde8054c0b3456adeab664de2e7167e5b`，源码 `/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF`。
-- MAD: `cb47d832164a9404b1ffa3a48e1777c579287c81`，源码 `/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp`。
+- KISS: `1ffa7d7512f10bfc8b1185095011fa31184019e3`，源码 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp`。
+- LIOEKF: `5a76a92cde8054c0b3456adeab664de2e7167e5b`，源码 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF`。
+- MAD: `cb47d832164a9404b1ffa3a48e1777c579287c81`，源码 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp`。
 - FAR: `ef20510316ad1f8dbf2e428e4a193f700493eccd`，源码 `/home/ltc/flyagle/3rd_party/FAR-LIO`。
 
 | ID | 文件 / 函数 | 核对行 |
@@ -48,26 +48,26 @@
 | D02 | [LidarDeskew::process_pending_scans](</home/ltc/flyagle/auto-eagle/src/a2rl_localization/lidar_deskew/src/lidar_deskew.cpp:334>) | 334 |
 | D03 | [LidarDeskew::deskew_and_publish](</home/ltc/flyagle/auto-eagle/src/a2rl_localization/lidar_deskew/src/lidar_deskew.cpp:363>) | 363 |
 | D04 | [LidarPoseEstimation](</home/ltc/flyagle/auto-eagle/src/a2rl_localization/lidar_deskew/src/lidar_pose_estimation.cpp:41>) | 41 |
-| K01 | [KISS AdaptiveThreshold](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Threshold.cpp:30>) | 30 |
-| K02 | [KISS RegisterFrame](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/pipeline/KissICP.cpp:35>) | 35 |
-| K03 | [KISS BuildLinearSystem](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Registration.cpp:80>) | 80 |
-| K04 | [KISS Preprocessor::Preprocess](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Preprocessing.cpp:40>) | 40 |
-| K05 | [KISS VoxelHashMap::GetClosestNeighbor](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/VoxelHashMap.cpp:46>) | 46 |
+| K01 | [KISS AdaptiveThreshold](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Threshold.cpp:30>) | 30 |
+| K02 | [KISS RegisterFrame](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/pipeline/KissICP.cpp:35>) | 35 |
+| K03 | [KISS BuildLinearSystem](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Registration.cpp:80>) | 80 |
+| K04 | [KISS Preprocessor::Preprocess](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Preprocessing.cpp:40>) | 40 |
+| K05 | [KISS VoxelHashMap::GetClosestNeighbor](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/VoxelHashMap.cpp:46>) | 46 |
 | F01 | [FAR AdaptiveThreshold::set_model_deviation](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/modules/threshold_handler/include/threshold_handler/adaptive_threshold.hpp:55>) | 55 |
 | F02 | [FAR pipeline 阈值调用链](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/odometry_pipeline/include/odometry_pipeline/odometry_pipeline_impl.hpp:181>) | 181 |
 | F03 | [FAR robust_kernel_weight](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/modules/robust_kernel/include/robust_kernel/robust_kernel.hpp:31>) | 31 |
 | F04 | [FAR ConstantCovariance](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/modules/covariance_handler/include/covariance_handler/constant_covariance.hpp:52>) | 52 |
 | F05 | [FAR CUDA_GICP_EXT 编译期类型](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/base/odometry_types/include/odometry_types/odometry_config.hpp:198>) | 198 |
 | F06 | [FAR Gauss-Newton 求解](</home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/odometry_cpp/modules/registration_handler/include/registration_handler/registration_handler_base.hpp:282>) | 282 |
-| L01 | [LIO-EKF::statePropagation](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:224>) | 224 |
-| L02 | [LIO-EKF::lidarUpdate](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:302>) | 302 |
-| L03 | [LIO-EKF sigma-point 尺度传播](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/unscendent_transform.hpp:80>) | 80 |
-| L04 | [LIO-EKF::ekfPredict](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:433>) | 433 |
-| L05 | [LIO-EKF::stateFeedback](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:473>) | 473 |
-| M01 | [MADtree::build](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:47>) | 47 |
-| M02 | [MADtree::bestMatchingLeafFast](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:144>) | 144 |
-| M03 | [MADicp::update](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) | 74 |
-| M04 | [MADicp::errorAndJacobian](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:59>) | 59 |
-| M05 | [MAD Pipeline::compute](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/pipeline.cpp:125>) | 125 |
+| L01 | [LIO-EKF::statePropagation](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:224>) | 224 |
+| L02 | [LIO-EKF::lidarUpdate](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:302>) | 302 |
+| L03 | [LIO-EKF sigma-point 尺度传播](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/unscendent_transform.hpp:80>) | 80 |
+| L04 | [LIO-EKF::ekfPredict](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:433>) | 433 |
+| L05 | [LIO-EKF::stateFeedback](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:473>) | 473 |
+| M01 | [MADtree::build](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:47>) | 47 |
+| M02 | [MADtree::bestMatchingLeafFast](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:144>) | 144 |
+| M03 | [MADicp::update](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) | 74 |
+| M04 | [MADicp::errorAndJacobian](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:59>) | 59 |
+| M05 | [MAD Pipeline::compute](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/pipeline.cpp:125>) | 125 |
 
-源码SHA见 [baseline_manifest.json](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)。参考工程下载不等于已构建或在A2RL验证。
+源码SHA见 [baseline_manifest.json](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)。参考工程下载不等于已构建或在A2RL验证。

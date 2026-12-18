@@ -14,16 +14,16 @@ from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import bui
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField, RADIUS_M, CAP_M2, EPSILON, _compact, _cap, _smoothstep
 
 BASE=Path('/media/ltc/新加卷/autoeagle')
-ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
-CAP=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
-GT=BASE/'phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'
-SIMGT=BASE/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
-CHAIN=BASE/'phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.json'
+ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
+CAP=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
+GT=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv'
+SIMGT=BASE/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+CHAIN=BASE/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.json'
 PRIOR=ARCH/'prior_reconstruction.json'
-UDF=BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
-FA6=BASE/'phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
+UDF=BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'
+FA6=BASE/'eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
 NATIVE_MAN=ARCH/'native_exports/manifest.json'
-CACHE=BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_cache'
+CACHE=BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_cache'
 WINDOW_FRAMES={1:set(range(470,480)),2:set(range(838,848)),4:set(range(1165,1175)),6:set(range(1906,1916))}
 FRAMES=set().union(*WINDOW_FRAMES.values())
 if os.environ.get('FA7_WINDOW_FILTER'):FRAMES=WINDOW_FRAMES[int(os.environ['FA7_WINDOW_FILTER'])]

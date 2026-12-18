@@ -68,8 +68,8 @@ B/C 的逐帧 Header 重建覆盖 4,597/4,603 条。纵向先验绝对误差 P95
 
 全程 MCAP 与配置保存在外置卷：
 
-- A/B：`/media/ltc/新加卷/autoeagle/SIM-1/ekf_ndt_omp_full2/`、`eskf_ndt_omp_full2/`
-- C：`/media/ltc/新加卷/autoeagle/SIM-2/cuda_ndt_eskf_full4/`
-- D：`/media/ltc/新加卷/autoeagle/SIM-2/far_lio_full1/`
+- A/B：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/`、`eskf_ndt_omp_full2/`
+- C：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/cuda_ndt_eskf_full4/`
+- D：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/far_lio_full1/`
 
 C/D 均为从 bag 起点 1× 播放至 EOF、统一物理初始位姿、GT 离线评分。分析报告的绝对指标来自 SIM-1 同一 GT 评分器口径；D 的状态输出另经该口径评分。D 的匹配位姿独立评分作为“前端输出与 GT 的差异”，不表示 ESKF 或 FAR 后端结果。原始数据和地图没有复制进 Git。

@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[4];sys.path[:0]=[str(ROOT),str(ROOT/'resea
 from historical_audit import udf_field_impl_snapshot as ioimpl
 from geometry.native_surface_score import build_components,NativeSurfaceScore
 from research.adaptive_ndt_20261210.fa3.optimization.candidates import _pose
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12');OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results')
 def summary(v):
  v=np.asarray(v);return {'norm':float(np.linalg.norm(v)),'components':v.sum(0).tolist(),'sum_point_norms':float(np.linalg.norm(v,axis=1).sum()),'count':int(len(v))}
 def cos(a,b):return float(a@b/(np.linalg.norm(a)*np.linalg.norm(b))) if np.linalg.norm(a)*np.linalg.norm(b)>1e-15 else None

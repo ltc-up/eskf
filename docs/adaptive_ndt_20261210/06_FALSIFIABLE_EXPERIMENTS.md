@@ -10,8 +10,8 @@ SIM-0正常managed单点检查已做：4597帧fitness≤1.0482，4/10边界无�
 
 | 资料 | 已有内容与用途 | 不能补造 |
 |---|---|---|
-| SIM-1 B / SIM-0 | `/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/`；GT、atomic、真实ESKF Seed、events/profile、freeze config | manifest未记录精确Deskew scan/ROI快照；由轨迹重建ROI不等于原target；GT物理参考点契约沿SIM1/3，约+.23m共同差不反拟合 |
-| I10-P5/S1 | [9帧清单](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../phase_i10p5_s1_seed_observability_2026-12-07/fixed_inputs/selected_inputs_with_controls.csv>)，13209/13734/22620/22718/23166/38645/41264/41388/47400；保存fused scan、ROI、真实H1 ESKF Seed及Header | 原backend是CUDA，作为当前OMP诊断输入可用，不能称OMP历史原输出复现；无GT |
+| SIM-1 B / SIM-0 | `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../SIM-1/eskf_ndt_omp_full2/`；GT、atomic、真实ESKF Seed、events/profile、freeze config | manifest未记录精确Deskew scan/ROI快照；由轨迹重建ROI不等于原target；GT物理参考点契约沿SIM1/3，约+.23m共同差不反拟合 |
+| I10-P5/S1 | [9帧清单](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../phase_i10p5_s1_seed_observability_2026-12-07/fixed_inputs/selected_inputs_with_controls.csv>)，13209/13734/22620/22718/23166/38645/41264/41388/47400；保存fused scan、ROI、真实H1 ESKF Seed及Header | 原backend是CUDA，作为当前OMP诊断输入可用，不能称OMP历史原输出复现；无GT |
 | S1/P2补测 | fixed Scan/ROI/Seed及合法ROS CUDA contract验证，邻域/扰动已有响应 | 不重跑已有13点小扰动网格；不把finite-domain分支变化当恢复准确率 |
 | SIM8B Loop44 B0/M1/M2 | 真OMP闭环Seed/Match/Prior/Post、managed决策；516.806–518.005s/宽窗历史事件 | 无连续绝对GT，未索引到同窗精确scan/ROI不得强称固定输入可复配；已有25高F统计直接继承 |
 | O1/O2与20261017固定输入 | 既有Gaussian/贡献/错误分支、密度/邻域因果反例 | 多为CUDA/生产EKF Seed或proxy，不能拼成真实ESKF连续错误Seed序列 |

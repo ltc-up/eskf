@@ -41,4 +41,4 @@ FA11 中 4 个未参与冻结 Map-A/B pose pair 的 LiDAR 事件为 observation 
 
 ## 复现与文件
 
-分析入口为 `research/adaptive_ndt_20261210/fa12/evaluation/analyze_closed_loop.py`。输入 manifest、运行配置、完整 MCAP、逐帧结果、报告和 SHA256 保存在 `/media/ltc/新加卷/autoeagle/phase_fa12_mapb_closed_loop_2026-12-16/`。图表包括共同状态时间序列、共同色标空间误差图、高速弯路段比较。关键汇总由 `summary.json` 和 CSV 动态生成。
+分析入口为 `research/adaptive_ndt_20261210/fa12/evaluation/analyze_closed_loop.py`。输入 manifest、运行配置、完整 MCAP、逐帧结果、报告和 SHA256 保存在 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa12_mapb_closed_loop_2026-12-16/`。图表包括共同状态时间序列、共同色标空间误差图、高速弯路段比较。关键汇总由 `summary.json` 和 CSV 动态生成。

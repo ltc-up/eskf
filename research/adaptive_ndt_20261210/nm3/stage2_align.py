@@ -8,8 +8,8 @@ from scipy.spatial.transform import Rotation
 from nm3_field import Field,objective,pose_points
 DT=np.dtype([('key','<i4',(3,)),('n','<i4'),('mean','<f8',(3,)),('cov','<f8',(3,3))])
 IDX={
- 'T8':Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv'),
- 'E1':Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'),
+ 'T8':Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv'),
+ 'E1':Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'),
 }
 
 def sha(path):

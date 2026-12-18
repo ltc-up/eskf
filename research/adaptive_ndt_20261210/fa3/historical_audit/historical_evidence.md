@@ -2,7 +2,7 @@
 
 ## FA2 structured endpoints
 
-`/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json` is the source for all seven FA2 N0/N1/H1 records. N0 is the native PCL-OMP reference. N1 (same research L-BFGS-B objective) sometimes stopped on relative-cost reduction with large scaled gradient norms; these `success` flags are not physical convergence certificates. H1-L has both accepted statuses and `ABNORMAL_TERMINATION_IN_LNSRCH` and should not be precision-ranked as if every terminal were a valid optimum.
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json` is the source for all seven FA2 N0/N1/H1 records. N0 is the native PCL-OMP reference. N1 (same research L-BFGS-B objective) sometimes stopped on relative-cost reduction with large scaled gradient norms; these `success` flags are not physical convergence certificates. H1-L has both accepted statuses and `ABNORMAL_TERMINATION_IN_LNSRCH` and should not be precision-ranked as if every terminal were a valid optimum.
 
 FA2's `finalize_fa2.py` hardcodes a test-count string, replaces report text after formatting, and writes some metrics under a misleading pairwise-span key. Counts available from structured records are internally consistent, but archived pytest output did not substantiate the exact test-count prose. FA3 emits report values directly from structured results.
 

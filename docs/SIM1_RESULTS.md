@@ -55,7 +55,7 @@ Reproduce the two full runs with the checked-in SIM-1 launch/configuration and `
 
 Full MCAPs, manifests, configs, profiler CSVs, ESKF states/events, logs and per-run `core_metrics.json` are on the external volume:
 
-- `/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/`
-- `/media/ltc/新加卷/autoeagle/SIM-1/ekf_ndt_omp_full2/`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/`
 
 No source bag, map, MCAP or large build output is committed to Git. No production underlay files were modified in this SIM-1 run.

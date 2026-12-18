@@ -7,8 +7,8 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[4]
 BASE=Path('/media/ltc/新加卷/autoeagle')
-OUT=BASE/'phase_fa7r_motion_udf_2026-12-15'
-FA7=BASE/'phase_fa7_spatial_bias_2026-12-15'
+OUT=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15'
+FA7=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
 
 def read(path):
     with path.open(newline='') as f:return list(csv.DictReader(f))
@@ -288,7 +288,7 @@ def main():
     docs.mkdir(parents=True,exist_ok=True)
     (docs/'FA7R_RESULTS.md').write_text(report)
     idx=ROOT/'docs/RESEARCH_INDEX.md';s=idx.read_text() if idx.exists() else '# Research Index\n'
-    section='\n## Phase FA7-R: motion contract and UDF local direction (2026-12-15)\n\nSIM-1 extrinsics were corrected to the simulator-confirmed 3.157m Kistler arm; the former 1.557m FA7-M motion attribution is superseded. Full SIM-1 NDT Header scoring shows repeat-route lateral bias, but physical surface offsets remain insufficiently supported. UDF’s 40/40 GT-oracle descent is not estimate-only correction: its own gradient lowers UDF energy without consistent lateral GT improvement. No local correction or joint matcher is admitted. See [FA7-R report](adaptive_ndt_20261210/FA7R_RESULTS.md) and [external archive](</media/ltc/新加卷/autoeagle/phase_fa7r_motion_udf_2026-12-15/REPORT.md>).\n'
+    section='\n## Phase FA7-R: motion contract and UDF local direction (2026-12-15)\n\nSIM-1 extrinsics were corrected to the simulator-confirmed 3.157m Kistler arm; the former 1.557m FA7-M motion attribution is superseded. Full SIM-1 NDT Header scoring shows repeat-route lateral bias, but physical surface offsets remain insufficiently supported. UDF’s 40/40 GT-oracle descent is not estimate-only correction: its own gradient lowers UDF energy without consistent lateral GT improvement. No local correction or joint matcher is admitted. See [FA7-R report](adaptive_ndt_20261210/FA7R_RESULTS.md) and [external archive](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/REPORT.md>).\n'
     if '## Phase FA7-R:' not in s:idx.write_text(s.rstrip()+section+'\n')
     readme=docs/'README.md';r=readme.read_text() if readme.exists() else '# Adaptive NDT research\n'
     if 'FA7R_RESULTS.md' not in r:readme.write_text(r.rstrip()+'\n\n## FA7-R\n\nSee [FA7-R results](FA7R_RESULTS.md).\n')

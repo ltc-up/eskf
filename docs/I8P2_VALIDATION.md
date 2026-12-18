@@ -8,7 +8,7 @@ ESKF 5/5 CTest 目标、95/95 GoogleTest 用例通过；NDT 4/4 现有合成测�
 未运行 research replay 可执行文件、smoke ROS 脚本、bag/PCD读入、长时间ROS闭环或数据实验。
 没有精度优越性结论，没有生产 GO 结论。
 
-最终原始日志位于 `/media/ltc/新加卷/autoeagle/phase_i8p2_2026-12-04/`：
+最终原始日志位于 `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p2_2026-12-04/`：
 `build_ascii.log`、`ctest.log`、`build_ndt_final.log`、`ctest_ndt_final.log`，
 及各 build 子目录的 XML/LastTest.log。`reference` 为固定版本源码；`delivery` 为提交、补丁和源代码归档。
 `/tmp/i8p2-volume` 仅是此卷目录的 ASCII 符号链接，构建产物实际位于新加卷；未复制原始数据。

@@ -19,11 +19,11 @@
 
 细项、全部终点、窗口摘要、目标剖面及门状态见外置归档：
 
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/REPORT.md`
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/qualification_audit.md`
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.csv`
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/error_complementarity.json`
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/gate_results.json`
-- `/media/ltc/新加卷/autoeagle/phase_fa6r_frontend_audit_2026-12-15/figures/e1_four_window_signed_lateral.png`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/REPORT.md`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/qualification_audit.md`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/seed_prior_match_gt.csv`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/error_complementarity.json`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/gate_results.json`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15/figures/e1_four_window_signed_lateral.png`
 
 研究复现脚本位于 `research/adaptive_ndt_20261210/fa6r/evaluation/`。外置归档 `SHA256SUMS` 校验逐帧结果及生成报告。

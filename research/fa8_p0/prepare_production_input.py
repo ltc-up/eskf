@@ -11,10 +11,10 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
 
-BASE = Path('/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/motion_ablation/native_synced_inputs')
-RAW = Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
-NDT = Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
-OUT = Path('/media/ltc/新加卷/autoeagle/phase_fa8_p0_production_ekf_2026-12-16/sim0_ekf_inputs_15s_v3')
+BASE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16/motion_ablation/native_synced_inputs')
+RAW = Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+NDT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
+OUT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_p0_production_ekf_2026-12-16/sim0_ekf_inputs_15s_v3')
 INIT = 1_796_629_149_193_363_904
 START, END = INIT - 5_000_000_000, INIT + 10_000_000_000
 RAW_EXTRA = {

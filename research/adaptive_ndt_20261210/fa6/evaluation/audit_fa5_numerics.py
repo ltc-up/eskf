@@ -13,10 +13,10 @@ from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels im
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField,_compact,_cap,_smoothstep
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
-FA3=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
-FA2=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-FA5=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
+FA3=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
+FA2=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+FA5=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 class Trace(Registration):
  def __init__(self,*a,**kw):super().__init__(*a,**kw);self.evals=[];self.accepted=[]

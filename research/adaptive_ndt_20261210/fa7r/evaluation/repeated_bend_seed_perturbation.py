@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 ROOT=Path(__file__).resolve().parents[4];sys.path.insert(0,str(ROOT/'research/adaptive_ndt_20261210/fa7/evaluation'))
 import seed_perturbation_diagnostic as old
-BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'phase_fa7r_motion_udf_2026-12-15';E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt';CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv'
+BASE=Path('/media/ltc/新加卷/autoeagle');OUT=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15';E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt';CAP=E1/'capture/capture_index_precise.csv';GT=E1.parent/'analysis/gt_pairs.csv'
 FRAMES=[1170,1911]
 def rows(p):
  with p.open(newline='') as f:return list(csv.DictReader(f))

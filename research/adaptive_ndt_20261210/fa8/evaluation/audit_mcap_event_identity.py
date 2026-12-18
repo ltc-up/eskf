@@ -7,11 +7,11 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
 BASE=Path('/media/ltc/新加卷/autoeagle')
-RUN=BASE/'SIM-1/eskf_ndt_omp_full2'
+RUN=BASE/'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2'
 MCAP=RUN/'output/output_0.mcap'
 EVENTS=RUN/'events.csv'
-SCORED=BASE/'phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv'
-OUT=BASE/'phase_fa8_spatial_bias_2026-12-16'
+SCORED=BASE/'eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15/sim1_ndt_header_scored.csv'
+OUT=BASE/'eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16'
 TOPIC='/localization/eskf/lidar_observation'
 
 def readcsv(p):

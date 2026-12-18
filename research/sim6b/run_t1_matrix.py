@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SIM6B = Path('/media/ltc/新加卷/autoeagle/SIM-6B')
-SRC = Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
-OVERLAY = Path('/media/ltc/新加卷/autoeagle/SIM-5B/install/eskf_localizer')
+SIM6B = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-6B')
+SRC = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
+OVERLAY = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-5B/install/eskf_localizer')
 
 # Window anchors (seconds relative to the first LiDAR Header):
 #   static   GT 20-30 s  -> rel 13.6-23.6

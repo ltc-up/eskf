@@ -1,6 +1,6 @@
 # KISS-ICP、FAR-LIO、LIO-EKF、MAD-ICP 原理与源码审查
 
-以下明确区分 **[P]论文、[S]源码、[E]作者/项目实验、[H]面向本系统假设**。官方源码固定commit见 [版本manifest](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)；KISS/LIO/MAD下载到外置卷，FAR使用本地干净版本 `ef20510316ad1f8dbf2e428e4a193f700493eccd`，不更新已有仓库。论文PDF及公式页渲染保存在同目录 references。MAD下载版本包含补充材料VI–VIII/算法；LIO-EKF官方仓库及论文所列资源中未取得独立补充文档，不据此编造附加设计。
+以下明确区分 **[P]论文、[S]源码、[E]作者/项目实验、[H]面向本系统假设**。官方源码固定commit见 [版本manifest](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/baseline_manifest.json>)；KISS/LIO/MAD下载到外置卷，FAR使用本地干净版本 `ef20510316ad1f8dbf2e428e4a193f700493eccd`，不更新已有仓库。论文PDF及公式页渲染保存在同目录 references。MAD下载版本包含补充材料VI–VIII/算法；LIO-EKF官方仓库及论文所列资源中未取得独立补充文档，不据此编造附加设计。
 
 ## 1. KISS-ICP
 
@@ -8,7 +8,7 @@
 
 [P] 原论文 [Vizzo et al., RA-L 2023](https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/vizzo2023ral.pdf)，III-A运动预测/去畸变、III-B采样、III-C地图、III-D自适应距离（式5–10）、III-E求解（式11–15）。其核心是恒速模型预测，运动补偿后两级采样，frame-to-local-map点到点ICP，历史模型偏差为关联距离与鲁棒估计提供尺度。作者实验证明整套设计在其数据集具备泛化性，不是固定先验地图绝对定位可靠性证明。
 
-[S] [KISS RegisterFrame](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/pipeline/KissICP.cpp:35>) 的变换顺序：
+[S] [KISS RegisterFrame](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/pipeline/KissICP.cpp:35>) 的变换顺序：
 
 ```
 T_seed,k = T_last · ΔT_last
@@ -23,7 +23,7 @@ Dk = T_seed,k⁻¹ T_match,k
 
 它是半径≤r_max点被偏差变换移动的三角不等式上界；是**预测模型所需纠正量**，不是最终残差、位姿真值误差、车辆每帧行驶距离或Gaussian sigma的直接测量。
 
-[KISS AdaptiveThreshold](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Threshold.cpp:30>) 构造 `SSE=initial_threshold², n=1`；若 `δk>min_motion_threshold` 才 `SSE+=δk²,n++`，返回 `σ=sqrt(SSE/n)`。当前pipeline默认 initial=2m、min=.1m、range100m；初次关联范围实际为6m，不能把变量名initial_threshold等同论文表格的τ0。这个统计没有减均值，严格是有先验伪样本的RMS；不是任意误差分布的无偏标准差。
+[KISS AdaptiveThreshold](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Threshold.cpp:30>) 构造 `SSE=initial_threshold², n=1`；若 `δk>min_motion_threshold` 才 `SSE+=δk²,n++`，返回 `σ=sqrt(SSE/n)`。当前pipeline默认 initial=2m、min=.1m、range100m；初次关联范围实际为6m，不能把变量名initial_threshold等同论文表格的τ0。这个统计没有减均值，严格是有先验伪样本的RMS；不是任意误差分布的无偏标准差。
 
 ### 1.2 初始化、遗忘与污染
 
@@ -33,9 +33,9 @@ Dk = T_seed,k⁻¹ T_match,k
 
 ### 1.3 关联、核、优化与采样
 
-[S] [KISS VoxelHashMap::GetClosestNeighbor](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/VoxelHashMap.cpp:46>) 搜索当前hash voxel与周围26格原始保留点，再按3σ过滤。**放宽3σ不会扩展这27格的物理搜索支持**。每voxel最多20点并以最小间距维护；local map随pose更新、删除过远voxel，非固定先验地图。
+[S] [KISS VoxelHashMap::GetClosestNeighbor](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/VoxelHashMap.cpp:46>) 搜索当前hash voxel与周围26格原始保留点，再按3σ过滤。**放宽3σ不会扩展这27格的物理搜索支持**。每voxel最多20点并以最小间距维护；local map随pose更新、删除过远voxel，非固定先验地图。
 
-[S] [KISS BuildLinearSystem](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Registration.cpp:80>) 构建点到点三维残差，左扰动J=`[I,-[p_map]×]`，加权JᵀJ/Jᵀr，LDLT解一次6维GN，再左乘变换，直到dx范数小或max迭代。源码有默认500次上限；论文III-E描述不设最大迭代，不能混用。
+[S] [KISS BuildLinearSystem](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Registration.cpp:80>) 构建点到点三维残差，左扰动J=`[I,-[p_map]×]`，加权JᵀJ/Jᵀr，LDLT解一次6维GN，再左乘变换，直到dx范数小或max迭代。源码有默认500次上限；论文III-E描述不设最大迭代，不能混用。
 
 特别注意当前实现权重：
 
@@ -43,7 +43,7 @@ Dk = T_seed,k⁻¹ T_match,k
 
 这是当前代码的数值表达式；若把σ当米，则式中相加量的单位需重定义，不能直接转写为常规 `σ⁴/(σ²+r²)²` 声称逐字等价。论文式13及历史实现含 `/3`，当前版本已经改变调用尺度。移植时应显式定义 squared scale `κ [m²]` 或 std `s[m]`，并验证权重曲线，不能以相同Geman-McClure名称忽略参数约定。这里指出实现约定差别，不在本轮修官方代码。
 
-[S] [KISS Preprocessor::Preprocess](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Preprocessing.cpp:40>) 去畸变按归一化逐点时间u用 `Exp((u−1)Log ΔT_last)p` 对齐扫描末端，range裁剪；双采样先.5v用于地图，再1.5v用于求解，保留原点而非质心。零时间跨度、时间字段缺失等需单独契约验证；本项目已有三云deskew，不能二次套用KISS deskew。
+[S] [KISS Preprocessor::Preprocess](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/kiss-icp/cpp/kiss_icp/core/Preprocessing.cpp:40>) 去畸变按归一化逐点时间u用 `Exp((u−1)Log ΔT_last)p` 对齐扫描末端，range裁剪；双采样先.5v用于地图，再1.5v用于求解，保留原点而非质心。零时间跨度、时间字段缺失等需单独契约验证；本项目已有三云deskew，不能二次套用KISS deskew。
 
 [H] 高速加减速时δ增大会允许大一些的正确关联；它无法修正传感器时间错位、地图不存在对应面、遥远错误分支，也不保证较大关联门保留的是正确几何。长时错误反馈中，尺度可能污染或无变化，两者均不能作全局分支信号。
 
@@ -95,7 +95,7 @@ Dk = T_seed,k⁻¹ T_match,k
 
 [P] [Wu et al., ICRA 2024](https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/wu2024icra.pdf)，III-A式1–6状态与误差传播；III-B式7–15点到点观测/信息形式更新；III-C式16–18预测、地图离散和range噪声构成关联阈值。方法使用较好的INS预测，使单次EKF线性化即可给出有效更新；“简单”依赖预测和关联质量，不表示任意错误Seed也无需迭代。
 
-[S] 状态为15D误差 `[δp,δv,δφ,δbg,δba]`，map/global Phi-angle姿态误差；`imuPropagation.cpp::insMechanization`处理角/速度增量及coning/sculling项；[LIO-EKF::statePropagation](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:224>)传播Phi、Q。初始化配置提供初始pose/速度/bias及std，重力常数源码为9.782940329221166。它并非当前右乘body-error模型的逐项等价版本。
+[S] 状态为15D误差 `[δp,δv,δφ,δbg,δba]`，map/global Phi-angle姿态误差；`imuPropagation.cpp::insMechanization`处理角/速度增量及coning/sculling项；[LIO-EKF::statePropagation](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:224>)传播Phi、Q。初始化配置提供初始pose/速度/bias及std，重力常数源码为9.782940329221166。它并非当前右乘body-error模型的逐项等价版本。
 
 [S] IMU推进时按LiDAR时间与相邻IMU的关系选择先更、后更或拆分IMU；`processScan`以预测运动deskew，双voxel采样，变换到IMU frame。KISS v0.2.10提供voxel map；不是当前下载KISS main的接口/参数都相同。其地图是在线构建，固定先验地图需要另适配。
 
@@ -107,15 +107,15 @@ Dk = T_seed,k⁻¹ T_match,k
 
 以相对运动协方差经unscented transform得到σ²p2p，地图项σ²map=v²/m（式17），range项σ²range；假设独立，论文式18为 `τ=3 sqrt(σ²p2p+σ²map+σ²range)`。这三个量的意义是**关联距离容忍度**，不是输出位姿误差置信区间。
 
-[S] [LIO-EKF::ekfPredict](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:433>) 同时维护posterior `Cov_` 和 `Imu_Prediction_Covariance_`；后者在LiDAR更新后置零，按Phi/Q在IMU间传播，表示自上次LiDAR以来累积过程误差（另加小数值floor），并非完整posterior pose P。
+[S] [LIO-EKF::ekfPredict](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:433>) 同时维护posterior `Cov_` 和 `Imu_Prediction_Covariance_`；后者在LiDAR更新后置零，按Phi/Q在IMU间传播，表示自上次LiDAR以来累积过程误差（另加小数值floor），并非完整posterior pose P。
 
-[S] [LIO-EKF::lidarUpdate](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:302>) 保留pose6×6的p/att及交叉项，map uncertainty实际=`voxel_size²/max_points_per_voxel`（容量参数，不是每voxel实测密度）、range实际固定`.05²`，**代码系数为6而不是论文3**。定义过的SIGMA_POINT/POINT_NOISE_COV未被该更新路径采用；不把未用变量当实际观测模型。
+[S] [LIO-EKF::lidarUpdate](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:302>) 保留pose6×6的p/att及交叉项，map uncertainty实际=`voxel_size²/max_points_per_voxel`（容量参数，不是每voxel实测密度）、range实际固定`.05²`，**代码系数为6而不是论文3**。定义过的SIGMA_POINT/POINT_NOISE_COV未被该更新路径采用；不把未用变量当实际观测模型。
 
-[S] [LIO-EKF sigma-point 尺度传播](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/unscendent_transform.hpp:80>) 用13个 `Exp(±L_col)·mean` sigma poses（L为协方差Cholesky），变换d时**量程硬编码100m**；均值乘1/13，variance为`.5 Σ(d_i−mean)²`，并非直接套库默认UT权重。代码mean relative_pose取 `bodystate_pre⁻¹bodystate_cur`，而pre在每IMU末刷新；它与“相邻LiDAR相对运动”文字不自动等价，需要时间分支进一步核对，不能不经推导复制。上述差别足以排除逐字移植阈值参数。
+[S] [LIO-EKF sigma-point 尺度传播](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/unscendent_transform.hpp:80>) 用13个 `Exp(±L_col)·mean` sigma poses（L为协方差Cholesky），变换d时**量程硬编码100m**；均值乘1/13，variance为`.5 Σ(d_i−mean)²`，并非直接套库默认UT权重。代码mean relative_pose取 `bodystate_pre⁻¹bodystate_cur`，而pre在每IMU末刷新；它与“相邻LiDAR相对运动”文字不自动等价，需要时间分支进一步核对，不能不经推导复制。上述差别足以排除逐字移植阈值参数。
 
 ### 3.3 更新的实际数学
 
-[S] 在prior处找点到点对应，r=`p_world−q_map`，H位置I、姿态`[p_world−t]×`（符合其误差注入符号）。点权重源码固定`R_inv=1000I`，不是每点Σpred+Σrange的完整异方差白化。累积 `A=ΣHᵀR⁻¹H, b=ΣHᵀR⁻¹r`，解 `δ=(A+P⁻¹)⁻¹b`、`KH=(A+P⁻¹)⁻¹A`，一次更新P再反馈p/v/R/bg/ba（[LIO-EKF::stateFeedback](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:473>)）。避免构建3N×3N矩阵是实时性来源之一。
+[S] 在prior处找点到点对应，r=`p_world−q_map`，H位置I、姿态`[p_world−t]×`（符合其误差注入符号）。点权重源码固定`R_inv=1000I`，不是每点Σpred+Σrange的完整异方差白化。累积 `A=ΣHᵀR⁻¹H, b=ΣHᵀR⁻¹r`，解 `δ=(A+P⁻¹)⁻¹b`、`KH=(A+P⁻¹)⁻¹A`，一次更新P再反馈p/v/R/bg/ba（[LIO-EKF::stateFeedback](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/LIO-EKF/src/lio_ekf.cpp:473>)）。避免构建3N×3N矩阵是实时性来源之一。
 
 [S] 源码有`max_iteration`循环，随附四份config均为1；不能说源码绝不支持多次。实际used路径Cov更新=`Cov−KH Cov`，而另一个通用ekfUpdate函数有Joseph形式；不能把后者冒称LiDAR实际路径。当前系统保留Joseph，无需跟随更改。
 
@@ -139,15 +139,15 @@ Dk = T_seed,k⁻¹ T_match,k
 
 ### 4.2 几何表示与数据选择的真实落点
 
-[S] [MADtree::build](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:47>) 对节点点集计算μ/C与特征向量；沿最大主轴分裂。最大包围盒尺度低于b_max停止；薄方向bbox低于b_min时保存plane_predecessor，让更小叶子继承较大尺度稳定normal。少于3点时从祖先借normal。叶子用最近实际点替换代表均值，减少质心离表面的问题。
+[S] [MADtree::build](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:47>) 对节点点集计算μ/C与特征向量；沿最大主轴分裂。最大包围盒尺度低于b_max停止；薄方向bbox低于b_min时保存plane_predecessor，让更小叶子继承较大尺度稳定normal。少于3点时从祖先借normal。叶子用最近实际点替换代表均值，减少质心离表面的问题。
 
-[S] [MADtree::bestMatchingLeafFast](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:144>) **沿PCA分裂面单路径下降，不回溯**，并非通用kd-tree精确Euclidean nearest neighbour。[MADicp::update](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) 再做球范围检查 `r=b_max+b_ratio||p_source||`，以量程增加容忍半径；这不是KISS基于运动历史的阈值。
+[S] [MADtree::bestMatchingLeafFast](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/tools/mad_tree.cpp:144>) **沿PCA分裂面单路径下降，不回溯**，并非通用kd-tree精确Euclidean nearest neighbour。[MADicp::update](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) 再做球范围检查 `r=b_max+b_ratio||p_source||`，以量程增加容忍半径；这不是KISS基于运动历史的阈值。
 
-[S] [MADicp::errorAndJacobian](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:59>) 使用target normal做点到面残差 `e=n_fᵀ(Rp_m+t−p_f)`；右扰动J=`[nᵀR, -nᵀR[p_m]×]`。[MADicp::update](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) Huber的内部阈为构造时`sqrt(rho_ker)`，再乘 **target面厚度权重 `(1−bbox_f(0)/min_ball)²`**。它保留更可信薄面的贡献；不是按H特征向量挑一个“最优点子集”，也没有全局重复结构检测器。应验证bbox范围、薄面假设与动态物体，不据权重高直接信任绝对位姿。
+[S] [MADicp::errorAndJacobian](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:59>) 使用target normal做点到面残差 `e=n_fᵀ(Rp_m+t−p_f)`；右扰动J=`[nᵀR, -nᵀR[p_m]×]`。[MADicp::update](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/mad_icp.cpp:74>) Huber的内部阈为构造时`sqrt(rho_ker)`，再乘 **target面厚度权重 `(1−bbox_f(0)/min_ball)²`**。它保留更可信薄面的贡献；不是按H特征向量挑一个“最优点子集”，也没有全局重复结构检测器。应验证bbox范围、薄面假设与动态物体，不据权重高直接信任绝对位姿。
 
 ### 4.3 优化、uncertainty与地图
 
-[S] `MADicp::updateState`累积H/b，LDLT解δ，右乘增量。[MAD Pipeline::compute](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/pipeline.cpp:125>) 并行对多个keyframe树关联，同一source可对不同树贡献；有max迭代和real-time剩余预算。`matched_`最后轮会清空重算，但提前anytime退出时可能保留此前轮匹配union，故support ratio的时刻语义不能默认与最终位姿一致。
+[S] `MADicp::updateState`累积H/b，LDLT解δ，右乘增量。[MAD Pipeline::compute](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/references/mad-icp/mad_icp/src/odometry/pipeline.cpp:125>) 并行对多个keyframe树关联，同一source可对不同树贡献；有max迭代和real-time剩余预算。`matched_`最后轮会清空重算，但提前anytime退出时可能保留此前轮匹配union，故support ratio的时刻语义不能默认与最终位姿一致。
 
 [S] `current_frame->weight=det(H⁻¹)`，当匹配叶比例低于p_th时，从候选队列取最小weight的帧入forest，限制keyframe数量。信息量决定**选择哪张图**，支持比例决定**何时换图**。这不是在线标定的6D R，也没有显式处理全局多模态、残差相关、固定地图误差、鲁棒权重估计或chart单位归一化。
 

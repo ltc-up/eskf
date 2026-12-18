@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-ARCHIVE=Path('/media/ltc/新加卷/autoeagle/phase_fa7r_motion_udf_2026-12-15')
+ARCHIVE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa7r_motion_udf_2026-12-15')
 
 class FA7RReportInvariants(unittest.TestCase):
     @classmethod

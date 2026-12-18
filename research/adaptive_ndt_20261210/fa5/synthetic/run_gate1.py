@@ -11,7 +11,7 @@ from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import Continu
 from research.adaptive_ndt_20261210.fa5.tests.test_continuous_field import plane,native
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14')
 
 def fd(field,x,arm):
     h=1e-6;v=[]

@@ -3,7 +3,7 @@
 Status: research note for SIM-8 (single 15-D error-state ESKF, NDT-OMP map→base_link pose at 10 Hz sim / 20 Hz car, Bosch IMU, Kistler optical velocity, wheel speeds, no online GT).
 Retrieval date: 2026-12-09. All thresholds and formulas below are quoted from the paper text or from the actual repository code; anything inferred or unverified is flagged explicitly (Section 7).
 
-Repositories and papers were kept off the system disk: FAR-LIO was cloned to `/media/ltc/新加卷/autoeagle/SIM-8/lit/FAR-LIO/`, the Lee full text to `/media/ltc/新加卷/autoeagle/SIM-8/lit/lee2024/`. The production checkout `/home/ltc/flyagle/auto-eagle` was not touched.
+Repositories and papers were kept off the system disk: FAR-LIO was cloned to `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/FAR-LIO/`, the Lee full text to `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/lee2024/`. The production checkout `/home/ltc/flyagle/auto-eagle` was not touched.
 
 ---
 
@@ -161,7 +161,7 @@ Author-acknowledged limitation (verified quote): "We designed a real-world test 
 
 ## 3. FAR-LIO — actual implemented mechanisms
 
-All paths below are relative to `/media/ltc/新加卷/autoeagle/SIM-8/lit/FAR-LIO/`.
+All paths below are relative to `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/FAR-LIO/`.
 
 ### 3.1 Filter structure (code)
 
@@ -434,12 +434,12 @@ Recommendation: keep the ESKF's standard `S`-based update, but drive R (or an ex
 
 ### Local artifacts (not part of the repo, kept on the external volume)
 
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/lee2024/lee2024.pdf`
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/lee2024/lee2024.html`
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/crossref.json`
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/arxiv_meta.xml`
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/kissicp_crossref.json`
-- `/media/ltc/新加卷/autoeagle/SIM-8/lit/FAR-LIO/` (git clone, HEAD `ef20510316ad1f8dbf2e428e4a193f700493eccd`)
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/lee2024/lee2024.pdf`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/lee2024/lee2024.html`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/crossref.json`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/arxiv_meta.xml`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/kissicp_crossref.json`
+- `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/lit/FAR-LIO/` (git clone, HEAD `ef20510316ad1f8dbf2e428e4a193f700493eccd`)
 
 ### Key FAR-LIO code paths (relative to the clone root)
 

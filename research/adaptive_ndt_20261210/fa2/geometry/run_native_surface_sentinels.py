@@ -13,11 +13,11 @@ from historical_audit import udf_field_impl_snapshot as ioimpl
 from optimization.patch_registration import left_jacobian,skew
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components,NativeSurfaceScore
 
-E1=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
-T8=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
-E1GT=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
-T8GT=Path('/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv')
-OUT_NATIVE=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native')
+E1=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
+T8=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
+E1GT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
+T8GT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv')
+OUT_NATIVE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native')
 EVENTS=(('E1',16),('E1',26),('E1',46),('E1',65),('T8',1),('T8',45),('T8',89))
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def read(p):

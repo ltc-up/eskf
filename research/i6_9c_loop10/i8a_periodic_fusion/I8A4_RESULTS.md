@@ -84,20 +84,20 @@ The inputs and outputs are not copied here. I7-G causal source, I7-I FAR-LIO out
 ```bash
 # Release replay binary (built from the formal package)
 /tmp/i8a4_build/eskf_localizer/i8a3_replay \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
   /tmp/i8a4_six_modes_1145 \
   --duration-s=1142 --wall-timeout-s=3600 \
   --windows=836:870,888:910,921.214946:941.214946,974:1000,1025:1075,1121.214946:1141.214946 \
   --modes=A,F5,periodic_single,periodic_far_reference,periodic_bounded,periodic_bounded_raw_hf_speed
 
 python3 research/i6_9c_loop10/i8a_periodic_fusion/analyze_i8a4.py \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
-  /media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv \
+  /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/full_event_trace.csv.seed.csv \
   /tmp/i8a4_six_modes_1145.states.csv /tmp/i8a4_six_modes_1145.diagnostics.csv \
   /tmp/i8a4_analysis_1145 \
-  --far-csv /media/ltc/新加卷/autoeagle/phase_i7i_far_lio_2026-11-30/i7i_far_full.csv \
-  --original-ekf-csv /media/ltc/新加卷/autoeagle/phase_i1_eskf/acceptance_2026-11-28/i7b_loop10_2026-11-29/run/original_ekf_target.csv \
+  --far-csv /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7i_far_lio_2026-11-30/i7i_far_full.csv \
+  --original-ekf-csv /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i1_eskf/acceptance_2026-11-28/i7b_loop10_2026-11-29/run/original_ekf_target.csv \
   --bag-start-ns 1792252424310191843
 ```
 

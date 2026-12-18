@@ -17,7 +17,7 @@ from rosidl_runtime_py.utilities import get_message
 
 ROOT = Path(__file__).resolve().parents[2]
 RESEARCH = Path(__file__).resolve().parent
-ARCHIVE = Path(os.environ.get("I10P2_ARCHIVE", "/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05"))
+ARCHIVE = Path(os.environ.get("I10P2_ARCHIVE", "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05"))
 BAG = Path("/media/ltc/T7/loop8_loc")
 MAP = Path("/home/ltc/flyagle/data/map_data/map_1224.pcd")
 BASE_NS = 1791995938851263474

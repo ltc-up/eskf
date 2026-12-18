@@ -4,7 +4,7 @@
 
 本页承接 [09 同帧 GT/预测 P](09_E1_GEOMETRY_AND_PRIOR_RESULTS.md) 与 [10 E1-R 关联/传递](10_E1R_ASSOCIATION_AND_TRANSFER.md)，不重开历史 GICP/CUDA 的分辨率、FROBENIUS/SPECTRUM、错误 Seed 盆地、LM 或直接扩大 DIRECT7 的负结果。当前正常高速弯的实际 scan-Header LiDAR prior 往往优于 NDT Match；低 NDT fitness、低 NIS 和满秩不能说明绝对地图姿态正确。C1 选择性变薄与 DIRECT27 的既定实现分别 NO-GO。固定输入 69 帧只是七个短窗的机制筛选，不是独立场景数量为 69 的验收。
 
-本轮新增一项**研究独立、无 GT 进入优化**的连续多平面地图场实际 align，称为 **NM1**。源码文件因实验创建顺序名为 [e2_surfel_field.cpp](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/e2_surfel_field.cpp>)，结果保存在沿用的外置 `phase_adaptive_ndt_e2_2026-12-10` 目录下的 [69 帧 CSV](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/e2_surfel_field.csv>)；[运行 manifest](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/nm1_manifest.json>) 固定源码/二进制/输入/输出哈希和常数。这里的目录名不代表既定分阶段实验中的 E2 固定观测融合已经执行。NM1 以同一冻结 source/ROI/精确 Seed 为输入，不改变生产仓库、默认配置、ESKF R/P 或 DelayedReplay。**本实现 NO-GO 晋级**：一窗有真实配对收益，但跨窗不稳且优化耗时超过 50 ms 帧周期；连续地图场方向本身未被这个单一实现穷尽。
+本轮新增一项**研究独立、无 GT 进入优化**的连续多平面地图场实际 align，称为 **NM1**。源码文件因实验创建顺序名为 [e2_surfel_field.cpp](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/e2_surfel_field.cpp>)，结果保存在沿用的外置 `phase_adaptive_ndt_e2_2026-12-10` 目录下的 [69 帧 CSV](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/e2_surfel_field.csv>)；[运行 manifest](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/nm1_manifest.json>) 固定源码/二进制/输入/输出哈希和常数。这里的目录名不代表既定分阶段实验中的 E2 固定观测融合已经执行。NM1 以同一冻结 source/ROI/精确 Seed 为输入，不改变生产仓库、默认配置、ESKF R/P 或 DelayedReplay。**本实现 NO-GO 晋级**：一窗有真实配对收益，但跨窗不稳且优化耗时超过 50 ms 帧周期；连续地图场方向本身未被这个单一实现穷尽。
 
 ## 为什么尝试新的配准目标
 
@@ -64,7 +64,7 @@ E1-R 证明 DIRECT27 的新增 pair 有实质指数权重，却未改善正常�
 
 ## 69 帧实际配准结果与决策
 
-[同 Header 配对与敏感性 JSON](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/analysis/e2_gt_compare.json>) 使用同一精确冻结输入的离线 NDT C0 作基线。NM1 69/69 按自身优化停止条件收敛，迭代中位 10、最多 15，七个预选窗各一帧解析梯度与中心差分最大绝对差 `2.50×10⁻⁵`。这些是实现资格，不能证明几何目标正确。NM1 对 C0 的横向绝对误差改善总体中位 **2.31 mm**；≥5 cm 改善 12 帧、恶化 1 帧，但改善中 **10 帧来自同一个 85.8 s 窗**，另外 2 帧来自 145.2 s 窗，不能当作 12 个独立成功场景。
+[同 Header 配对与敏感性 JSON](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/analysis/e2_gt_compare.json>) 使用同一精确冻结输入的离线 NDT C0 作基线。NM1 69/69 按自身优化停止条件收敛，迭代中位 10、最多 15，七个预选窗各一帧解析梯度与中心差分最大绝对差 `2.50×10⁻⁵`。这些是实现资格，不能证明几何目标正确。NM1 对 C0 的横向绝对误差改善总体中位 **2.31 mm**；≥5 cm 改善 12 帧、恶化 1 帧，但改善中 **10 帧来自同一个 85.8 s 窗**，另外 2 帧来自 145.2 s 窗，不能当作 12 个独立成功场景。
 
 | GT 预选窗 | 帧数 | NM1 相对 C0 横向绝对误差改善中位 | ≥5 cm 改善/恶化 | NM1 XY 优于 Seed |
 |---|---:|---:|---:|---:|

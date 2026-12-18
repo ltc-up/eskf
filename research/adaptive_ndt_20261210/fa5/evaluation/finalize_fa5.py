@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[4]
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14')
 R=OUT/'results'
 
 def median(v):return float(statistics.median(v))

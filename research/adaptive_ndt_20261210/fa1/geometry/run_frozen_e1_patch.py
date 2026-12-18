@@ -9,9 +9,9 @@ sys.path.insert(0,str(ROOT/'research/adaptive_ndt_20261210/fa1'))
 from historical_audit import udf_field_impl_snapshot as ioimpl
 from geometry.gaussian_patch_field import GaussianPatchField
 from optimization.patch_registration import align
-CAP=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
-GT=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results')
+CAP=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
+GT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/analysis/gt_pairs.csv')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results')
 EVENTS=(16,26,46,65)
 def rows(p):
  with p.open(newline='') as f:return list(csv.DictReader(f))

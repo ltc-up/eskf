@@ -10,8 +10,8 @@ import time
 
 import yaml
 
-DEFAULT_ARCHIVE = Path('/media/ltc/新加卷/autoeagle/phase_i10p3_state_information_2026-12-05')
-SOURCE = Path('/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05/replays')
+DEFAULT_ARCHIVE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p3_state_information_2026-12-05')
+SOURCE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05/replays')
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ['/clock', '/initialpose3d', '/sensor/bosch/imu', '/vectornav/raw/imu',
           '/sensor/kistler/measurement', '/sensor/kistler/status',

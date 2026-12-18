@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 sys.path.insert(0,str(Path(__file__).parent))
 import udf_t8_cached as old
-ROOT=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10');CAP=ROOT/'eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv';GT=ROOT/'analysis/gt_pairs.csv';BAG=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag');OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm4_frontend_system_2026-12-11');W=(1,2,4,6)
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10');CAP=ROOT/'eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv';GT=ROOT/'analysis/gt_pairs.csv';BAG=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm4_frontend_system_2026-12-11');W=(1,2,4,6)
 def readcsv(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))
 def win(e):

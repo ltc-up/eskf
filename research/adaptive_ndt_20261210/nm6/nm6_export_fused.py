@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import PointCloud2
-E=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11')
+E=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11')
 SENTINEL={470,475,838,843,1165,1170,1907,1911}
 def sha(p):
  h=hashlib.sha256()

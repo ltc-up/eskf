@@ -2,7 +2,7 @@
 """Run requested FA3/FA2 regression tests and archive parsed pytest summary."""
 import json,re,subprocess
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[4];ARC=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
+ROOT=Path(__file__).resolve().parents[4];ARC=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
 def main():
  cmd=['python3','-m','pytest','-p','no:cacheprovider','research/adaptive_ndt_20261210/fa3/tests/test_fa3.py','research/adaptive_ndt_20261210/fa2/tests/test_native_surface_score.py','-q']
  cp=subprocess.run(cmd,cwd=ROOT,text=True,capture_output=True);out=cp.stdout+cp.stderr;m=re.search(r'(?:(\d+) passed)?(?:,?\s*(\d+) failed)?\s+in\s+([0-9.]+)s',out)

@@ -22,9 +22,9 @@ from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1] / "sim1"
-DATA = Path("/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag")
-OUT = Path("/media/ltc/新加卷/autoeagle/SIM-8/closed_loop")
-SIM8_INSTALL = Path("/media/ltc/新加卷/autoeagle/SIM-8/install")
+DATA = Path("/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag")
+OUT = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/closed_loop")
+SIM8_INSTALL = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/install")
 MAP = Path("/home/ltc/flyagle/data/map_data/yas_north_0911.pcd")
 R_NED_ENU = Rotation.from_matrix([[0, 1, 0], [1, 0, 0], [0, 0, -1]])
 R_NWU_ENU = Rotation.from_euler("z", 90, degrees=True)
@@ -173,8 +173,8 @@ def main():
         manifest["input_fault_manifest"] = json.loads(input_manifest.read_text())
     (run / "manifest.json").write_text(json.dumps(manifest, indent=2))
     env = os.environ.copy()
-    ndt_prefix = "/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp"
-    helper_prefix = "/media/ltc/新加卷/autoeagle/phase_i10p1_gicp_residual_2026-12-05/install"
+    ndt_prefix = "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp"
+    helper_prefix = "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p1_gicp_residual_2026-12-05/install"
     sim8_eskf_lib = str(SIM8_INSTALL / "eskf_localizer/lib")
     extra_libs = [sim8_eskf_lib, ndt_prefix + "/lib", helper_prefix + "/lidar/lib",
                   helper_prefix + "/param_management_cpp/lib",
@@ -194,7 +194,7 @@ def main():
                                            text=True, capture_output=True, check=True,
                                            timeout=10).stdout.strip()
     if not prefixes["lidar_fusion_undistorition"].startswith(
-            "/media/ltc/新加卷/autoeagle/SIM-1/install_fusion/"):
+            "/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/install_fusion/"):
         raise RuntimeError(f"wrong fusion frontend overlay: {prefixes['lidar_fusion_undistorition']}")
     if not prefixes["eskf_localizer"].startswith(str(SIM8_INSTALL) + "/"):
         raise RuntimeError(f"wrong ESKF overlay: {prefixes['eskf_localizer']}")
@@ -208,7 +208,7 @@ def main():
     manifest["resolved_eskf_core_library"] = core_line
     (run / "manifest.json").write_text(json.dumps(manifest, indent=2))
     if prefixes["lidar_ndt"] != (
-            "/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/"
+            "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_high_speed_recovery_2026-12-06/"
             "install/frontend_gicp"):
         raise RuntimeError(f"wrong NDT frontend overlay: {prefixes['lidar_ndt']}")
     manifest["resolved_package_prefixes"] = prefixes

@@ -8,7 +8,7 @@ ROOT=Path('/home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210')
 sys.path.insert(0,str(ROOT))
 import nm4_relative_motion as old
 import e1_geometry
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm5_accuracy_bias_2026-12-11')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm5_accuracy_bias_2026-12-11')
 H=(.1,.5,1.,2.,5.,10.)
 def run():
     sensor=old.get_sensor();k=sensor['/sensor/kistler/measurement'];imu=sensor['/sensor/bosch/imu'];status=sensor['/sensor/kistler/status']

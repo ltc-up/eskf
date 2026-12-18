@@ -283,9 +283,9 @@ def compare_reference(source_bag, outdir):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument('--mcap',default='/media/ltc/新加卷/autoeagle/phase_i9p2_closed_loop_2026-12-05/replays/A_startline_full_loop8_after_reboot/ros_outputs')
+    ap.add_argument('--mcap',default='/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9p2_closed_loop_2026-12-05/replays/A_startline_full_loop8_after_reboot/ros_outputs')
     ap.add_argument('--source-bag',default='/media/ltc/T7/loop8_loc')
-    ap.add_argument('--outdir',default='/media/ltc/新加卷/autoeagle/phase_i9p2_closed_loop_2026-12-05/analysis/A_startline_full_loop8_after_reboot')
+    ap.add_argument('--outdir',default='/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9p2_closed_loop_2026-12-05/analysis/A_startline_full_loop8_after_reboot')
     a=ap.parse_args(); out=Path(a.outdir)
     s=collect_output(a.mcap,out); c=compare_reference(a.source_bag,out)
     s['source_pose_count']=c['source_production_pose_count']

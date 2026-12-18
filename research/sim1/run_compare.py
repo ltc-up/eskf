@@ -8,8 +8,8 @@ from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation
 
 ROOT=Path(__file__).resolve().parent
-DATA=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
-OUT=Path('/media/ltc/新加卷/autoeagle/SIM-1')
+DATA=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1')
 MAP=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
 R_NED_ENU=Rotation.from_matrix([[0,1,0],[1,0,0],[0,0,-1]])
 R_NWU_ENU=Rotation.from_euler('z',90,degrees=True)

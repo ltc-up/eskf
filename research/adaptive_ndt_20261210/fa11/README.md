@@ -10,7 +10,7 @@ FA11 replays the native C++ ESKF continuously while substituting only the 6DoF p
 - Finalizer: `evaluation/finalize_fa11.py` derives qualification, report, summary table and checksums from the structured run records.
 - Replay configurations: `research/replay_test_runner/fa11_map_pair.example.yaml` and `fa11_no_lidar.example.yaml`; both use the unified replay runner.
 
-External archive: `/media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/`.
+External archive: `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa11_mapb_eskf_transfer_2026-12-16/`.
 
 ## Reproduction outline
 
@@ -21,7 +21,7 @@ Run the unified runner from the repository root:
 ```bash
 python3 research/replay_test_runner/replay_test_runner.py \
   research/replay_test_runner/fa11_map_pair.example.yaml \
-  --output /media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/run_fixed_pose_ab_final
+  --output /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa11_mapb_eskf_transfer_2026-12-16/run_fixed_pose_ab_final
 ```
 
 The saved configuration inherits the qualified SIM-0 initialization input and warmup contract. The recorded experiment continued from initialization through 395.5 simulated seconds in a single playback; it did not launch a separate full-bag replay for each arm. Run the no-LiDAR reference separately only when its prediction comparison is needed:
@@ -29,7 +29,7 @@ The saved configuration inherits the qualified SIM-0 initialization input and wa
 ```bash
 python3 research/replay_test_runner/replay_test_runner.py \
   research/replay_test_runner/fa11_no_lidar.example.yaml \
-  --output /media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/run_no_lidar
+  --output /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa11_mapb_eskf_transfer_2026-12-16/run_no_lidar
 ```
 
 Rebuild derived tables from the captured native traces with the exact arguments preserved in the archive command log, then run `evaluation/finalize_fa11.py`. No GT pose enters the map-pose replacement or ESKF update.

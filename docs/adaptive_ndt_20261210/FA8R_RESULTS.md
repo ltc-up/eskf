@@ -1,6 +1,6 @@
 # FA8-R: Dynamic velocity ablation and static LiDAR attribution
 
-The full archive is `/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/fa8r_dynamic_2026-12-16/`.
+The full archive is `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16/fa8r_dynamic_2026-12-16/`.
 
 The original SIM-0 bag's `/flyeagle/a2rl/vn/ins` carries a custom `timestamp.nanoseconds` and reports the `vectornav_ant1` antenna position, not `base_link`. Applying the recorded static TF chain (`base_link→local_origin→vectornav_ant1`, net translation `[1.4, 0, 1.37] m`) and INS RPY, then interpolating to the initialization and first LiDAR Scan Headers, gives base-link XY differences from same-Header GT of 7.1 μm and 0.86 μm. This checks frame/time conversion within the simulator; it is not independent accuracy evidence because INS and GT may share simulator truth.
 

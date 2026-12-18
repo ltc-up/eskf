@@ -8,7 +8,7 @@
 
 ```bash
 python3 research/i8p1/run_loop10_ros.py \
-  --out /media/ltc/新加卷/autoeagle/phase_i8p3_2026-12-04/A_350_1160 \
+  --out /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p3_2026-12-04/A_350_1160 \
   --start 350 --duration 810 \
   --eskf-config research/i8p3/config/A_full_atomic.yaml \
   --ndt-config research/i8p3/config/ndt_atomic.yaml \
@@ -21,10 +21,10 @@ R1使用`R1_full_atomic.yaml`和独立输出目录。R2配置只作后续研究�
 
 ```bash
 python3 research/i8p3/analyze_i8p3.py \
-  --bag /media/ltc/新加卷/autoeagle/phase_i8p3_2026-12-04/A_350_1160/ros_outputs \
-  --ndt-profile /media/ltc/新加卷/autoeagle/phase_i8p3_2026-12-04/A_350_1160/ndt_profile \
-  --reference-npz /media/ltc/新加卷/autoeagle/phase_i8p1_production_2026-12-02/ekf_reference_350_1160/ros_output_arrays.npz \
-  --out /media/ltc/新加卷/autoeagle/phase_i8p3_2026-12-04/A_350_1160/analysis
+  --bag /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p3_2026-12-04/A_350_1160/ros_outputs \
+  --ndt-profile /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p3_2026-12-04/A_350_1160/ndt_profile \
+  --reference-npz /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p1_production_2026-12-02/ekf_reference_350_1160/ros_output_arrays.npz \
+  --out /media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p3_2026-12-04/A_350_1160/analysis
 ```
 
 完整结论、字段解释、事件窗口与限制见 [I8P3_RESULTS.md](I8P3_RESULTS.md)。

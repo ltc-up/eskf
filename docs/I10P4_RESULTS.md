@@ -52,8 +52,8 @@ P3 G0 的 XY R 固定观测对照亦未显示小 R 带来可信精度收益：�
 
 - P4 外置卷 Release overlay 编译成功；五个现有 CTest 目标全部通过，包含 `test_lidar_manager` 的新投影门/Jacobian 用例。
 - Python 分析脚本语法编译通过（缓存写入 `/tmp`）；A1/A2 使用当前同一脚本重新计算，配对覆盖率均为 100%。
-- 可复现入口在本仓库的 `research/i10p3/run_fixed_backend.py`；A1 使用 `config/i10p4/A1_xyz_yaw.yaml` 与 `--ablation xyz_yaw`，A2 使用 `config/i10p4/A2_tilt_3deg.yaml`、`--attitude-stddev-deg 3 3 1`。两组均为 `G1 --duration 490 --static-start-s 280 --static-end-s 450`，并指定 `--archive /media/ltc/新加卷/autoeagle/phase_i10p4_lidar_attitude_2026-12-06 --overlay /media/ltc/新加卷/autoeagle/phase_i10p4_lidar_attitude_2026-12-06/install/eskf_localizer`。分析入口为 `research/i10p4_analyze.py` 和 `research/i10p4_replay_decisions.py`；MCAP 提取复用 `research/i10p3/extract_ros_outputs.py`。
-- 归档目录：`/media/ltc/新加卷/autoeagle/phase_i10p4_lidar_attitude_2026-12-06/`。包含 P4 Release 构建、日志、A1/A2 MCAP、manifest、事件 trace、CSV 提取和分析摘要；未复制原始 bag 或地图。
+- 可复现入口在本仓库的 `research/i10p3/run_fixed_backend.py`；A1 使用 `config/i10p4/A1_xyz_yaw.yaml` 与 `--ablation xyz_yaw`，A2 使用 `config/i10p4/A2_tilt_3deg.yaml`、`--attitude-stddev-deg 3 3 1`。两组均为 `G1 --duration 490 --static-start-s 280 --static-end-s 450`，并指定 `--archive /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p4_lidar_attitude_2026-12-06 --overlay /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p4_lidar_attitude_2026-12-06/install/eskf_localizer`。分析入口为 `research/i10p4_analyze.py` 和 `research/i10p4_replay_decisions.py`；MCAP 提取复用 `research/i10p3/extract_ros_outputs.py`。
+- 归档目录：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p4_lidar_attitude_2026-12-06/`。包含 P4 Release 构建、日志、A1/A2 MCAP、manifest、事件 trace、CSV 提取和分析摘要；未复制原始 bag 或地图。
 - 关键目录：`replays/R-G1_A1_xyz_yaw`、`replays/R-G1_A2_tilt_3deg`、`analysis/A0_G1_baseline`、`analysis/A1_xyz_yaw`、`analysis/A2_tilt_3deg`。
 - 当前源代码只增加诊断投影更新及研究配置/报告，没有改变默认 6D 路径、滤波噪声或门控阈值。
 

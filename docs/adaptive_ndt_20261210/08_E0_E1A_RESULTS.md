@@ -4,7 +4,7 @@
 
 本轮完成了六个 I10-P5/S1 固定 Scan/ROI/真实 ESKF Seed 的 OMP 固定姿态诊断、等点数随机/方位删点、左右单侧删点、一帧地图块移除、KISS 原式正常历史 shadow、B 的点空间 Jacobian 数值验证与历史 P shadow，以及六帧 A0 原始 OMP 的两次 align 和完整迭代路径支持检查。输入是实车、**没有独立 GT**；下面所有实车数值仅证明机制，不能排序绝对精度。没有运行 E1a 候选 A1/A2：当前有数学定义的保守 Gaussian 支持门在六帧的 6 m 和 2.337 m 尺度下，**所有实际迭代位姿均为零动作**；0.9 m 的窄门仅删除极低 score 权重的少数 pair，也没有带 GT 的正确/错误对应证据。不存在符合本阶段准入的前端候选，强做 A1/A2 只会把零动作或潜在删约束误写成精度改进。
 
-结构化证据：[E0 资格和逐帧摘要](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_verification.json>)、[58 行固定姿态结果](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_results.csv>)、[A0 两次 align](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/e1a_a0_repeat.csv>)。独立工具为 [e0_probe.cpp](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/e0_probe.cpp>)，参数固定为 CropBox x±100/y±35/z[1,15]、VoxelGrid .8 m、mt19937(42) 随机保留最多 5000、OMP DIRECT7/resolution1.5/step .2/epsilon .01/max35/线程1；target 是每帧冻结 ROI。随机删点固定种子 741923，保留 floor(N/2)；方位缺块预设中心为车体右侧 −90°，按角距离删至与随机臂**相同点数**。左右臂按源点 y 的正负拆分；23166 的左侧为空，单侧统计记缺测。历史 Match 姿态来自 CUDA，只作为 evaluation T，不是 OMP/GT 真值。
+结构化证据：[E0 资格和逐帧摘要](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_verification.json>)、[58 行固定姿态结果](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_results.csv>)、[A0 两次 align](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/e1a_a0_repeat.csv>)。独立工具为 [e0_probe.cpp](</home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210/e0_probe.cpp>)，参数固定为 CropBox x±100/y±35/z[1,15]、VoxelGrid .8 m、mt19937(42) 随机保留最多 5000、OMP DIRECT7/resolution1.5/step .2/epsilon .01/max35/线程1；target 是每帧冻结 ROI。随机删点固定种子 741923，保留 floor(N/2)；方位缺块预设中心为车体右侧 −90°，按角距离删至与随机臂**相同点数**。左右臂按源点 y 的正负拆分；23166 的左侧为空，单侧统计记缺测。历史 Match 姿态来自 CUDA，只作为 evaluation T，不是 OMP/GT 真值。
 
 ## 工具资格
 
@@ -27,17 +27,17 @@
 
 ## E0b：局部地图失配
 
-22620 在历史 Match T 下，对冻结 ROI 的车体前右空间 `x∈[10,45)m, y∈[-35,0)m` 移除 2212 个 target 点，F **.185→6.029 m²**（32.5 倍），Gaussian pair **5071→4696**（−7.4%），native score **3032.64→2796.53**（−7.8%），Hxx **−3886.6→−3406.9**（曲率幅值 −12.4%）。这证明 F 变化同时包含目标最近邻尾部和实际优化支持丢失，不能把 F 的 32 倍变化解读为位姿误差 32 倍。第一个较小块 `[0,15)×[-10,10)` 删了 710 个 target 点但 pair/F/score 无动作；扩大块是为了形成有效支持损失，故大块结果是**探索性机制反例**，不作预登记候选晋级依据。[地图块数据](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_mapdrop_wide.csv>)。
+22620 在历史 Match T 下，对冻结 ROI 的车体前右空间 `x∈[10,45)m, y∈[-35,0)m` 移除 2212 个 target 点，F **.185→6.029 m²**（32.5 倍），Gaussian pair **5071→4696**（−7.4%），native score **3032.64→2796.53**（−7.8%），Hxx **−3886.6→−3406.9**（曲率幅值 −12.4%）。这证明 F 变化同时包含目标最近邻尾部和实际优化支持丢失，不能把 F 的 32 倍变化解读为位姿误差 32 倍。第一个较小块 `[0,15)×[-10,10)` 删了 710 个 target 点但 pair/F/score 无动作；扩大块是为了形成有效支持损失，故大块结果是**探索性机制反例**，不作预登记候选晋级依据。[地图块数据](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/e0_mapdrop_wide.csv>)。
 
 ## A：尺度及 E1a 实际路径
 
-[KISS 原式正常 shadow](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/a_shadow.json>) 用 SIM-1 的 4597 条 valid OMP Seed/Match，rmax=100 m、初始 σ=2 m、δ>.1 m 才更新累计 RMS。δ 中位 .44 m/P95 1.27 m/max 5.53 m；σ 中位 .779 m，最终 .754 m，历史最小约 .299 m。Oracle 同偏 1 m 且 Seed/Match 一致时 δ=0、σ 不动；一次 10 m 纠偏使 σ 从 2 升至 7.21 m，后续 δ<.1 时**不会遗忘**。这只是历史污染机制，连续真实错误 Seed 同步 scan/ROI 在本批输入中没有，不声称在线拒错。
+[KISS 原式正常 shadow](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/a_shadow.json>) 用 SIM-1 的 4597 条 valid OMP Seed/Match，rmax=100 m、初始 σ=2 m、δ>.1 m 才更新累计 RMS。δ 中位 .44 m/P95 1.27 m/max 5.53 m；σ 中位 .779 m，最终 .754 m，历史最小约 .299 m。Oracle 同偏 1 m 且 Seed/Match 一致时 δ=0、σ 不动；一次 10 m 纠偏使 σ 从 2 升至 7.21 m，后续 δ<.1 时**不会遗忘**。这只是历史污染机制，连续真实错误 Seed 同步 scan/ROI 在本批输入中没有，不声称在线拒错。
 
 保守支持定义为 `||Tp−μ|| ≤ √(11.345 λmax(C)) + τ`；它包含 Gaussian 置信椭球膨胀 τ 的全部点，不会误把长轴点按质心距离剔除。固定姿态与 A0 **全部迭代位姿**上，τ=6 m（KISS 初始 3σ）及 2.337 m（正常历史中位 3σ 的跨数据 shadow）均为 **0 个 pair 删除**。即便取 τ=.9 m（正常历史极低时段的约 3σ），终点每帧只删 0–8 个 pair，六帧路径最大每次迭代 3–13 个；终点被删 score 权重占比≤0.0005%，没有显示可分离的异常贡献。A0 两次重复的终点与迭代数完全一致。故 **NO-GO：当前保守球形硬门的这三个测试尺度，作为正常精度候选没有证据价值**；τ=.9 m 的微量动作也不能拿来宣称有益。这个结论不覆盖有界扩大 DIRECT7 搜索、连续权重或其他自适应机制，更不以固定 T 无动作否定动态方向。A1/A2 需要同一数据的因果尺度历史和 GT，当前不准入候选 align。
 
 ## B：预测不确定性传播
 
-实际状态 `[δp_map,δv_map,δθ_right_body,δbg,δba]`；对车体/IMU 点 `u=q_base−l_IMU`，`x_map=p_IMU+R_map,IMU u`，一阶 Jacobian `J=[I,0,−R[u]×,0,0]`，所以 `Σpoint=J Pprior Jᵀ`，保留位置–姿态交叉项。四个距离/方位点的 [有限差分](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/b_synthetic.json>) 最大绝对误差 **1.92×10⁻⁸**。历史 R-G0 10 Hz `current()` 全 15×15 P 对两个 scan 的[离线 shadow](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e0_e1a_2026-12-10/b_archived_p_shadow.json>)：22620 的车体 40m/左 15m 点 map X 标准差 .222m，仅对角 P 则 .180m；距离和交叉项确有作用。但该 trace 是**另一回放**，快照分别早于 scan Header 52.8/152.8ms，且可能是先前 LiDAR posterior；不能作为本帧首次消费的严格因果 prior。B 数学验证 **GO**，在线关联候选 **证据不足**。不得以此直接放宽 fitness 或将其 Hessian 逆作独立 R。
+实际状态 `[δp_map,δv_map,δθ_right_body,δbg,δba]`；对车体/IMU 点 `u=q_base−l_IMU`，`x_map=p_IMU+R_map,IMU u`，一阶 Jacobian `J=[I,0,−R[u]×,0,0]`，所以 `Σpoint=J Pprior Jᵀ`，保留位置–姿态交叉项。四个距离/方位点的 [有限差分](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/b_synthetic.json>) 最大绝对误差 **1.92×10⁻⁸**。历史 R-G0 10 Hz `current()` 全 15×15 P 对两个 scan 的[离线 shadow](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e0_e1a_2026-12-10/b_archived_p_shadow.json>)：22620 的车体 40m/左 15m 点 map X 标准差 .222m，仅对角 P 则 .180m；距离和交叉项确有作用。但该 trace 是**另一回放**，快照分别早于 scan Header 52.8/152.8ms，且可能是先前 LiDAR posterior；不能作为本帧首次消费的严格因果 prior。B 数学验证 **GO**，在线关联候选 **证据不足**。不得以此直接放宽 fitness 或将其 Hessian 逆作独立 R。
 
 ## C：固定地图几何及下一步最小证据
 

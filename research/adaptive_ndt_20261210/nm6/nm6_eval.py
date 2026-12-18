@@ -4,7 +4,7 @@ import csv,json,sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-E=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10');R=Path('/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11')
+E=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10');R=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11')
 def read(p):return list(csv.DictReader(open(p)))
 def wrap(x):return (x+np.pi)%(2*np.pi)-np.pi
 def run(input_csv,output_json):

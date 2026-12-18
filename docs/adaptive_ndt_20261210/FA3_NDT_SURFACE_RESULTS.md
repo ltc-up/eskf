@@ -2,7 +2,7 @@
 
 FA3 在独立分支 `codex/fa3-ndt-surface` 对 FA2 七帧哨兵完成了 N0 原生基线精确重放、DIRECT7 固定位姿关联/score核对、N2/H1-T信赖域配准、H2局部隐式表面候选、H1完整`s·G`极值分析，以及空间块删点影响预测复核。报告和结构化逐帧证据位于外置目录：
 
-`/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/`
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/`
 
 N0七帧全部与归档原生终点平移完全一致。Python adapter在全部七帧与原生DIRECT7关联身份一致，聚合score最大相对差约`1.37e-7`。但研究信赖域求解器对动态DIRECT7目标七帧均未满足梯度收敛；变化关联身份会引入分段目标跳变。H1-T和N2终点不能作精度成绩。FA2 N1的L-BFGS-B部分`success`来自relative-reduction停止，梯度仍很大；历史终点同样应降级为优化资格不足。
 

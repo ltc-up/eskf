@@ -8,10 +8,10 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.spatial.transform import Rotation, Slerp
 
-ROOT=Path('/media/ltc/新加卷/autoeagle/phase_fa8_p0_production_ekf_2026-12-16')
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_p0_production_ekf_2026-12-16')
 RUN=ROOT/'production_ekf_sim0_run_11/run_01'
-ESKF=Path('/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/replay_runner_short_window_fix_2026-12-16')
-GT_PATH=Path('/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv')
+ESKF=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16/replay_runner_short_window_fix_2026-12-16')
+GT_PATH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv')
 OUT=ROOT/'production_ekf_sim0_run_11'
 shutil.copy2('/tmp/fa8_ahrs_test_build/src/a2rl_ahrs/config/ahrs_param.yaml',OUT/'ahrs_test_config.yaml')
 for artifact in ['native_ekf_odometry.csv','native_ekf_odometry_frames.csv',

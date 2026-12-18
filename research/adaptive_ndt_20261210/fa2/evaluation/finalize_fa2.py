@@ -2,7 +2,7 @@
 """Assemble small FA2 tables/reports from immutable experiment outputs."""
 import csv,json,shutil,hashlib,itertools
 from pathlib import Path
-EXT=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
+EXT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
 REPO=Path(__file__).resolve().parents[4]
 def load(name):return json.loads((EXT/name).read_text())
 def dump(name,obj):(EXT/name).write_text(json.dumps(obj,indent=2,ensure_ascii=False)+'\n')
@@ -10,7 +10,7 @@ def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def main():
  phase=load('udf_phase_gt_recheck.json');oldphase=load('grid_phase_results.json') if (EXT/'grid_phase_results.json').exists() else None
  # Reformat phase evidence while retaining full raw JSON in the canonical file.
- raw=Path('/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results/t8_grid_phase_sentinel_results.json');old=json.loads(raw.read_text());rows=[]
+ raw=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results/t8_grid_phase_sentinel_results.json');old=json.loads(raw.read_text());rows=[]
  for e in phase['events']:
   olde=next(x for x in old['results'] if int(x['frame'])==int(e['physical_frame_id']));coords=[np for np in []]
   endpoints=[]
@@ -71,7 +71,7 @@ def main():
  shutil.copy2(REPO/'research/adaptive_ndt_20261210/fa2/candidate_math.md',EXT/'candidate_math.md')
  shutil.copy2(EXT/'uncertainty/ndt_direction_information.json',EXT/'ndt_direction_information.json')
  # The required source directory also retains a machine-readable copy of the final gate.
- manifest=load('manifest.json');manifest['inputs']['e1_capture_index']['sha256']=sha('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv');manifest['candidate_alignment_sha256']=sha(EXT/'candidate_alignments.json');manifest['candidate_math_sha256']=sha(EXT/'candidate_math.md');manifest['gate_results_sha256']=sha(EXT/'gate_results.json');manifest['source_files']={str(p.relative_to(REPO)):sha(p) for p in sorted((REPO/'research/adaptive_ndt_20261210/fa2').rglob('*')) if p.is_file()};manifest['build_binaries']={p.name:sha(p) for p in (EXT/'build').glob('*') if p.is_file()};manifest['runtime_runs']=['UDF GT recheck (3 T8 sentinels)','Patch support/exact query audit (7 events)','Patch quadratic/Huber/Welsch ablation (4 E1 events)','native NDT baseline export (7 events)','N1/H1 same-optimizer alignment (7 events)','native NDT spatial block deletion and random controls (42 runs)'];manifest['final_gate']='H1 did not pass; full sequence/independent window/CUDA/ESKF not run';dump('manifest.json',manifest)
+ manifest=load('manifest.json');manifest['inputs']['e1_capture_index']['sha256']=sha('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv');manifest['candidate_alignment_sha256']=sha(EXT/'candidate_alignments.json');manifest['candidate_math_sha256']=sha(EXT/'candidate_math.md');manifest['gate_results_sha256']=sha(EXT/'gate_results.json');manifest['source_files']={str(p.relative_to(REPO)):sha(p) for p in sorted((REPO/'research/adaptive_ndt_20261210/fa2').rglob('*')) if p.is_file()};manifest['build_binaries']={p.name:sha(p) for p in (EXT/'build').glob('*') if p.is_file()};manifest['runtime_runs']=['UDF GT recheck (3 T8 sentinels)','Patch support/exact query audit (7 events)','Patch quadratic/Huber/Welsch ablation (4 E1 events)','native NDT baseline export (7 events)','N1/H1 same-optimizer alignment (7 events)','native NDT spatial block deletion and random controls (42 runs)'];manifest['final_gate']='H1 did not pass; full sequence/independent window/CUDA/ESKF not run';dump('manifest.json',manifest)
  print('assembled FA2 reports in',EXT)
 if __name__=='__main__':
  import numpy as np

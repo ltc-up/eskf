@@ -2,7 +2,7 @@
 
 ## 范围与资格
 
-继承 NM5 `78416c2` 及报告08–19，不重做目标剖面和旧配准器筛选。研究代码在 `research/adaptive_ndt_20261210/nm6/`，二进制、输入 PCD、逐帧 CSV、manifest 和日志在 `/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11/`。生产源码、配置、原始 MCAP 和地图未修改。GT 仅评价；所有实际 NDT align 使用原归档首次消费 Seed。
+继承 NM5 `78416c2` 及报告08–19，不重做目标剖面和旧配准器筛选。研究代码在 `research/adaptive_ndt_20261210/nm6/`，二进制、输入 PCD、逐帧 CSV、manifest 和日志在 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11/`。生产源码、配置、原始 MCAP 和地图未修改。GT 仅评价；所有实际 NDT align 使用原归档首次消费 Seed。
 
 SIM-0 三路点云 topic 为 `/flyeagle/lidar_{front,left,right}/points`，仿真点字段为 `x,y,z,intensity,scan_idx,ring`，没有可靠逐点采集时刻。实际 SIM-1 融合配置关闭 undistortion；本次可复现的 fused 输入不是经运动补偿的点云。仿真接口中存在 5 mm 深度噪声与 10% dropout 设置，但是否逐束扫描及 Header 在周期中的物理时刻缺乏可验证记录。故 **GT Oracle Deskew 不适用**，不能人为赋予逐点时间。既有固定地图为 `yas_north_0911.pcd`；未找到与测试扫描独立的仿真静态场景表面或排除测试圈的独立 GT 地图，**独立地图上限未取得实验资格**。不得用同图重采样称为地图 Oracle。
 

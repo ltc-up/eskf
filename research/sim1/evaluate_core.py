@@ -8,7 +8,7 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation, Slerp
 
-BAG=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+BAG=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
 RUN=Path(sys.argv[1]); OUT=RUN/'core_metrics.json'
 R_NED_ENU=Rotation.from_matrix([[0,1,0],[1,0,0],[0,0,-1]])
 R_NWU_ENU=Rotation.from_euler('z',90,degrees=True)

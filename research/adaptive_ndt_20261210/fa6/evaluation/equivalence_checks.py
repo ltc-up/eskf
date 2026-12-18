@@ -10,7 +10,7 @@ from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import bui
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField,_compact,_cap,_smoothstep,CAP_M2
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose
-FA3=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json');FA2=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/native');FA5=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json');OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
+FA3=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/candidate_alignments.json');FA2=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/native');FA5=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def direct_single(field,x,q):
  pi,ci=field._pairs(x);b,gb=_compact(x[pi]-field.centers[ci],2.0);use=b>0;pi,ci,b,gb=pi[use],ci[use],b[use],gb[use];cnt=np.bincount(pi,minlength=len(x));ids=np.flatnonzero(cnt==1);lookup=np.full(len(x),-1,int);lookup[pi]=np.arange(len(pi));ix=lookup[ids]

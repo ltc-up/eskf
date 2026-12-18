@@ -1,6 +1,6 @@
 # FA2 raw result and report audit
 
-Input: immutable external `/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json`, `gate_results.json`, and tracked `research/adaptive_ndt_20261210/fa2/evaluation/finalize_fa2.py`.
+Input: immutable external `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json`, `gate_results.json`, and tracked `research/adaptive_ndt_20261210/fa2/evaluation/finalize_fa2.py`.
 
 ## JSON-derived status counts
 
@@ -8,7 +8,7 @@ Reproducible snippet:
 
 ```python
 import json
-p='/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json'
+p='/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/candidate_alignments.json'
 es=json.load(open(p))['events']
 for ds in ('E1','T8'):
  r=[e for e in es if e['dataset']==ds]

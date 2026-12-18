@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare ROS paths only. This file never starts a node or bag player.
 I10P2_ROOT=${I10P2_ROOT:-/home/ltc/flyagle/eskf_localizer}
-I10P2_ARCHIVE=${I10P2_ARCHIVE:-/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05}
+I10P2_ARCHIVE=${I10P2_ARCHIVE:-/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05}
 set +u
 source /opt/ros/jazzy/setup.bash
 source /home/ltc/flyagle/auto-eagle/install/setup.bash

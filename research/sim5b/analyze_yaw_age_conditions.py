@@ -4,9 +4,9 @@ import numpy as np,rosbag2_py
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation,Slerp
-B=Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
-O=Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
-E=Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/events.csv')
+B=Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+O=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
+E=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/events.csv')
 def read(path,topic,typ):
  r=rosbag2_py.SequentialReader();r.open(rosbag2_py.StorageOptions(uri=str(path),storage_id='mcap'),rosbag2_py.ConverterOptions('',''));r.set_filter(rosbag2_py.StorageFilter(topics=[topic]));x=[]
  while r.has_next():
@@ -24,4 +24,4 @@ for group,gmask in [('all',np.ones(len(to),bool)),('high_bend',high_bend),('high
  out['bins'][group]={}
  for lo,hi in [(0,.02),(.02,.05),(.05,.08),(.08,.12),(.12,.2)]:
   z=(age>=lo)&(age<hi)&gmask;d=diff[z];out['bins'][group][f'{lo*1000:.0f}-{hi*1000:.0f}ms']={'n':int(len(d)),'rmse_deg':float(np.sqrt(np.mean(d*d))),'p95_abs_deg':float(np.percentile(abs(d),95))} if len(d) else None
-print(json.dumps(out,indent=2));Path('/media/ltc/新加卷/autoeagle/SIM-5B/yaw_age_conditions.json').write_text(json.dumps(out,indent=2))
+print(json.dumps(out,indent=2));Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-5B/yaw_age_conditions.json').write_text(json.dumps(out,indent=2))

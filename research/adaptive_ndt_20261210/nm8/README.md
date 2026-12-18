@@ -3,7 +3,7 @@
 NM8 is a research-only study. Production defaults and the production checkout
 were left unchanged. Large traces, MCAP inputs, binaries, and build products
 are kept on the external volume under
-`/media/ltc/新加卷/autoeagle/phase_nm8_kistler_coupling_2026-12-12/`.
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/`.
 
 ## Results and limits
 

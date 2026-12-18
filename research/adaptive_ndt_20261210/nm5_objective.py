@@ -17,7 +17,7 @@ def source(path):
    if s.startswith('POINTS '):n=int(s.split()[1])
    if s=='DATA binary':break
   return np.fromfile(f,dtype='<f4',count=n*4).reshape(n,4)[:,:3].astype(float)
-E=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10');N=Path('/media/ltc/新加卷/autoeagle/phase_nm3_continuous_probability_field_2026-12-11');OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm5_accuracy_bias_2026-12-11')
+E=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10');N=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm3_continuous_probability_field_2026-12-11');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm5_accuracy_bias_2026-12-11')
 def read(p):return list(csv.DictReader(open(p)))
 def pose(row,key):return np.array([float(row[key+'_'+a]) for a in 'xyz']),Rotation.from_quat([float(row[key+'_q'+a]) for a in 'xyzw'])
 def value(f,u,t,q,assoc=None):

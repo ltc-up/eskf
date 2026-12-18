@@ -4,8 +4,8 @@ import argparse,csv,hashlib,json,subprocess
 from pathlib import Path
 import numpy as np
 
-E1=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
-T8=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
+E1=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
+T8=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
 E1_EVENTS=(16,26,46,65);T8_EVENTS=(1,45,89)
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def read(p):

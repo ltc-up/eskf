@@ -16,9 +16,9 @@ from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import _pose,s
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa5.optimization.register import Registration
 
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt')
 INDEX=BASE/'capture/capture_index_precise.csv'; GT=BASE.parent/'analysis/gt_pairs.csv'; MAN=BASE/'manifest.json'
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
 
 def sha(path):
  h=hashlib.sha256()

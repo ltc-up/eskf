@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SOURCE=/home/ltc/flyagle/auto-eagle/src/a2rl_localization/lidar_fusion_undistorition
-ARCHIVE='/media/ltc/新加卷/autoeagle/SIM-1'
+ARCHIVE='/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1'
 STAGED="$ARCHIVE/staging/lidar_fusion_undistorition"
 RESEARCH=/home/ltc/flyagle/eskf_localizer/research/sim1
 mkdir -p "$ARCHIVE/staging"

@@ -8,7 +8,7 @@ from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField
 from research.adaptive_ndt_20261210.fa6.evaluation.run_e1_diagnostic import geom_status
-I=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json')
+I=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def main():
  parser=argparse.ArgumentParser(description=__doc__)

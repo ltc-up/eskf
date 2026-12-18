@@ -9,9 +9,9 @@ sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1'),str(ROOT/
 from historical_audit import udf_field_impl_snapshot as ioimpl
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import H2Objective
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/results/h2_dynamic_gradient.json')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14/results/h2_dynamic_gradient.json')
 def main():
  raw=json.loads((BASE/'results/candidate_alignments.json').read_text());rows=[]
  for e in raw['events']:

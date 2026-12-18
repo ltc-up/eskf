@@ -26,7 +26,7 @@ FAR 的原始参考 Roll/Pitch 在静止、直道、高速弯道均没有优于 
 
 首帧中 Prior→Posterior 的位置修正为 B `+0.3111 m`、C `+0.3157 m`；停车六帧的 Prior→Posterior 均值仅 B `+0.00007 m`、C `+0.00008 m`。这与“偏移先在首批 Match 出现，随后停车状态主要延续既有偏移”一致。A 的停车 Match 误差高于其状态约 `0.07–0.20 m`，说明其输出没有简单跟随这些单帧 Match；因无同事件更新矩阵/决策，不能进一步解释其内部抑制机制。上述结论均受当前 GT 参考点契约限制。
 
-可复算逐帧表：[`parking_selected_frames.csv`](/media/ltc/新加卷/autoeagle/SIM-4/parking_selected_frames.csv)；含完整 profiler/事件元数据的 JSON：[`parking_selected_frames.json`](/media/ltc/新加卷/autoeagle/SIM-4/parking_selected_frames.json)。停车选择窗口为 GT 速度低于 `0.2 m/s` 的末段 `1796629605.383363–1796629616.183366 s`；挑选六帧按 B/C 状态偏差幅值低、中、高分位，另列首个共同 B/C Header。无 Scan/ROI 重配。
+可复算逐帧表：[`parking_selected_frames.csv`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4/parking_selected_frames.csv)；含完整 profiler/事件元数据的 JSON：[`parking_selected_frames.json`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4/parking_selected_frames.json)。停车选择窗口为 GT 速度低于 `0.2 m/s` 的末段 `1796629605.383363–1796629616.183366 s`；挑选六帧按 B/C 状态偏差幅值低、中、高分位，另列首个共同 B/C Header。无 Scan/ROI 重配。
 
 ## FAR 参考角、GICP 创新与输出姿态
 
@@ -40,7 +40,7 @@ FAR 的原始参考 Roll/Pitch 在静止、直道、高速弯道均没有优于 
 
 这里 FAR 输出姿态比 ESKF B 更接近现行 GT 契约，但**原始参考角并不更准**：高速弯道参考 Roll/Pitch RMSE 分别约 `6.74°/4.11°`，而 FAR 最终状态约 `0.096°/0.039°`、ESKF B 约 `0.308°/0.139°`。同一时段 GICP residual RMSE 约 `0.097°/0.042°`，它描述的是另一个测量输入相对 FAR prior 的残差，不能替代参考角 residual，也不能据此断定参考角更新贡献。
 
-代表性连续高速弯道时序为 `1796629512.370080–1796629517.302076 s`（494 个约 100 Hz 周期，4.93 s）。逐帧 CSV 同时保留参考角、GT Roll/Pitch、FAR 状态、ESKF B 同时刻姿态误差、LiDAR GICP residual/R、有效标志及周期索引：[`far_high_speed_bend_reference_vs_state.csv`](/media/ltc/新加卷/autoeagle/SIM-4/far_high_speed_bend_reference_vs_state.csv)。全周期同类字段见 [`far_reference_angle_cycle.csv`](/media/ltc/新加卷/autoeagle/SIM-4/far_reference_angle_cycle.csv)，统计见 [`far_reference_angle_summary.json`](/media/ltc/新加卷/autoeagle/SIM-4/far_reference_angle_summary.json)。周期配对是 TSL/Odometry 同节点定时器发布序列配对，不是 LiDAR observation ID 关联；记录时间差 P50/P95/max 为 `0.056/0.185/2.818 ms`。
+代表性连续高速弯道时序为 `1796629512.370080–1796629517.302076 s`（494 个约 100 Hz 周期，4.93 s）。逐帧 CSV 同时保留参考角、GT Roll/Pitch、FAR 状态、ESKF B 同时刻姿态误差、LiDAR GICP residual/R、有效标志及周期索引：[`far_high_speed_bend_reference_vs_state.csv`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4/far_high_speed_bend_reference_vs_state.csv)。全周期同类字段见 [`far_reference_angle_cycle.csv`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4/far_reference_angle_cycle.csv)，统计见 [`far_reference_angle_summary.json`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4/far_reference_angle_summary.json)。周期配对是 TSL/Odometry 同节点定时器发布序列配对，不是 LiDAR observation ID 关联；记录时间差 P50/P95/max 为 `0.056/0.185/2.818 ms`。
 
 同一窗口按约 1 s 抽样的**误差/残差时序**（度）：
 
@@ -57,7 +57,7 @@ FAR 的原始参考 Roll/Pitch 在静止、直道、高速弯道均没有优于 
 
 ### 源码有效条件与证据边界
 
-实际运行配置 [`far_state_params.yaml`](/media/ltc/新加卷/autoeagle/SIM-2/far_lio_full1/far_state_params.yaml) 打开 `enable.reference_angle_measurement`，全局姿态测量使用 Mahalanobis outlier rejection；参考角配置给出 `R_init=[0.05, 0.1, 1e9]`、Roll/Pitch outlier bounds 各 `0.3 rad`、Yaw 关闭。FAR 版本为 SIM-2 记录的 `ef20510316ad1f8dbf2e428e4a193f700493eccd`。
+实际运行配置 [`far_state_params.yaml`](/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/far_lio_full1/far_state_params.yaml) 打开 `enable.reference_angle_measurement`，全局姿态测量使用 Mahalanobis outlier rejection；参考角配置给出 `R_init=[0.05, 0.1, 1e9]`、Roll/Pitch outlier bounds 各 `0.3 rad`、Yaw 关闭。FAR 版本为 SIM-2 记录的 `ef20510316ad1f8dbf2e428e4a193f700493eccd`。
 
 在 [`state_estimation.hpp`](/home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/state_estimation_cpp/tam_state_estimation/include/tam_state_estimation/state_estimation.hpp) 的 `step()` 中，参考角由 `RefOrientationHandler` 基于滤波器上一状态、IMU 加速度/角速度和车体系速度导数计算；生成后将 Roll/Pitch 置入最后一个 orientation measurement slot，Yaw 不置入。[`ref_orientation_handler.hpp`](/home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/state_estimation_cpp/tam_state_estimation/include/tam_state_estimation/submodules/ref_orientation_handler.hpp) 显示其是运动学/惯性派生伪测量，并将反三角函数输入夹到 ±0.5。处理器前两次迭代返回 ERROR，此后返回 OK；状态机把 OK/WARN 设为有效，随后融合 mask 与该有效位相乘送入 EKF。就源码执行路径而言，记录的 46,988 个周期中有 46,986 个周期**具备被送入更新的条件**。
 
@@ -67,7 +67,7 @@ FAR 的原始参考 Roll/Pitch 在静止、直道、高速弯道均没有优于 
 
 ```bash
 python3 research/sim4/analyze_archived_sim2.py \
-  --output-dir /media/ltc/新加卷/autoeagle/SIM-4
+  --output-dir /media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-4
 ```
 
 脚本只读现有 SIM-0 GT、SIM-1/SIM-2 MCAP、B/C 事件 CSV 与 profiler；没有启动 ROS 节点或写回数据集。逐帧分析代码为 [`research/sim4/analyze_archived_sim2.py`](../research/sim4/analyze_archived_sim2.py)。

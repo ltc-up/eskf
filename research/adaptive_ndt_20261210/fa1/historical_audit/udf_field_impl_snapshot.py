@@ -6,7 +6,7 @@ from scipy.spatial.transform import Rotation
 from scipy.optimize import minimize
 
 EXT=Path('/tmp/udf_tmp')
-E1=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10')
+E1=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10')
 EXT.mkdir(parents=True,exist_ok=True)
 INDEX=E1/'eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
 GT=E1/'analysis/gt_pairs.csv'; C0=E1/'analysis/c_only_align.csv'

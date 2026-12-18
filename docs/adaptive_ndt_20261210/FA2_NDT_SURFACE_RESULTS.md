@@ -1,6 +1,6 @@
 # Phase FA2：原生 NDT 支持与连续表面研究
 
-2026-12-12，本轮在独立分支 `codex/fa2-ndt-surface` 上执行。生产源码、地图、默认参数和 ESKF 观测模型未改动。完整输入清单、源码、逐帧结果和图表在外置归档 `/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/`。
+2026-12-12，本轮在独立分支 `codex/fa2-ndt-surface` 上执行。生产源码、地图、默认参数和 ESKF 观测模型未改动。完整输入清单、源码、逐帧结果和图表在外置归档 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/`。
 
 ## 结论
 
@@ -24,4 +24,4 @@
 | NDT 方向曲率/空间删块敏感性 | `VALID_POSITIVE`（局部信息） | 协方差解释 `INSUFFICIENT_EVIDENCE` |
 | 全 E1/T8、损伤条件及独立窗口 | `NOT_RUN` | H1 未通过 Gate 2 |
 
-完整结果、假设、限制和复现命令见外置归档 [REPORT.md](/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/REPORT.md)。研究源码位于 `research/adaptive_ndt_20261210/fa2/`。
+完整结果、假设、限制和复现命令见外置归档 [REPORT.md](/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/REPORT.md)。研究源码位于 `research/adaptive_ndt_20261210/fa2/`。

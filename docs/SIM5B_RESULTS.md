@@ -1,6 +1,6 @@
 # SIM-5B：车辆运动学辅助与多源融合精度优化
 
-研究基线为 SIM-1 B 组 ESKF + NDT-OMP；承接 SIM-5 提交 `3c4c25d`。生产工程、地图、GT 契约与配准算法保持不变。实验输出及构建目录统一位于 `/media/ltc/新加卷/autoeagle/SIM-5B/`。
+研究基线为 SIM-1 B 组 ESKF + NDT-OMP；承接 SIM-5 提交 `3c4c25d`。生产工程、地图、GT 契约与配准算法保持不变。实验输出及构建目录统一位于 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-5B/`。
 
 ## 结论摘要
 

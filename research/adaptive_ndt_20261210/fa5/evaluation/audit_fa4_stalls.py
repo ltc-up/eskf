@@ -14,10 +14,10 @@ from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import H2Objective, _pose
 
-FA3 = Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
-FA2 = Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-FA4 = Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14')
-OUT = Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/fa4_stall_gradient_audit.json')
+FA3 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
+FA2 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+FA4 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14')
+OUT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/fa4_stall_gradient_audit.json')
 
 
 def terms_cost(fr, z):

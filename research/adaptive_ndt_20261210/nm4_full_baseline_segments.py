@@ -13,7 +13,7 @@ from scipy.interpolate import interp1d
 import sys
 sys.path.insert(0,str(Path(__file__).parent))
 import e1_geometry
-ROOT=Path('/media/ltc/新加卷/autoeagle/SIM-1');OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm4_frontend_system_2026-12-11')
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm4_frontend_system_2026-12-11')
 TOPIC='/localization/pose_twist_fusion_filter/kinematic_state'
 def read_odom(path):
  r=rosbag2_py.SequentialReader();r.open(rosbag2_py.StorageOptions(uri=str(path),storage_id='mcap'),rosbag2_py.ConverterOptions('',''));r.set_filter(rosbag2_py.StorageFilter(topics=[TOPIC]))

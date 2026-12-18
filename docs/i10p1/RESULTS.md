@@ -6,7 +6,7 @@
 
 所有新增/改动源码位于 `/home/ltc/flyagle/eskf_localizer`，基线 `6718a55`，分支`codex/i10p1-gicp-residual`。`experimental/lidar`是G1/G2配准库与G3数学模块；`experimental/lidar_ros`冻结复用现有ROS前端编排、地图、Profiler、Header Seed等实现，作为独立研究overlay（包名仍为lidar_ndt以复用接口）。不要求改变原auto-eagle运行工作区。父工作区I10增量已精确撤回，初始tracked diff SHA256=`bf739dcd298c4245413c9d1eb9e8014027a70c52db056ca301b40d62e9790e6e`，恢复后相同，porcelain状态也逐字节相同；原有未提交修改保留。
 
-全部第三方参考源码、构建/安装/日志在 `/media/ltc/新加卷/autoeagle/phase_i10p1_gicp_residual_2026-12-05/`；/tmp/i10p1_archive只是指向该卷的ASCII路径别名。没有复制原始bag或地图，没有把二进制加入Git。复现入口为`experimental/lidar/scripts/build_release.bash`，它只构建和合成测试。先完成SOURCE_AUDIT中固定版本准备，并对新FAR源码应用`far_lifetime.patch`。PM与TSL依赖也在本轮新归档重新Release构建，不依赖旧归档预编译库。
+全部第三方参考源码、构建/安装/日志在 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p1_gicp_residual_2026-12-05/`；/tmp/i10p1_archive只是指向该卷的ASCII路径别名。没有复制原始bag或地图，没有把二进制加入Git。复现入口为`experimental/lidar/scripts/build_release.bash`，它只构建和合成测试。先完成SOURCE_AUDIT中固定版本准备，并对新FAR源码应用`far_lifetime.patch`。PM与TSL依赖也在本轮新归档重新Release构建，不依赖旧归档预编译库。
 
 ## 构建和检查结果
 

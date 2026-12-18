@@ -10,10 +10,10 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0,str(Path(__file__).parent))
 import udf_t8_cached as old
 impl=old.impl
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10')
 CAP=BASE/'eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
 GT=BASE/'analysis/gt_pairs.csv'
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm4_frontend_system_2026-12-11')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm4_frontend_system_2026-12-11')
 CACHE=OUT/'udf_e1_cache'
 WINDOWS=(1,2,4,6) # selected from pre-existing GT speed/curvature; 3 independent bends and one high-speed straight
 

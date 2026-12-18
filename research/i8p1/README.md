@@ -14,12 +14,12 @@ source /opt/ros/jazzy/setup.bash
 source /home/ltc/flyagle/auto-eagle/install/setup.bash
 source /tmp/i8p1_install/setup.bash
 python3 research/i8p1/run_loop10_ros.py \
-  --out '/media/ltc/新加卷/autoeagle/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160' \
+  --out '/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160' \
   --start 350 --duration 810 \
   --eskf-config config/eskf_localizer.yaml
 python3 research/i8p1/analyze_ros_outputs.py \
-  '/media/ltc/新加卷/autoeagle/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160/ros_outputs' \
-  '/media/ltc/新加卷/autoeagle/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160/analysis'
+  '/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160/ros_outputs' \
+  '/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p1_production_2026-12-02/manual_ekf_seed_350_1160/analysis'
 ```
 
 输出目录包含 `manual_initial_pose.log`、各进程日志、实际 ROS 输出的

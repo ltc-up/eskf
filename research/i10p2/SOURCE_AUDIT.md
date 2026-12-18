@@ -4,7 +4,7 @@
 
 - External ESKF repository: `/home/ltc/flyagle/eskf_localizer`, branch `codex/i10p2-gicp-validation`, starting baseline `1eaf08e`.
 - Production auto-eagle underlay: `/home/ltc/flyagle/auto-eagle`, starting commit `dfea8809`, branch `eskf_test`. Its numerous pre-existing modifications were inspected and left untouched. Runtime/build uses this tree only as a dependency underlay; ESKF and research `lidar_ndt` resolve from the external Release overlay.
-- Release/install/log data live under `/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05/`; the source raw Loop8 bag and `map_1224.pcd` were referenced in place and not copied.
+- Release/install/log data live under `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05/`; the source raw Loop8 bag and `map_1224.pcd` were referenced in place and not copied.
 
 ## Findings and corrections
 

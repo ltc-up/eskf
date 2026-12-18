@@ -11,6 +11,6 @@ F3 无 LiDAR 重放最终进入 LOST，事件日志少一个配对 Header，作�
 结论：**VALID_POSITIVE_FIXED_OBSERVATION_MAPB_TRANSFER**。现有 ESKF 在本次固定观测干预中传递了 Map-B 的大部分精度改善；本结果支持继续做独立地图来源和 map-dependent Seed 闭环验证，但不签核生产地图、实车精度或滤波器标定。
 
 完整计划、输入身份、逐帧和逐事件数据、门控、图表、构建产物及 SHA256 清单位于外置归档：
-`/media/ltc/新加卷/autoeagle/phase_fa11_mapb_eskf_transfer_2026-12-16/REPORT.md`。
+`/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa11_mapb_eskf_transfer_2026-12-16/REPORT.md`。
 
 可复现入口：`research/adaptive_ndt_20261210/fa11/README.md`。

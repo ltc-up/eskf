@@ -4,8 +4,8 @@ import csv, hashlib, json, subprocess
 from pathlib import Path
 
 ROOT=Path('/media/ltc/新加卷/autoeagle')
-ARCH=ROOT/'phase_fa7_spatial_bias_2026-12-15'
-CAP=ROOT/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
+ARCH=ROOT/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
+CAP=ROOT/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv'
 FRAMES=set(range(470,480))|set(range(838,848))|set(range(1165,1175))|set(range(1906,1916))
 BIN=ARCH/'build/native_ndt_probe_fa7'; OUT=ARCH/'native_exports'; OUT.mkdir(parents=True,exist_ok=True)
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()

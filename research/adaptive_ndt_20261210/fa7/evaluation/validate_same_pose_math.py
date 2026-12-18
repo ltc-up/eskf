@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 ROOT=Path(__file__).resolve().parents[4];sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
 from research.adaptive_ndt_20261210.fa7.evaluation import same_pose_objective_analysis as a
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
 def main():
  cap={int(x['physical_frame_id']):x for x in a.rows(a.CAP)};gt={int(x['header_ns']):x for x in a.rows(a.GT)};pri=json.load(open(a.PRIOR));pri={int(x['header_ns']):x for x in pri['rows']};udfj=json.load(open(a.UDF));udf={int(x['frame']):x for x in udfj['results']};udf_fields={x['map_sha256']:x for x in udfj['fields']};native=json.load(open(a.NATIVE_MAN));nby={x['map_sha256']:json.load(open(x['export_path'])) for x in native['maps']}
  score=[];grad=[]

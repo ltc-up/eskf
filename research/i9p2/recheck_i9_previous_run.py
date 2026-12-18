@@ -22,7 +22,7 @@ def stamp(msg):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--bag', default='/media/ltc/T7/loop8_loc')
-    ap.add_argument('--output', default='/media/ltc/新加卷/autoeagle/phase_i9_startup_refactor_2026-12-04/replays/A_closed_1095_1155_i9/ros_outputs')
+    ap.add_argument('--output', default='/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i9_startup_refactor_2026-12-04/replays/A_closed_1095_1155_i9/ros_outputs')
     ap.add_argument('--bag-start-ns', type=int, default=1791995938851263474)
     ap.add_argument('--from-sec', type=float, default=1088.0)
     ap.add_argument('--duration-sec', type=float, default=67.0)

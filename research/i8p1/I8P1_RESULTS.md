@@ -84,7 +84,7 @@ Periodic、Converter 四个 ctest 目标全部通过。
 实车硬件、真实断流恢复、长时可靠性及上述 Observer 纳秒修复尚未完成
 运行验收。现阶段可将该版本用于隔离回放与 PlotJuggler 检查。
 
-归档目录：`/media/ltc/新加卷/autoeagle/phase_i8p1_production_2026-12-02/`。
+归档目录：`/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8p1_production_2026-12-02/`。
 `manual_ekf_seed_350_1160/ros_outputs` 为本次实录 MCAP，
 `manual_ekf_seed_350_1160/analysis` 为指标、NPZ 与时序图；
 `ekf_reference_350_1160` 为已有 EKF 录制的同窗指标。

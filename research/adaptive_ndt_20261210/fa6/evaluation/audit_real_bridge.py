@@ -11,8 +11,8 @@ from historical_audit import udf_field_impl_snapshot as pcd
 from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import build_components
 from research.adaptive_ndt_20261210.fa5.geometry.continuous_field import ContinuousGeometryField,RADIUS_M
 
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa6_geometry_validation_2026-12-15/results')
-FA5=Path('/media/ltc/新加卷/autoeagle/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results')
+FA5=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa5_continuous_geometry_2026-12-14/results/candidate_alignments.json')
 
 def incompatible(a,b):
     ka=0 if 'normal' in a else 1;kb=0 if 'normal' in b else 1

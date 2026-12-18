@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import spearmanr
 
-SRC=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results/uncertainty_influence_validation.json')
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/results')
+SRC=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results/uncertainty_influence_validation.json')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14/results')
 
 def main():
     old=json.loads(SRC.read_text());rows=[]

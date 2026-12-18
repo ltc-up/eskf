@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[4]
 SRC=ROOT/'research/adaptive_ndt_20261210/fa4'
-ARC=Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14')
+ARC=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14')
 RES=ARC/'results'
 
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()

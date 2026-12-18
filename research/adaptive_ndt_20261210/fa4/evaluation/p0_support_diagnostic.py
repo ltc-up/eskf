@@ -13,9 +13,9 @@ from research.adaptive_ndt_20261210.fa2.geometry.native_surface_score import bui
 from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels import gt_pose
 from research.adaptive_ndt_20261210.fa3.optimization.candidates import H2Objective
 
-BASE = Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
-ARCH = Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
-OUT = Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/results')
+BASE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
+ARCH = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
+OUT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14/results')
 
 def sha(path):
     h=hashlib.sha256()

@@ -5,7 +5,7 @@ directional match information. Large data, fields, builds, and logs stay under
 the external FA2 archive. Production code, defaults, map, and raw bag remain
 unchanged; this phase does not alter ESKF observation models.
 
-External archive: `/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12/`.
+External archive: `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12/`.
 
 The preregistration is in that archive's `plan.md` and `manifest.json`. Reuse
 FA1 phase endpoints and frozen inputs; do not rerun an align merely to reproduce

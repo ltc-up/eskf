@@ -6,7 +6,7 @@ import yaml
 
 SWITCH_HEADER_NS = 1796629460668958976  # FA9 heldout start, predeclared
 END_RECORD_NS = 1796629540669686016
-MAP_B = Path('/media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd')
+MAP_B = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa9_map_consistency_2026-12-16/full_validation/map_rois_preceding_lap_pcl/mapB_voxel08.pcd')
 
 def derive(base, output, arm, r2, r3):
     cfg=yaml.safe_load(base.read_text())

@@ -7,9 +7,9 @@ sys.path.insert(0,str(FA1))
 from historical_audit import udf_field_impl_snapshot as impl
 from udf_phase.registration import optimize
 from scipy.spatial.transform import Rotation
-ROOT=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10')
+ROOT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10')
 CAP=ROOT/'eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv';ALIGN=ROOT/'analysis/b2_t8_align.csv';GT=ROOT/'analysis/sim0_gt_base.csv'
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results')
 H=.5;DMAX=4.;MARGIN=np.array([14.,14.,5.]);EVENTS=(1,45,89)
 PHASES={'U0':(0.,0.,0.),'U1':(.25,0.,0.),'U2':(0.,.25,0.),'U3':(.25,.25,0.),'U4':(.25,.25,.25)}
 def read(p):

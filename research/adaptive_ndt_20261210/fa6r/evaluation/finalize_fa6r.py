@@ -5,14 +5,14 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path('/media/ltc/新加卷/autoeagle')
-ARCH = ROOT/'phase_fa6r_frontend_audit_2026-12-15'
-FA6 = ROOT/'phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
+ARCH = ROOT/'eskf_data/experiments/phase_fa6r_frontend_audit_2026-12-15'
+FA6 = ROOT/'eskf_data/experiments/phase_fa6_geometry_validation_2026-12-15/results/e1_diagnostic.json'
 GEOM = ARCH/'results/geometry_qualification_recheck_14f50b1.json'
 CHAIN = ARCH/'seed_prior_match_gt.json'
 FLAT = ARCH/'seed_prior_match_gt.csv'
 NDT = ARCH/'results/native_ndt_replay.json'
-OLD_AUDIT = ROOT/'phase_nm4_frontend_system_2026-12-11/p0_system_audit.json'
-NM5 = ROOT/'phase_nm5_accuracy_bias_2026-12-11/objective_profiles.json'
+OLD_AUDIT = ROOT/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/p0_system_audit.json'
+NM5 = ROOT/'eskf_data/experiments/phase_nm5_accuracy_bias_2026-12-11/objective_profiles.json'
 
 def sha(path):
     h=hashlib.sha256()

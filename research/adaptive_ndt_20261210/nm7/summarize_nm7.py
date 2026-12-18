@@ -12,9 +12,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 ROOT = Path('/media/ltc/新加卷/autoeagle')
-NM6 = ROOT / 'phase_nm6_input_chain_2026-12-11'
-NM7 = ROOT / 'phase_nm7_motion_2026-12-11'
-ARCHIVE = ROOT / 'SIM-1/eskf_ndt_omp_full2/states.csv'
+NM6 = ROOT / 'eskf_data/experiments/phase_nm6_input_chain_2026-12-11'
+NM7 = ROOT / 'eskf_data/experiments/phase_nm7_motion_2026-12-11'
+ARCHIVE = ROOT / 'eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/states.csv'
 LEVER = np.array([1.465, -0.172, 0.353])
 
 

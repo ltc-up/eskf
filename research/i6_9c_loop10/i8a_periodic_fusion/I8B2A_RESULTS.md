@@ -2,7 +2,7 @@
 
 Date: 2026-12-02
 Source baseline: external ESKF `3ef460b` plus the I8-B2a changes in this commit.
-Data: I7-G `full_event_trace.csv` and its 15D seed under `/media/ltc/新加卷/autoeagle/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`. No bag or map was copied.
+Data: I7-G `full_event_trace.csv` and its 15D seed under `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i7g_real_fusion_2026-11-30/full_run_0_1160_A/`. No bag or map was copied.
 
 ## Scope and method
 
@@ -73,4 +73,4 @@ i8b2_replay full_event_trace.csv full_event_trace.csv.seed.csv OUT_PREFIX MODE \
   --wall-timeout-s=900
 ```
 
-Analyze with `analyze_i8b2a.py RUN_DIRECTORY 1792252428095245774 OUTPUT_DIRECTORY`. The source-tagged update trace is emitted by the I8-B2a replay source. Compact metrics and replay summaries are archived at `/media/ltc/新加卷/autoeagle/phase_i8b2a_velocity_time_decomposition_2026-12-02/`; the large original trace remains in its I7-G archive.
+Analyze with `analyze_i8b2a.py RUN_DIRECTORY 1792252428095245774 OUTPUT_DIRECTORY`. The source-tagged update trace is emitted by the I8-B2a replay source. Compact metrics and replay summaries are archived at `/media/ltc/新加卷/autoeagle/eskf_data/archive/phase_i8b2a_velocity_time_decomposition_2026-12-02/`; the large original trace remains in its I7-G archive.

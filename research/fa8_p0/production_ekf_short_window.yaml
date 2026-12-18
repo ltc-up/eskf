@@ -1,4 +1,4 @@
-bag_path: /media/ltc/新加卷/autoeagle/phase_fa8_p0_production_ekf_2026-12-16/sim0_ekf_inputs_15s_v3
+bag_path: /media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_p0_production_ekf_2026-12-16/sim0_ekf_inputs_15s_v3
 storage_id: mcap
 clock_topic: /clock
 max_clock_record_delta_ns: 5000000

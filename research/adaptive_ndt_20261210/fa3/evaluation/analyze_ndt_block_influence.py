@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 from scipy.stats import spearmanr
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12');OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14/results')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12');OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14/results')
 def skew(v):x,y,z=v;return np.array([[0,-z,y],[z,0,-x],[-y,x,0.]])
 def native_gradient(data):
  cells={tuple(c['key']):c for c in data['gaussian_cells']}; d2=float(data['gauss_d2']); rows=[]; pose=data['native_pose'];t=np.asarray(pose['xyz']);R=Rotation.from_quat(pose['qxyzw']).as_matrix()

@@ -9,8 +9,8 @@ from sensor_msgs.msg import Imu
 from eav25_bsu_msgs.msg import Kistler
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from eskf_localizer.msg import LidarMatch
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11/eskf_branches');OUT.mkdir(parents=True,exist_ok=True)
-BASE=Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2');T0=1796629144.168824
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11/eskf_branches');OUT.mkdir(parents=True,exist_ok=True)
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2');T0=1796629144.168824
 WINDOWS=(85.8,118.6,197.7)
 states=list(csv.DictReader(open(BASE/'states.csv')));events=list(csv.DictReader(open(BASE/'events.csv')))
 topictypes={'/sensor/bosch/imu':Imu,'/sensor/kistler/measurement':Kistler,'/localization/lidar_match':LidarMatch}

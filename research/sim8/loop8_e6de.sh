@@ -5,10 +5,10 @@
 set -eo pipefail
 source /opt/ros/jazzy/setup.bash
 source /home/ltc/flyagle/auto-eagle/install/setup.bash
-source "/media/ltc/新加卷/autoeagle/SIM-1/install_fusion/setup.bash"
+source "/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/install_fusion/setup.bash"
 set -u
 ROOT=/home/ltc/flyagle/eskf_localizer
-SIM8=/media/ltc/新加卷/autoeagle/SIM-8
+SIM8=/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8
 PY=python3
 cd "$ROOT"
 

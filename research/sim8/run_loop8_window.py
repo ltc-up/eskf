@@ -24,10 +24,10 @@ from rosidl_runtime_py.utilities import get_message
 ROOT = Path(__file__).resolve().parents[2]
 I10P5 = ROOT / "research/i10p5"
 I10P5_ARCHIVE = Path("/media/ltc/新加卷/autoeagle/eskf_data/archive/local_checkout_legacy_20261217/research/i10p5")
-OUT = Path("/media/ltc/新加卷/autoeagle/SIM-8/loop8")
-SIM8_INSTALL = Path("/media/ltc/新加卷/autoeagle/SIM-8/install")
-NDT_PREFIX = Path("/media/ltc/新加卷/autoeagle/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp")
-HELPER_PREFIX = "/media/ltc/新加卷/autoeagle/phase_i10p1_gicp_residual_2026-12-05/install"
+OUT = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/loop8")
+SIM8_INSTALL = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/install")
+NDT_PREFIX = Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p5_high_speed_recovery_2026-12-06/install/frontend_gicp")
+HELPER_PREFIX = "/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p1_gicp_residual_2026-12-05/install"
 BAG = Path("/media/ltc/T7/loop8_loc")
 MAP = Path("/home/ltc/flyagle/data/map_data/map_1224.pcd")
 INPUTS = ["/vectornav/raw/attitude", "/vectornav/raw/common", "/vectornav/raw/gps",

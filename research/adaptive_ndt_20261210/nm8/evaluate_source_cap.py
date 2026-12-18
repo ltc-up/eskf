@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-E1 = Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10')
-NM6 = Path('/media/ltc/新加卷/autoeagle/phase_nm6_input_chain_2026-12-11')
-NM7 = Path('/media/ltc/新加卷/autoeagle/phase_nm7_motion_2026-12-11')
+E1 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10')
+NM6 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm6_input_chain_2026-12-11')
+NM7 = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm7_motion_2026-12-11')
 
 def read(p):
     with p.open(newline='') as f: return list(csv.DictReader(f))

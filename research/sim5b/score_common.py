@@ -9,8 +9,8 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation, Slerp
 
-GT = Path('/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
-ORIG = Path('/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output')
+GT = Path('/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag')
+ORIG = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output')
 TOPIC = '/localization/pose_twist_fusion_filter/kinematic_state'
 
 def read(uri, topic, type_name):

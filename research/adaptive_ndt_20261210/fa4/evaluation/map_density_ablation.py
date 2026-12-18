@@ -13,10 +13,10 @@ from research.adaptive_ndt_20261210.fa4.optimization.h2_candidate import H2Objec
 from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels import gt_pose,errors
 from research.adaptive_ndt_20261210.fa3.optimization.trust_lm import LMSettings
 
-BASE=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
-ARCH=Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
+BASE=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
+ARCH=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
 RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_fa4_ndt_surface_2026-12-14/results/map_density_ablation.json')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa4_ndt_surface_2026-12-14/results/map_density_ablation.json')
 
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
@@ -39,11 +39,11 @@ def read_raw_roi(path,bounds):
     return np.asarray(xyz[m],dtype=np.float32),offset,count
 
 def main():
-    source_manifest=json.loads((Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/manifest.json')).read_text())
+    source_manifest=json.loads((Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/manifest.json')).read_text())
     raw_expected=source_manifest.get('hashes',{}).get(str(RAW))
     if raw_expected is None:raw_expected='7d34abe29e3416400deeb9ddd51c1e549f42e19f4fcbd59568345712fce6d054'
     if sha(RAW)!=raw_expected:raise ValueError('raw map does not match frozen E1 input manifest')
-    t8_manifest=json.loads(Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/manifest.json').read_text())
+    t8_manifest=json.loads(Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/manifest.json').read_text())
     if t8_manifest.get('hashes',{}).get(str(RAW))!=sha(RAW):raise ValueError('raw map does not match frozen T8 input manifest')
     out=[];fa4_h2=json.loads((OUT.parent/'h2_ablation.json').read_text())
     fa4_idx={(e['dataset'],int(e['frame'])):e for e in fa4_h2['events']}

@@ -78,7 +78,7 @@ CPU PCL最近点与CUDA bounded voxel-NN可以在**同source、同target支持�
 | 输入covariance | ROS pose36保留 | adapter仅provenance | 有但未标定；乘25不会使当前实际R乘25 |
 | 独立GT/绝对分支 | SIM-0有，Loop44没有 | 不应在线进入候选 | GT离线评分；工程轨迹只给相对/代理证据 |
 
-历史Phase BG已提取过三LiDAR的方位/距离/空间占据统计，见 [final_contracts.json](</media/ltc/新加卷/autoeagle/phase_adaptive_ndt_2026-12-10/../phase_bg_far_lio/audit/final_contracts.json>) 的spatial_representatives；优先复用这些表来制定mask，不能为了换研究阶段再审原bag。当前XY ZI丢来源的判断不否认历史raw派生统计仍可使用。
+历史Phase BG已提取过三LiDAR的方位/距离/空间占据统计，见 [final_contracts.json](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_2026-12-10/../phase_bg_far_lio/audit/final_contracts.json>) 的spatial_representatives；优先复用这些表来制定mask，不能为了换研究阶段再审原bag。当前XY ZI丢来源的判断不否认历史raw派生统计仍可使用。
 
 ## 6. 信息独立性、判别能力与预算
 

@@ -1,6 +1,6 @@
 # FA9：先验地图几何一致性与定位精度上限验证
 
-日期：2026-12-16。FA9基于本研究工作树 `3899af4`，未修改生产算法、默认配置、原始MCAP或原始地图。完整地图、source、逐帧NDT轨迹和散列保存在外置目录 [`phase_fa9_map_consistency_2026-12-16`](</media/ltc/新加卷/autoeagle/phase_fa9_map_consistency_2026-12-16/REPORT.md>)。
+日期：2026-12-16。FA9基于本研究工作树 `3899af4`，未修改生产算法、默认配置、原始MCAP或原始地图。完整地图、source、逐帧NDT轨迹和散列保存在外置目录 [`phase_fa9_map_consistency_2026-12-16`](</media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa9_map_consistency_2026-12-16/REPORT.md>)。
 
 ## 结果
 

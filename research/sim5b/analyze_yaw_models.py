@@ -18,4 +18,4 @@ for name,z in masks.items():
  out['by_condition'][name]={'n':int(z.sum())}
  for k,pred in {'M0_imu':m0[ii],'M1_bicycle':m1,'M2_vyrear':m2,'M3_rear_wheel':m3}.items():
   e=pred[z]-truth[z];out['by_condition'][name][k]={'rmse_rad_s':float(np.sqrt(np.mean(e*e))),'bias_rad_s':float(e.mean()),'p95_abs_rad_s':float(np.percentile(abs(e),95))}
-print(json.dumps(out,indent=2));Path('/media/ltc/新加卷/autoeagle/SIM-5B/yaw_models.json').write_text(json.dumps(out,indent=2))
+print(json.dumps(out,indent=2));Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-5B/yaw_models.json').write_text(json.dumps(out,indent=2))

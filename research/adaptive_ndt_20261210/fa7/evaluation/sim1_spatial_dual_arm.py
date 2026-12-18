@@ -8,8 +8,8 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation,Slerp
 
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15'
-GT=BASE/'phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15'
+GT=BASE/'eskf_data/experiments/phase_nm8_kistler_coupling_2026-12-12/sim0_ground_truth_map_base.csv'
 RUNS={'ESKF':'SIM-1/eskf_ndt_omp_full2/output/output_0.mcap','production_EKF':'SIM-1/ekf_ndt_omp_full2/output/output_0.mcap'}
 TOPIC='/localization/pose_twist_fusion_filter/kinematic_state'
 def csvrows(p):

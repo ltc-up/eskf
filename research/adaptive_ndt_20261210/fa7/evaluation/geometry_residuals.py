@@ -7,7 +7,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 ROOT=Path(__file__).resolve().parents[4];sys.path[:0]=[str(ROOT),str(ROOT/'research/adaptive_ndt_20261210/fa1')]
 from historical_audit import udf_field_impl_snapshot as pcd
-BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'phase_fa7_spatial_bias_2026-12-15';E1=BASE/'phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt';RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
+BASE=Path('/media/ltc/新加卷/autoeagle');ARCH=BASE/'eskf_data/experiments/phase_fa7_spatial_bias_2026-12-15';E1=BASE/'eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt';RAW=Path('/home/ltc/flyagle/data/map_data/yas_north_0911.pcd')
 FRAMES=[474,843,1170,1911]
 def rows(p):
  with open(p,newline='') as f:return list(csv.DictReader(f))
@@ -16,7 +16,7 @@ def main():
  if h!=want:raise ValueError(f'raw map hash mismatch {h} != {want}')
  print('loading same-origin raw map',RAW,flush=True);raw=pcd.read_pcd_xyz(RAW);print('raw points',len(raw),flush=True)
  cap=rows(E1/'capture/capture_index_precise.csv');gt={int(x['header_ns']):x for x in rows(E1.parent/'analysis/gt_pairs.csv')}
- udfj=json.load(open(BASE/'phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'));udfmeta={x['map_sha256']:x for x in udfj['fields']}
+ udfj=json.load(open(BASE/'eskf_data/experiments/phase_nm4_frontend_system_2026-12-11/udf_e1_normal_raw.json'));udfmeta={x['map_sha256']:x for x in udfj['fields']}
  out=[]
  for f in FRAMES:
   c=next(x for x in cap if int(x['physical_frame_id'])==f);g=gt[int(c['header_ns'])];src=pcd.read_pcd_xyz(c['source_file']);R=Rotation.from_quat([float(g['gt_q'+k]) for k in 'xyzw']);t=np.array([float(g['gt_'+k]) for k in 'xyz']);world=src@R.as_matrix().T+t

@@ -11,10 +11,10 @@ sys.path.insert(0,str(ROOT/'research/adaptive_ndt_20261210/fa1'))
 from historical_audit import udf_field_impl_snapshot as ioimpl
 from geometry.gaussian_patch_field import GaussianPatchField
 
-E1CAP=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
-T8CAP=Path('/media/ltc/新加卷/autoeagle/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
-PATCH_RESULT=Path('/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results/e1_gaussian_patch_sentinel.json')
-PHASE_RESULT=Path('/media/ltc/新加卷/autoeagle/phase_fa1_frontend_qualification_2026-12-12/results/t8_grid_phase_sentinel_results.json')
+E1CAP=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e1_2026-12-10/eskf_ndt_omp_unified_gt/capture/capture_index_precise.csv')
+T8CAP=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_adaptive_ndt_e2_2026-12-10/eskf_ndt_omp_t8_pass1_retry1/capture/capture_index.csv')
+PATCH_RESULT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results/e1_gaussian_patch_sentinel.json')
+PHASE_RESULT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa1_frontend_qualification_2026-12-12/results/t8_grid_phase_sentinel_results.json')
 E1_EVENTS=(16,26,46,65);T8_EVENTS=(1,45,89)
 EDGES=np.array([0,.25,.5,1,2,4,np.inf])
 

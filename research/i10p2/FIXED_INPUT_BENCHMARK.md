@@ -38,6 +38,6 @@ The selected frozen manifest provides a production-EKF offline Seed only. This p
 
 ## Reproduction and artifacts
 
-Configurations are in `research/i10p2/config/G1_small_gicp_*.yaml`, `G0_cuda_ndt.yaml` and `G2_far_cuda_gicp.yaml`. `research/i10p2/benchmark/run_fixed_frontend.sh` launches the external overlay frontend and exact-Header-acknowledged frozen scan publisher. The raw frozen scans remain in the existing analyzer archive; no raw bag or map was copied. Benchmark outputs and full profiler/pidstat logs are under `/media/ltc/新加卷/autoeagle/phase_i10p2_gicp_validation_2026-12-05/benchmarks/`.
+Configurations are in `research/i10p2/config/G1_small_gicp_*.yaml`, `G0_cuda_ndt.yaml` and `G2_far_cuda_gicp.yaml`. `research/i10p2/benchmark/run_fixed_frontend.sh` launches the external overlay frontend and exact-Header-acknowledged frozen scan publisher. The raw frozen scans remain in the existing analyzer archive; no raw bag or map was copied. Benchmark outputs and full profiler/pidstat logs are under `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_i10p2_gicp_validation_2026-12-05/benchmarks/`.
 
 The retained complete run directories are `G0_frozen_loop8_899`, `G1_frozen_loop8_retry04`, `G1_OMP1`, `G1_OMP8`, `G1_OMP12`, `G1_TBB4`, `G1_TBB8`, and `G2_frozen_loop8_retry06`. Earlier incomplete attempts remain in the archive with their incomplete markers and are excluded above.

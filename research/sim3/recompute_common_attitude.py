@@ -11,12 +11,12 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from scipy.spatial.transform import Rotation, Slerp
 
-GT_BAG = Path("/media/ltc/新加卷/autoeagle/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag")
+GT_BAG = Path("/media/ltc/新加卷/autoeagle/eskf_data/datasets/SIM-0/20261207T073901Z_autoverse_eav24_template_eav26_can2026_cropped/rosbag")
 RUNS = {
-    "A": Path("/media/ltc/新加卷/autoeagle/SIM-1/ekf_ndt_omp_full2/output"),
-    "B": Path("/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output"),
-    "C": Path("/media/ltc/新加卷/autoeagle/SIM-2/cuda_ndt_eskf_full4/output"),
-    "D": Path("/media/ltc/新加卷/autoeagle/SIM-2/far_lio_full1/output"),
+    "A": Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/output"),
+    "B": Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output"),
+    "C": Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/cuda_ndt_eskf_full4/output"),
+    "D": Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/far_lio_full1/output"),
 }
 TOPICS = {
     "A": "/localization/pose_twist_fusion_filter/kinematic_state",
@@ -25,13 +25,13 @@ TOPICS = {
     "D": "/core/state/odometry",
 }
 MATCH_SOURCES = {
-    "A": (Path("/media/ltc/新加卷/autoeagle/SIM-1/ekf_ndt_omp_full2/output"),
+    "A": (Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/ekf_ndt_omp_full2/output"),
           "/localization/ndt_pose", "geometry_msgs/msg/PoseWithCovarianceStamped"),
-    "B": (Path("/media/ltc/新加卷/autoeagle/SIM-1/eskf_ndt_omp_full2/output"),
+    "B": (Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-1/eskf_ndt_omp_full2/output"),
           "/localization/ndt_pose", "geometry_msgs/msg/PoseWithCovarianceStamped"),
-    "C": (Path("/media/ltc/新加卷/autoeagle/SIM-2/cuda_ndt_eskf_full4/output"),
+    "C": (Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/cuda_ndt_eskf_full4/output"),
           "/localization/ndt_pose", "geometry_msgs/msg/PoseWithCovarianceStamped"),
-    "D": (Path("/media/ltc/新加卷/autoeagle/SIM-2/far_lio_full1/output"),
+    "D": (Path("/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-2/far_lio_full1/output"),
           "/sim2/far/lidar_measurement", "nav_msgs/msg/Odometry"),
 }
 GT_TOPIC = "/flyeagle/ground_truth"

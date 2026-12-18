@@ -16,7 +16,7 @@
 - 速度链路：`include/eskf_localizer/manager/velocity_input_manager.hpp`、`src/manager/velocity_input_manager.cpp`、`src/state_estimator.cpp`（`submit`/`dispatchVelocity`/`drainVelocity`/`processOptical`/`processWheel`）、`src/adapters/lidar_pose_adapter.cpp`、`src/adapters/output_adapter.cpp`、`src/eskf_node.cpp`。
 - 测试：`test/test_lidar_manager.cpp`、`test/test_core.cpp`。
 - 先验证据：`docs/SIM6B_RESULTS.md`、`docs/SIM7_RESULTS.md`、`docs/SIM5B_RESULTS.md`。
-- 数据：`/media/ltc/新加卷/autoeagle/SIM-8/scores/normal_quality_motion_design_window.json`（SIM-1 固定输出 `output_0.mcap`，bag 相对窗口 [20,200] s，n=1748 帧）。
+- 数据：`/media/ltc/新加卷/autoeagle/eskf_data/experiments/SIM-8/scores/normal_quality_motion_design_window.json`（SIM-1 固定输出 `output_0.mcap`，bag 相对窗口 [20,200] s，n=1748 帧）。
 
 评审同时对照了设计声称的数字与上述 JSON、代码常量、文献抽取结论；凡是无法由现有材料闭环的数字，归入第 5 节开放问题，不当作缺陷臆造。
 

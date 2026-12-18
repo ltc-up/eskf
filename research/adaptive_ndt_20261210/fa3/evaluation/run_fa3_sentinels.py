@@ -15,9 +15,9 @@ from research.adaptive_ndt_20261210.fa2.geometry.run_native_surface_sentinels im
 from research.adaptive_ndt_20261210.fa3.optimization.candidates import H1Objective, H2Objective, _pose
 from research.adaptive_ndt_20261210.fa3.optimization.trust_lm import LMSettings
 
-ARCHIVE = Path('/media/ltc/新加卷/autoeagle/phase_fa2_ndt_surface_2026-12-12')
+ARCHIVE = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa2_ndt_surface_2026-12-12')
 EVENTS = ARCHIVE / 'candidate_alignments.json'
-OUT = Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
+OUT = Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
 
 def sha(path):
     h=hashlib.sha256()

@@ -4,7 +4,7 @@
 
 - Git base: FA7-R final commit `ab79213`; research branch `codex/fa8-spatial-bias-limit`.
 - Main records: SIM-1 `eskf_ndt_omp_full2` (4597 NDT headers), its `events.csv` and output MCAP; FA7-R exact-Header scored table; SIM-0 GT map-base trajectory; FA7-R frozen E1 source/ROI snapshots for geometry checks; NM8 same-process mirror archives.
-- All derived bulk data and plots go to `/media/ltc/新加卷/autoeagle/phase_fa8_spatial_bias_2026-12-16/`.
+- All derived bulk data and plots go to `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa8_spatial_bias_2026-12-16/`.
 - No production source/config/map/bag mutation, no new matcher, no UDF/G1/PF/joint objective, no CUDA/ESKF integration.
 
 ## Frozen analysis

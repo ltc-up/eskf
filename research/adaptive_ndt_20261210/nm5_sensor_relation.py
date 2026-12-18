@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 R=Path('/home/ltc/flyagle/eskf_localizer/research/adaptive_ndt_20261210');sys.path.insert(0,str(R))
 import nm4_relative_motion as old,e1_geometry
-OUT=Path('/media/ltc/新加卷/autoeagle/phase_nm5_accuracy_bias_2026-12-11')
+OUT=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm5_accuracy_bias_2026-12-11')
 s=old.get_sensor();k=s['/sensor/kistler/measurement'];imu=s['/sensor/bosch/imu'];t,p,q,_,_=e1_geometry.gt()
 v=np.gradient(p,t,axis=0);yaw=np.unwrap(Rotation.from_quat(q).as_euler('xyz')[:,2]);w=np.gradient(yaw,t)
 def st(x):return {'median_abs':float(np.median(np.abs(x))),'p95_abs':float(np.percentile(np.abs(x),95)),'mean_signed':float(np.mean(x))}

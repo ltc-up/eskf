@@ -3,7 +3,7 @@
 import hashlib,json,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[4]
-ARC=Path('/media/ltc/新加卷/autoeagle/phase_fa3_ndt_surface_2026-12-14')
+ARC=Path('/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_fa3_ndt_surface_2026-12-14')
 def sha(path):
  h=hashlib.sha256()
  with Path(path).open('rb') as f:

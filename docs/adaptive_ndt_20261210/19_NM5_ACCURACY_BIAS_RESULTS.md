@@ -1,6 +1,6 @@
 # Phase NM5：高速定位精度上限与地图目标偏移
 
-本轮复用 SIM-0 原始 Kistler/Bosch/GT、E1 精确冻结 Source/ROI/Seed/Match 与 NM3 原生 Gaussian 导出，没有重放 bag，也没有修改生产源码、默认配置或原始数据。研究脚本为 `nm5_prediction.py`、`nm5_sensor_relation.py`、`nm5_objective.py`；结构化逐样本结果位于外置卷 `/media/ltc/新加卷/autoeagle/phase_nm5_accuracy_bias_2026-12-11/`。历史 PF、UDF、VGICP、关联、几何级融合及 scan-to-scan 的 NO-GO 边界直接继承报告 10、14–18。
+本轮复用 SIM-0 原始 Kistler/Bosch/GT、E1 精确冻结 Source/ROI/Seed/Match 与 NM3 原生 Gaussian 导出，没有重放 bag，也没有修改生产源码、默认配置或原始数据。研究脚本为 `nm5_prediction.py`、`nm5_sensor_relation.py`、`nm5_objective.py`；结构化逐样本结果位于外置卷 `/media/ltc/新加卷/autoeagle/eskf_data/experiments/phase_nm5_accuracy_bias_2026-12-11/`。历史 PF、UDF、VGICP、关联、几何级融合及 scan-to-scan 的 NO-GO 边界直接继承报告 10、14–18。
 
 ## 1. SIM-0 运动预测的时间尺度
 
