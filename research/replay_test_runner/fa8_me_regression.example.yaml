@@ -1,5 +1,0 @@
-extends: sim0_regression.example.yaml
-event_window_after_init_ns: 10000000000
-parameter_overrides:
-  research.primary_velocity_mode: 2
-  research.native_shadow_velocity_mode: 0

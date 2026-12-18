@@ -56,7 +56,6 @@ EskfNode::~EskfNode()
 {
   if (shadow_trace_file_) shadow_trace_file_.flush();
   if (shadow_event_file_) shadow_event_file_.flush();
-  if (shadow_seed_trace_file_) shadow_seed_trace_file_.flush();
   if (shadow_trace_path_.empty()) return;
   std::ofstream qualification(shadow_trace_path_ + ".qualification.json",
                               std::ios::out | std::ios::trunc);

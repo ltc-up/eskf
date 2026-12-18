@@ -1,3 +1,0 @@
-extends: fa8_me_regression.example.yaml
-parameter_overrides:
-  use_lidar_pose: false

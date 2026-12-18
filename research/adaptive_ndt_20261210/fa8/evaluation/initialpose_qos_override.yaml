@@ -1,5 +1,0 @@
-/initialpose3d:
-  reliability: reliable
-  durability: transient_local
-  history: keep_last
-  depth: 1
