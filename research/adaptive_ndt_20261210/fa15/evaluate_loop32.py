@@ -16,6 +16,7 @@ p = argparse.ArgumentParser()
 for name in ('run', 'bag', 'gps_csv', 'gps_npz'):
     p.add_argument(name, type=Path)
 p.add_argument('--output', type=Path)
+p.add_argument('--gps-ant1-x', type=float, default=3.247, help='GPS1 antenna x in base_link, metres')
 p.add_argument('--live-profile', action='store_true', help='Use successful profile rows for an interim comparison while MCAP is open')
 a = p.parse_args()
 origin = 1760962504771398879
@@ -35,7 +36,7 @@ g0 = course & valid & (raw['gps1__fix'] == 8) & (raw['gps1__numsats'] >= 12)
 g0 &= (horizontal <= .5) & (posu[:, 2] <= 1) & (raw['gps1__velu'] <= 1)
 rot = Rotation.from_quat(np.column_stack([reference[k] for k in ('base_qx','base_qy','base_qz','base_qw')]))
 ant = np.column_stack([reference[k] for k in ('ant1_enu_x','ant1_enu_y','ant1_enu_z')])
-truth = (ant - rot.apply([3.247, 0, .583]))[:, :2]
+truth = (ant - rot.apply([a.gps_ant1_x, 0, .583]))[:, :2]
 # GPS-only consistency check. Check raw antenna displacement against
 # GPS Doppler velocity on adjacent otherwise qualified epochs.
 vel = raw['gps1__velned'][:, [1, 0]]
@@ -116,7 +117,7 @@ dt=np.diff(time)
 rate=np.full_like(time,np.nan)
 rate[1:]=np.divide(np.diff(yaw),dt,out=np.full_like(dt,np.nan),where=(dt>.1)&(dt<.3))
 fast=speed>=25
-result={'ndt_source':'live_profile' if a.live_profile else 'recorded_ros_match', 'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
+result={'gps_ant1_in_base_m':[a.gps_ant1_x,0,.583], 'ndt_source':'live_profile' if a.live_profile else 'recorded_ros_match', 'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
         'raw_reference_alignment':int(valid.sum()), 'gps_jump_pairs_excluded':int(jump.sum()), 'ndt_profile_rows':len(profile_rows),
         'ndt_matching_ms':metrics(np.array([row[1] for row in profile_rows])),
         'ndt_queue_drop_max':max(row[2] for row in profile_rows),
