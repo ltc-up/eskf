@@ -155,4 +155,18 @@ for name,quality in [('G0',g0),('G1',g1)]:
 output=json.dumps(result,indent=2)
 if a.output:
     a.output.write_text(output+'\n')
+    with a.output.with_suffix('.csv').open('w', newline='') as handle:
+        writer = csv.writer(handle)
+        writer.writerow(['gps_raw_header_ns', 'gps_epoch_ns', 'course_seconds',
+                         'g1', 'speed_m_s', 'yaw_rate_rad_s',
+                         *[f'{label}_{component}_m' for label in tracks
+                           for component in ('x','y','longitudinal','lateral')]])
+        for i in np.flatnonzero(g0 & common):
+            row = [int(gps_ns[i]+75_000_000), int(gps_ns[i]), time[i],
+                   int(g1[i]), speed[i], rate[i]]
+            for err,_ in tracks.values():
+                x,y = err[i]
+                east,north = heading[i]
+                row.extend([x,y,east*x+north*y,east*y-north*x])
+            writer.writerow(row)
 print(output)
