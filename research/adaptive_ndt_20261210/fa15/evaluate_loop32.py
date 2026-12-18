@@ -1,4 +1,4 @@
-"""Compare Loop32 GPS1 epochs against replay tracks at base_link."""
+"""Compare Loop32 or Loop44 GPS1 epochs against replay tracks at base_link."""
 import argparse
 import json
 import sqlite3
@@ -18,8 +18,9 @@ for name in ('run', 'bag', 'gps_csv', 'gps_npz'):
 p.add_argument('--output', type=Path)
 p.add_argument('--gps-ant1-x', type=float, default=3.247, help='GPS1 antenna x in base_link, metres')
 p.add_argument('--live-profile', action='store_true', help='Use successful profile rows for an interim comparison while MCAP is open')
+p.add_argument('--laps', type=Path, help='Loop44 fixed production gate selection JSON')
 a = p.parse_args()
-origin = 1760962504771398879
+origin = 1763205419874260329 if a.laps else 1760962504771398879
 raw = np.load(a.gps_npz)
 gps_ns = np.rint(raw['gps1__timestamp'] * 1e9).astype('int64') - 75_000_000
 g = np.genfromtxt(a.gps_csv, delimiter=",", names=True)
@@ -30,6 +31,10 @@ reference = g[idx]
 valid = (abs(ref_ns[idx] - gps_ns) <= 1500) & (reference["truth_valid"] == 1)
 time = (gps_ns-origin)*1e-9
 course = (time >= 215.8) & (time <= 765.8)
+if a.laps:
+    laps = json.loads(a.laps.read_text())['all_laps']
+    course = np.logical_or.reduce([(gps_ns >= lap['start_ns']) & (gps_ns < lap['end_ns'])
+                                   for lap in laps if lap['usable']])
 posu = raw['gps1__posu']
 horizontal = np.linalg.norm(posu[:, :2], axis=1)
 g0 = course & valid & (raw['gps1__fix'] == 8) & (raw['gps1__numsats'] >= 12)
@@ -55,7 +60,7 @@ db = sqlite3.connect(a.bag.as_uri()+'?mode=ro', uri=True)
 pose_id, = db.execute("SELECT id FROM topics WHERE name='/localization/pose_with_covariance'").fetchone()
 production = []
 for data, in db.execute('SELECT data FROM messages WHERE topic_id=? AND timestamp BETWEEN ? AND ?',
-                        (pose_id, origin+215_000_000_000, origin+767_000_000_000)):
+                        (pose_id, int(gps_ns[course].min())-1000000000, int(gps_ns[course].max())+1000000000)):
     msg = deserialize_message(data, PoseWithCovarianceStamped)
     stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
     production.append((stamp, msg.pose.pose.position.x, msg.pose.pose.position.y))
@@ -68,7 +73,7 @@ def read_track(path, stamp, coordinates, selector=lambda row: True):
 ekf = production
 est = read_track(a.run/'seed_trace.csv','state_header_ns',('px','py','pz','qx','qy','qz','qw'))
 states = np.array([row[1:] for row in est])
-base = states[:,:3] - Rotation.from_quat(states[:,3:]).apply([-.044,.172,.0403])
+base = states[:,:3] - Rotation.from_quat(states[:,3:]).apply([1.465 if a.laps else -.044,.172,.0403])
 eskf = [(row[0], *pos[:2]) for row,pos in zip(est,base)]
 profile, = (a.run/'ndt_logs').glob('*.csv')
 profile_rows = read_track(profile,'sensor_stamp_ns',('matching_total_ms','queue_drop_total'))
@@ -124,7 +129,7 @@ result={'gps_ant1_in_base_m':[a.gps_ant1_x,0,.583], 'ndt_source':'live_profile' 
         'lidar_events':len(lidar_events),
         'lidar_accepted':sum(row['accepted']=='1' for row in lidar_events),
         'last_state_header_ns':max(row[0] for row in est),
-        'seconds_from_last_state_to_bag_last_record':(1760963347473154051-max(row[0] for row in est))*1e-9,
+        'seconds_from_last_state_to_bag_last_record':((1763206337667237138 if a.laps else 1760963347473154051)-max(row[0] for row in est))*1e-9,
         'track_rows':{'ESKF':len(eskf),'NDT':len(ndt),'production_EKF':len(ekf)}}
 for name,quality in [('G0',g0),('G1',g1)]:
     pair = quality & tracks['ESKF'][1] & tracks['production_EKF'][1]
