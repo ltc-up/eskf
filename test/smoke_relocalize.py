@@ -61,6 +61,7 @@ class Probe(Node):
         self.imu_enabled = True
         self.last_imu_ns = 0
         self.imu_count = 0
+        self.allow_initial_pose = False
         self.initial_sent = False
         self.timer = self.create_timer(0.005, self.tick)
 
@@ -106,7 +107,7 @@ class Probe(Node):
         legacy_wheel.twist.twist.linear.x = self.wheel_speed_mps
         legacy_wheel.twist.covariance[0] = 0.01
         self.legacy_wheel_pub.publish(legacy_wheel)
-        if not self.initial_sent and self.imu_count >= 2:
+        if self.allow_initial_pose and not self.initial_sent and self.imu_count >= 2:
             pose = PoseWithCovarianceStamped()
             pose.header.frame_id = "map"
             stamp(pose, now_ns)
@@ -166,7 +167,8 @@ def main():
     os.environ["RMW_IMPLEMENTATION"] = "rmw_cyclonedds_cpp"
     log = open("/tmp/i5_relocalize_fault_injection_node.log", "w")
     proc = subprocess.Popen([BINARY, "--ros-args", "-r", "__ns:=/eskf_test",
-                            "--params-file", CONFIG, "-p", "use_sim_time:=false"],
+                            "--params-file", CONFIG, "-p", "use_sim_time:=false",
+                            "-p", "use_legacy_wheel_twist:=true"],
                            stdout=log, stderr=subprocess.STDOUT,
                            env=os.environ.copy())
     rclpy.init()
@@ -181,6 +183,13 @@ def main():
             raise RuntimeError("service unavailable")
         if not spin_until(executor, node.trigger_client.service_is_ready, 10.0):
             raise RuntimeError("activation service unavailable")
+        if not spin_until(executor, lambda: node.imu_pub.get_subscription_count() > 0, 3.0):
+            raise RuntimeError("IMU subscription unavailable")
+        run_for(executor, 0.2)
+        node.allow_initial_pose = True
+        if not spin_until(executor, lambda: node.initial_sent, 1.0):
+            raise RuntimeError("synthetic initial pose was not sent")
+        run_for(executor, 0.05)
         activate = SetBool.Request()
         activate.data = True
         future = node.trigger_client.call_async(activate)

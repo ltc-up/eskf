@@ -110,6 +110,13 @@ def main():
         future = trigger_client.call_async(rejected)
         rclpy.spin_until_future_complete(node, future, timeout_sec=2)
         assert future.done() and not future.result().success, 'activation before initialization must fail'
+        # A not-yet-healthy activation request persists. Cancel it explicitly
+        # before checking that the initialized node remains publication-gated.
+        cancelled = SetBool.Request()
+        cancelled.data = False
+        future = trigger_client.call_async(cancelled)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=2)
+        assert future.done() and future.result().success
         initial = PoseWithCovarianceStamped()
         initial.header.frame_id = 'map'
         initial.header.stamp = node.get_clock().now().to_msg()
