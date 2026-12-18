@@ -27,6 +27,11 @@ public:
                  const Eigen::Vector3d& optical_in_imu,
                  const Eigen::Matrix3d& R_imu_optical);
 
+  void configureGnssAutoRegion(std::optional<GnssAutoRegion> region)
+  {
+    modes_.configureGnssAutoRegion(region);
+  }
+
   void configureLidar(const LidarObservationManager::Config& c)
   {
     replay_.configureLidar(c);

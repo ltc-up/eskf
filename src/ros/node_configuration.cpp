@@ -116,6 +116,11 @@ void EskfNode::declareParameters()
   declare_parameter("topics.acc_compat", std::string("localization/acc_lowpass"));
   declare_parameter("use_lidar_pose", true);
   declare_parameter("use_gnss", 0);
+  // Compatibility defaults for the existing vehicle. Other deployments can opt out.
+  declare_parameter("gnss.auto_region.enabled", true);
+  declare_parameter("gnss.auto_region.trajectory_id", 4.0);
+  declare_parameter("gnss.auto_region.minimum_station_m", 680.0);
+  declare_parameter("gnss.auto_region.maximum_station_m", 2640.0);
   declare_parameter("use_kistler", true);
   declare_parameter("use_wheel_fallback", true);
   declare_parameter("use_legacy_wheel_twist", false);
@@ -284,6 +289,14 @@ void EskfNode::configureCore()
     }
     lc.monitor.normal_scale[i] = normal_scale[i];
   }
+  const auto gnss_auto_region =
+      get_parameter("gnss.auto_region.enabled").as_bool()
+          ? std::optional<GnssAutoRegion>(
+                GnssAutoRegion{get_parameter("gnss.auto_region.trajectory_id").as_double(),
+                               get_parameter("gnss.auto_region.minimum_station_m").as_double(),
+                               get_parameter("gnss.auto_region.maximum_station_m").as_double()})
+          : std::nullopt;
+  estimator_->configureGnssAutoRegion(gnss_auto_region);
   estimator_->configureLidar(lc);
   lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
@@ -419,6 +432,7 @@ void EskfNode::configureCore()
                                                          antenna.translation() - imu.translation(),
                                                          optical.translation() - imu.translation(),
                                                          optical.rotation());
+    shadow_estimator_->configureGnssAutoRegion(gnss_auto_region);
     shadow_estimator_->configureLidar(lc);
     const uint16_t attitude_rows = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8));
     const uint16_t bias_rows = static_cast<uint16_t>((1u << 9) | (1u << 10) | (1u << 11));
@@ -478,6 +492,12 @@ void EskfNode::registerParameterCallback()
   // to the thread-safe mode manager.
   parameter_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& p) {
     for (const auto& x : p) {
+      if (x.get_name().rfind("gnss.auto_region.", 0) == 0) {
+        rcl_interfaces::msg::SetParametersResult rejected;
+        rejected.successful = false;
+        rejected.reason = "GNSS AUTO route policy is fixed at startup";
+        return rejected;
+      }
       if (x.get_name().rfind("lidar.", 0) == 0) {
         rcl_interfaces::msg::SetParametersResult rejected;
         rejected.successful = false;

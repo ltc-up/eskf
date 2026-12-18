@@ -1270,9 +1270,32 @@ TEST(Modes, AutoIsRoadSegmentAndHealth)
   s.use_gnss = 2;
   std::string why;
   ASSERT_TRUE(m.set(s, why));
+  EXPECT_TRUE(m.gnssEnabled(4, 100, true)); // no implicit route in the core
+  m.configureGnssAutoRegion(GnssAutoRegion{4., 680., 2640.});
   EXPECT_FALSE(m.gnssEnabled(4, 100, true));
-  EXPECT_TRUE(m.gnssEnabled(4, 1000, true));
+  EXPECT_TRUE(m.gnssEnabled(4, 680., true));
+  EXPECT_TRUE(m.gnssEnabled(4, 2640., true));
+  EXPECT_FALSE(m.gnssEnabled(4, 2640.1, true));
+  EXPECT_TRUE(m.gnssEnabled(5, 100, true));
   EXPECT_FALSE(m.gnssEnabled(4, 1000, false));
+  s.use_gnss = 1;
+  ASSERT_TRUE(m.set(s, why));
+  EXPECT_TRUE(m.gnssEnabled(4, 100, true)); // explicit ON ignores route
+  EXPECT_FALSE(m.gnssEnabled(4, 100, false));
+}
+
+TEST(Modes, InvalidAutoRegionDoesNotReplaceCommittedPolicy)
+{
+  SensorModeManager m;
+  SensorModes s;
+  s.use_gnss = 2;
+  std::string why;
+  ASSERT_TRUE(m.set(s, why));
+  m.configureGnssAutoRegion(GnssAutoRegion{7., 10., 20.});
+  EXPECT_THROW(m.configureGnssAutoRegion(GnssAutoRegion{7., 20., 10.}), std::invalid_argument);
+  EXPECT_FALSE(m.gnssEnabled(7., 25., true));
+  m.configureGnssAutoRegion(std::nullopt);
+  EXPECT_TRUE(m.gnssEnabled(7., 25., true));
 }
 
 TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)

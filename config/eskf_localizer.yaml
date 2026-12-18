@@ -2,6 +2,12 @@
   ros__parameters:
     use_lidar_pose: true
     use_gnss: 0
+    gnss:
+      auto_region:
+        enabled: true
+        trajectory_id: 4.0
+        minimum_station_m: 680.0
+        maximum_station_m: 2640.0
     use_kistler: true
     use_wheel_fallback: true
     use_legacy_wheel_twist: false

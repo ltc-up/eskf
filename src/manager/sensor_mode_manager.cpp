@@ -1,14 +1,9 @@
+#include <cmath>
+#include <stdexcept>
+
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
 
 namespace eskf_localizer {
-namespace {
-
-/// Track-4 section where production AUTO mode suppresses GNSS, in metres.
-constexpr double kGnssAutoExcludedTrackStartM = 680.0;
-constexpr double kGnssAutoExcludedTrackEndM = 2640.0;
-
-} // namespace
-
 /** @brief Validate GNSS mode range and atomically publish the source switches. */
 bool SensorModeManager::set(const SensorModes& m, std::string& reason)
 {
@@ -37,15 +32,28 @@ SensorModes SensorModeManager::get() const
  */
 bool SensorModeManager::gnssEnabled(double traj, double s, bool fix_healthy) const
 {
-  auto m = get();
-  if (m.use_gnss == 0 || !fix_healthy) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (modes_.use_gnss == 0 || !fix_healthy) {
     return false;
   }
-  if (m.use_gnss == 1) {
+  if (modes_.use_gnss == 1 || !gnss_auto_region_) {
     return true;
   }
 
-  // Preserve the validated production AUTO exclusion on trajectory 4.
-  return !(traj == 4. && (s < kGnssAutoExcludedTrackStartM || s > kGnssAutoExcludedTrackEndM));
+  const auto& region = *gnss_auto_region_;
+  return !(traj == region.trajectory_id &&
+           (s < region.minimum_station_m || s > region.maximum_station_m));
+}
+
+void SensorModeManager::configureGnssAutoRegion(std::optional<GnssAutoRegion> region)
+{
+  if (region &&
+      (!std::isfinite(region->trajectory_id) || !std::isfinite(region->minimum_station_m) ||
+       !std::isfinite(region->maximum_station_m) ||
+       region->minimum_station_m > region->maximum_station_m)) {
+    throw std::invalid_argument("GNSS AUTO route restriction requires finite, ordered bounds");
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  gnss_auto_region_ = region;
 }
 } // namespace eskf_localizer

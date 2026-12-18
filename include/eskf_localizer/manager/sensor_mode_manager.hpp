@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace eskf_localizer {
@@ -17,7 +18,15 @@ struct SensorModes
   bool use_wheel_fallback = true;
 };
 
-/** @brief Thread-safe storage and production-compatible GNSS AUTO rule. */
+/** Deployment-supplied route restriction for AUTO only. Both endpoints are inclusive. */
+struct GnssAutoRegion
+{
+  double trajectory_id;
+  double minimum_station_m;
+  double maximum_station_m;
+};
+
+/** Thread-safe source switches; no map or vehicle identity is fixed in the core. */
 class SensorModeManager
 {
 public:
@@ -30,8 +39,12 @@ public:
   /** @brief Evaluate GNSS mode 0/1/2, road-section rule and fix health. */
   bool gnssEnabled(double traj, double s, bool fix_healthy) const;
 
+  /** Set a deployment route restriction, or nullopt for health-only AUTO. */
+  void configureGnssAutoRegion(std::optional<GnssAutoRegion> region);
+
 private:
   mutable std::mutex mutex_;
   SensorModes modes_;
+  std::optional<GnssAutoRegion> gnss_auto_region_;
 };
 } // namespace eskf_localizer
