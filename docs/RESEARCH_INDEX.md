@@ -6,9 +6,9 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 ## FA15：Loop32 + Map 1224 实车回放
 
-运行记录位于外置 `experiments/fa15_loop32_map1224_2026-12-18/`，包括首轮 `manual_01` 和地图基准修正后的 `manual_02`。通过现有 REPLAY 九宫格启动，ROS Domain 221，当前研究 ESKF 可执行文件来自提交 `452e5ec` 的研究 overlay。Map 1224 加载 55,645,991 点。Loop32 原包的前轴相对 base_link 为 1.606 m，实际 Bosch 杆臂为 −0.044/0.172/0.0403 m，GPS1 按本次指定的 3.247/0/0.583 m 处理。Wheel 关闭。
+运行记录位于外置 `experiments/fa15_loop32_map1224_2026-12-18/`，包括两次开发诊断 `manual_01`、`manual_02` 和正式回放 `manual_03`。通过现有 REPLAY 九宫格启动，ROS Domain 221，当前研究 ESKF 可执行文件来自提交 `452e5ec` 的研究 overlay。Map 1224 加载 55,645,991 点。Loop32 原包的前轴相对 base_link 为 1.606 m，实际 Bosch 杆臂为 −0.044/0.172/0.0403 m，GPS1 按本次指定的 3.247/0/0.583 m 处理。Wheel 关闭。
 
-第一次手动发布初值进入历史重传播分支并因缺少速度种子被拒。重试使用相同包内位姿和原始 Header，在静止段对应的仿真时间发布，ESKF 原生初始化成功。原包 Kistler 状态码 1 持续至约 +36.2 s，状态变为 0 后 ESKF 激活并进入 TRACKING。首轮在进入赛道后发现包内 EKF/LIO 初值 Z≈−30.46 m，而 Map 1224 同一区域点云地面中位数约 −1.12 m，随后的匹配出现高残差和拒绝。按 FA14 记录的固定 +28.49 m 高程基准差转换初值的 Z，其余位姿及 Header 保持原样，另起一次全包回放。运行目录保留各终端启动命令、日志、三类内部状态和事件记录、完整 NDT 消息及逐帧 profiling。精度口径为赛道区间内 GPS1 原始历元、固定 −75 ms、共同 GPS 样本及 base_link；结果以回放结束后生成的 `gps_metrics.json` 和实际末端覆盖为准。
+第一次手动发布初值进入历史重传播分支并因缺少速度种子被拒。重试使用相同包内位姿和原始 Header，在静止段对应的仿真时间发布，ESKF 原生初始化成功。原包 Kistler 状态码 1 持续至约 +36.2 s，状态变为 0 后 ESKF 激活并进入 TRACKING。首轮在进入赛道后发现包内 EKF/LIO 初值 Z≈−30.46 m，而 Map 1224 同一区域点云地面中位数约 −1.12 m，随后的匹配出现高残差和拒绝。按 FA14 记录的固定 +28.49 m 高程基准差转换初值的 Z，其余位姿及 Header 保持原样，另起回放仍观察到 Kistler 有效前约 31 s 的无速度观测传播使首批 Seed 偏离。正式回放从原包起点播放，以起步前 +36.3 s 的包内位姿及其原始 Header 初始化，复用同一固定 Z 转换。原生记录显示 pose age −0.7 ms、Kistler 速度种子 0.44 m/s、随后成功激活，首批 NDT 收敛。运行目录保留各终端启动命令、日志、三类内部状态和事件记录、完整 NDT 消息及逐帧 profiling。精度口径为赛道区间内 GPS1 原始历元、固定 −75 ms、共同 GPS 样本及 base_link；结果以回放结束后生成的 `gps_metrics.json` 和实际末端覆盖为准。
 
 ## FA14：Loop44/Loop32 实车精度证据审计（2026-12-18）
 
