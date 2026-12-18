@@ -4,6 +4,10 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+仓库内的 `research/` 保留可复现的脚本、配置和测试，`experimental/` 保留未接入默认链路的试验源码，`docs/` 保留索引、结论和接口约定。新运行的包、点云、逐帧轨迹、日志和生成图表写入新加卷，不提交进工作树。原有小型结果快照在确认外置归档内容一致、复核报告和读取路径前保留；测试夹具不按后缀清理。
+
+I5 历史记录：[工程架构审查](history/I5_ARCHITECTURE_AUDIT.md)、[I5-Final 与 I6 对照准备](history/I5_FINAL_I6_REVIEW.md)。
+
 较早的 IESKF、AW–BG、GICP/Koide、生产侧审计及 2026-12-10 方法参考已集中归档。见[历史研究日期索引](</media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/README.md>)；当前 SIM/FA 实验看[新加卷实验索引](</media/ltc/新加卷/autoeagle/eskf_data/experiments/README.md>)。历史日志中的旧绝对路径以归档搬迁映射为准，不恢复顶层别名。
 
 ## FA16：Loop44 + Map 1224 跨包诊断
