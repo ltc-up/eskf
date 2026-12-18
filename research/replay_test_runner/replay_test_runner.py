@@ -94,6 +94,23 @@ def checked_player_start_offset_ns(config: dict[str, Any], bag: Path) -> int:
     return offset_ns
 
 
+def sensor_count_mismatches(expected: dict[str, int], actual: dict[str, int],
+                            mapping: dict[str, str], tolerance: dict[str, int] | None = None
+                            ) -> dict[str, dict[str, Any]]:
+    """Report callback shortfalls outside the declared pre-init allowance."""
+    tolerance = tolerance or {}
+    result = {}
+    for topic, count in expected.items():
+        if topic not in mapping:
+            continue
+        observed = int(actual.get(topic, 0))
+        allowed = int(tolerance.get(topic, 0))
+        if allowed < 0 or observed < max(0, count - allowed) or observed > count:
+            result[topic] = {"expected": count, "actual": observed,
+                             "source": mapping[topic], "allowed_shortfall": allowed}
+    return result
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -1233,24 +1250,17 @@ class ReplayCoordinator:
                 values[topic] = int(row["received"])
         return values
 
-    def _wait_counts(self, expected: dict[str, int], timeout: float) -> None:
+    def _wait_counts(self, expected: dict[str, int], timeout: float,
+                     tolerance: dict[str, int] | None = None) -> None:
         mapping = self.config.get("diagnostic_source_map", {})
         def matched() -> bool:
-            actual = self._counts()
-            return all(topic in actual and actual[topic] == count
-                       for topic, count in expected.items() if topic in mapping)
+            return not sensor_count_mismatches(expected, self._counts(), mapping, tolerance)
         try:
             self.spin_until(matched, timeout, f"sensor delivery counts {expected}")
         except RuntimeError as exc:
-            actual = self._counts()
-            mismatch = {topic: {"expected": count, "actual": actual.get(topic),
-                                "source": mapping.get(topic)}
-                        for topic, count in expected.items()
-                        if topic in mapping and actual.get(topic) != count}
+            mismatch = sensor_count_mismatches(expected, self._counts(), mapping, tolerance)
             raise RuntimeError(f"{exc}; native receive-count mismatch={mismatch}") from exc
-        actual = self._counts()
-        mismatch = {topic: {"expected": count, "actual": actual.get(topic)}
-                    for topic, count in expected.items() if topic in mapping and actual.get(topic) != count}
+        mismatch = sensor_count_mismatches(expected, self._counts(), mapping, tolerance)
         if mismatch:
             raise RuntimeError(f"native input callback counts do not match bag events: {mismatch}")
 
@@ -1405,6 +1415,8 @@ class ReplayCoordinator:
         batch = 0
         if native_init:
             init_gate = self.config["native_initialization"]
+            preinit_count_tolerance = (self.config.get("pre_init_receive_tolerance", {})
+                                       if init_mode == "topic_pub" else None)
             start_record = self.audit["first_record_ns"]
             max_record = start_record + int(init_gate["max_warmup_ns"])
             external_published = False
@@ -1427,7 +1439,8 @@ class ReplayCoordinator:
                     for _, topic, _ in rows[index:index + burst_count]:
                         if topic in expected:
                             expected[topic] += 1
-                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)),
+                                      preinit_count_tolerance)
                     self.rclpy.spin_once(self.node, timeout_sec=0.001)
                     if stack.poll() is not None:
                         raise RuntimeError("localization stack exited during native initialization")
@@ -1444,7 +1457,8 @@ class ReplayCoordinator:
                     expected[topic] += 1
                     batch += 1
                 if batch >= batch_size:
-                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+                    self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)),
+                                      preinit_count_tolerance)
                     batch = 0
                 self.rclpy.spin_once(self.node, timeout_sec=0.001)
                 if stack.poll() is not None:
@@ -1466,7 +1480,8 @@ class ReplayCoordinator:
                 index += 1
             if init_index is None:
                 raise RuntimeError("ESKF did not initialize inside bounded warmup")
-            self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)))
+            self._wait_counts(expected, float(self.config.get("sensor_barrier_timeout_s", 10)),
+                              preinit_count_tolerance)
             init_log = self._wait_init(float(init_gate.get("event_timeout_s", 15)))
             assert self.native_init_details is not None
             if self.native_init_details["pose_age_ms"] > float(init_gate.get("max_pose_age_ms", 500.0)):

@@ -395,6 +395,22 @@ class RuntimeQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "record-window start"):
                 runner.checked_player_start_offset_ns(config, bag)
 
+    def test_native_init_sensor_count_tolerance_is_bounded_and_explicit(self):
+        expected = {"/sensor/kistler/measurement": 629}
+        mapping = {"/sensor/kistler/measurement": "KISTLER"}
+        self.assertEqual(runner.sensor_count_mismatches(
+            expected, {"/sensor/kistler/measurement": 628}, mapping,
+            {"/sensor/kistler/measurement": 1}), {})
+        mismatch = runner.sensor_count_mismatches(
+            expected, {"/sensor/kistler/measurement": 627}, mapping,
+            {"/sensor/kistler/measurement": 1})
+        self.assertEqual(mismatch["/sensor/kistler/measurement"]["actual"], 627)
+        self.assertEqual(len(runner.sensor_count_mismatches(expected,
+            {"/sensor/kistler/measurement": 630}, mapping,
+            {"/sensor/kistler/measurement": 1})), 1)
+        self.assertEqual(len(runner.sensor_count_mismatches(expected,
+            {"/sensor/kistler/measurement": 628}, mapping)), 1)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {
