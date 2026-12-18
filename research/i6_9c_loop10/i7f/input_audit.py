@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Seek two short Loop10 windows; retain only derived Kistler/IMU statistics."""
+import argparse
 import json
 from pathlib import Path
 
@@ -50,6 +51,9 @@ def read_window(begin, end):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
     out = {}
     for begin, end in ((920, 945), (1120, 1145)):
         data = read_window(begin, end)
@@ -76,8 +80,8 @@ def main():
             "illustrative_fir5_group_delay_samples": 2,
             "note": "Kistler twist is a sensor-frame proxy; covariance/status and base lever compensation are not reconstructed here. FIR difference includes real motion."
         }
-    dest = Path(__file__).with_name("input_audit.json")
-    dest.write_text(json.dumps(out, indent=2) + "\n")
+    with args.out.open("x") as output:
+        output.write(json.dumps(out, indent=2) + "\n")
     print(json.dumps(out, indent=2))
 
 

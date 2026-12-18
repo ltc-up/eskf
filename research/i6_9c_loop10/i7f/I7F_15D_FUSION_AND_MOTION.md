@@ -13,7 +13,7 @@
 
 ## 2. 15D 正确性、平滑与恢复
 
-[test_candidates.cpp](test_candidates.cpp)用同一个 15D 初值、真实 10 ms Header、非零过程噪声、杆臂与偏置，安排直线、两段转弯、加减速、11 条 60 ms 迟到 LiDAR、交错 Wheel/Kistler `vy`、峰值三条同时未完成的五份观测。A 每条一次，E/F 每条五份。测试覆盖重复 Header、物理拒绝、待完成因素阻止裁剪、完成后裁剪、无效份额重算失败回滚、完整联合 `P` 半正定及历史查询。[原始指标](deterministic_15d.json)、[分段分析](deterministic_15d_analysis.json)、[物理观测 NIS](deterministic_15d_gates.csv)、[修正 CSV](deterministic_15d_corrections.csv)、[图](deterministic_15d_comparison.png)。
+[test_candidates.cpp](test_candidates.cpp)用同一个 15D 初值、真实 10 ms Header、非零过程噪声、杆臂与偏置，安排直线、两段转弯、加减速、11 条 60 ms 迟到 LiDAR、交错 Wheel/Kistler `vy`、峰值三条同时未完成的五份观测。A 每条一次，E/F 每条五份。测试覆盖重复 Header、物理拒绝、待完成因素阻止裁剪、完成后裁剪、无效份额重算失败回滚、完整联合 `P` 半正定及历史查询。[原始指标](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d.json>)、[分段分析](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d_analysis.json>)、[物理观测 NIS](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d_gates.csv>)、[修正 CSV](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d_corrections.csv>)、[图](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d_comparison.png>)。
 
 | 结果 | A | E | F |
 |---|---:|---:|---:|
@@ -27,13 +27,13 @@ E/F 末态五组名义状态中最大差 `1.74×10⁻⁴`，15D `P` 最大元素
 
 合成序列前 0.3 s 的初始误差修正有超过 0.2 m 的跳变，分份并没有消除所需总修正，只延后了它；上表平滑指标仅取 0.30–1.30 s。该压力序列真值的车体系 `|vy|` P95 达 **4.24 m/s**，高于下面真实输入的观测范围，故不能把其绝对平滑数值外推到赛车。
 
-另用同一序列给一条仍能通过当前门控的 LiDAR 位姿增加 **0.8 m 横向错误**，与无错误版本比较，[结果](wrong_match_comparison.json)：该条原始 NIS 在 A/E/F 约为 `2.18/2.18/2.18`，低于既有 6D 门限 `22.46`。A 在接收时偏离 0.134 m，E/F 首份偏离约 0.031 m，但末份后均约 0.134 m；最大偏差均约 0.135 m。稳定回到相对正确分支偏差 `<0.1 m` 的时刻 A 为 tick 74，E/F 为 tick 78，且到 tick 130 三者仍约 0.067 m。五份只是分散错误注入，并未改善错误匹配恢复，反而让完整响应与恢复推迟。物理门控外的 0.25 rad 错误姿态被三候选拒绝；这并不覆盖所有错误匹配类型。
+另用同一序列给一条仍能通过当前门控的 LiDAR 位姿增加 **0.8 m 横向错误**，与无错误版本比较，[结果](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/wrong_match_comparison.json>)：该条原始 NIS 在 A/E/F 约为 `2.18/2.18/2.18`，低于既有 6D 门限 `22.46`。A 在接收时偏离 0.134 m，E/F 首份偏离约 0.031 m，但末份后均约 0.134 m；最大偏差均约 0.135 m。稳定回到相对正确分支偏差 `<0.1 m` 的时刻 A 为 tick 74，E/F 为 tick 78，且到 tick 130 三者仍约 0.067 m。五份只是分散错误注入，并未改善错误匹配恢复，反而让完整响应与恢复推迟。物理门控外的 0.25 rad 错误姿态被三候选拒绝；这并不覆盖所有错误匹配类型。
 
 **时间语义：** 这组观测 Header 比首次处理前沿旧 60 ms，五份在接收后 0/10/20/30/40 ms 释放，末份距原 Header 100 ms。60 ms 是观测年龄；40 ms 是分步修正滞后；下节的计算耗时是第三种量。隔离程序没有 ROS 发布，不能测实际输出状态年龄、通信延迟或 NDT Seed 闭环效果。
 
 ## 3. Release 计算及分配成本
 
-独立 CMake 用 `-DCMAKE_BUILD_TYPE=Release`，GCC 13.3、Eigen3；130 个 10 ms tick、11 条五份 LiDAR、交错速度观测。下表为同机三次独立重复的中位数，括号给三次范围；仍需按真实事件密度验证。[逐次计时](benchmark_repeats.json)、[原始状态指标](deterministic_15d.json)、[Massif 记录](massif.out)、[Massif 摘要](massif_summary.txt)。
+独立 CMake 用 `-DCMAKE_BUILD_TYPE=Release`，GCC 13.3、Eigen3；130 个 10 ms tick、11 条五份 LiDAR、交错速度观测。下表为同机三次独立重复的中位数，括号给三次范围；仍需按真实事件密度验证。[逐次计时](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/benchmark_repeats.json>)、[原始状态指标](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/deterministic_15d.json>)、[Massif 记录](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/massif.out>)、[Massif 摘要](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/massif_summary.txt>)。
 
 | 路径 | 测量 |
 |---|---:|
@@ -53,9 +53,9 @@ E 是**数学完整、密集矩阵直接实现**，其成本不能据此断言�
 
 FAR-LIO [IMUHandler](/home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/state_estimation_cpp/tam_state_estimation/include/tam_state_estimation/submodules/imu_handler.hpp:76)处理多源有效性/加权、FIR、偏置及 2D 倾斜补偿；[VehicleModelHandler](/home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/state_estimation_cpp/tam_state_estimation/include/tam_state_estimation/submodules/vehicle_model_handler.hpp:56)在 NonHolonomic 中用轮速给 `vx` 并令 `vy=vz=0`，在 SingleTrack 中由转角求侧偏角产生 `vy`，Kinematic 不强加该轮速模型。仓库 [组件注册](/home/ltc/flyagle/3rd_party/FAR-LIO/ros_packages/tam_state_estimation_node/components/state_estimation_node.cpp:24)包含不同 2D/3D 组合，不能把它们合称同一配置；[示例配置](/home/ltc/flyagle/3rd_party/FAR-LIO/config/far-lio.yml:66)的五抽头 IMU FIR 伴随平均输入延迟、状态机、协方差自适应和异常保护。[I7-D](../i7d/I7D_FUSION_LAYER_STUDY.md)已定位 DelayCompensation、周期缓存观测、协方差膨胀及残差裁剪。本轮没有把它们当作互相独立的“平滑开关”。
 
-[input_audit.py](input_audit.py)只 seek 原 Loop10 bag 的 920–945 s 和 1120–1145 s，[结果](input_audit.json)：Kistler `/sensor/kistler/twist` 在传感器坐标系的 `|vy|` P95 分别为 **0.34/0.30 m/s**，约为 `vx` 的 **2.24%/2.00%**；这些数值未重建 status、外参和车体系角速度杆臂，故只能说明横向输入并非普遍为零。Bosch Header 中位间隔约 5.01 ms；对记录的 `ωz` 直接做示意性五点均值，首差标准差仅从 `0.000507→0.000467`、`0.000357→0.000324 rad/s`，其中也包含真实运动，不能把下降全称为噪声滤除。该 FIR 的物理群延迟约 **10 ms**，原 Header 不应改写。
+[input_audit.py](input_audit.py)只 seek 原 Loop10 bag 的 920–945 s 和 1120–1145 s，[结果](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/input_audit.json>)：Kistler `/sensor/kistler/twist` 在传感器坐标系的 `|vy|` P95 分别为 **0.34/0.30 m/s**，约为 `vx` 的 **2.24%/2.00%**；这些数值未重建 status、外参和车体系角速度杆臂，故只能说明横向输入并非普遍为零。Bosch Header 中位间隔约 5.01 ms；对记录的 `ωz` 直接做示意性五点均值，首差标准差仅从 `0.000507→0.000467`、`0.000357→0.000324 rad/s`，其中也包含真实运动，不能把下降全称为噪声滤除。该 FIR 的物理群延迟约 **10 ms**，原 Header 不应改写。
 
-[motion_ablation.cpp](motion_ablation.cpp)另构造**相同**的 200 Hz 15D 真值、LiDAR、Wheel 与 Kistler 输入，真值车体系 `|vy|` P95 约 0.257 m/s；四组只改变 IMU 是否加已知高频扰动、是否用示意性五抽头因果均值、是否融合 Kistler `vy`。固定原生产 15D Q/R、观测门控和 60 ms LiDAR 延迟，不调参数。评价区间为 1–3 s；结果是合成机制消融，不是原 Loop10 的精确三维复现。[数据](motion_ablation.json)、[CSV](motion_ablation.csv)、[图](motion_ablation.png)。
+[motion_ablation.cpp](motion_ablation.cpp)另构造**相同**的 200 Hz 15D 真值、LiDAR、Wheel 与 Kistler 输入，真值车体系 `|vy|` P95 约 0.257 m/s；四组只改变 IMU 是否加已知高频扰动、是否用示意性五抽头因果均值、是否融合 Kistler `vy`。固定原生产 15D Q/R、观测门控和 60 ms LiDAR 延迟，不调参数。评价区间为 1–3 s；结果是合成机制消融，不是原 Loop10 的精确三维复现。[数据](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/motion_ablation.json>)、[CSV](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/motion_ablation.csv>)、[图](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/motion_ablation.png>)。
 
 | 模式 | 横向步长误差 P95 | 横向位置误差 P95 | 速度误差 P95 | 偏航误差 P95 | LiDAR 接纳 |
 |---|---:|---:|---:|---:|---:|
@@ -75,15 +75,16 @@ FAR-LIO [IMUHandler](/home/ltc/flyagle/3rd_party/FAR-LIO/lib_cpp/state_estimatio
 ## 6. 复现
 
 ```bash
+RUN=$(mktemp -d "/media/ltc/新加卷/autoeagle/eskf_data/experiments/i7-recheck-XXXXXX")
 cmake -S research/i6_9c_loop10/i7f -B /tmp/i7f_release -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/i7f_release -j2
-/tmp/i7f_release/i7f_candidates research/i6_9c_loop10/i7f/deterministic_15d
-/tmp/i7f_release/i7f_candidates research/i6_9c_loop10/i7f/wrong_match_15d --wrong-match
-/tmp/i7f_release/i7f_motion research/i6_9c_loop10/i7f/motion_ablation
-python3 -B research/i6_9c_loop10/i7f/analyze_candidates.py research/i6_9c_loop10/i7f/deterministic_15d
-python3 -B research/i6_9c_loop10/i7f/compare_wrong_match.py
-python3 -B research/i6_9c_loop10/i7f/plot_motion.py
-python3 -B research/i6_9c_loop10/i7f/input_audit.py
+/tmp/i7f_release/i7f_candidates "$RUN/deterministic_15d"
+/tmp/i7f_release/i7f_candidates "$RUN/wrong_match_15d" --wrong-match
+/tmp/i7f_release/i7f_motion "$RUN/motion_ablation"
+python3 -B research/i6_9c_loop10/i7f/analyze_candidates.py "$RUN/deterministic_15d"
+python3 -B research/i6_9c_loop10/i7f/compare_wrong_match.py --input-dir "$RUN" --out "$RUN/wrong_match_comparison.json"
+python3 -B research/i6_9c_loop10/i7f/plot_motion.py --input-dir "$RUN" --out "$RUN/motion_ablation.png"
+python3 -B research/i6_9c_loop10/i7f/input_audit.py --out "$RUN/input_audit.json"
 ```
 
-包级 Release 构建通过；现有 `test_core` 26 项、`test_adapters` 10 项通过，Colcon 总计 38 项、0 失败。所有大体积源 bag 与地图留在原目录，研究目录仅保存程序、派生短窗统计、图和内存剖析摘要。
+包级 Release 构建通过；现有 `test_core` 26 项、`test_adapters` 10 项通过，Colcon 总计 38 项、0 失败。所有大体积源 bag 与地图留在原目录，派生短窗统计、图和内存剖析已归入[历史结果](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7f/>)。

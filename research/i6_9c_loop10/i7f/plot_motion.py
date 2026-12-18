@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Plot lateral error and response for the controlled 15D input ablation."""
+import argparse
 import csv
 from pathlib import Path
 
@@ -8,8 +9,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ROOT = Path(__file__).parent
-rows = list(csv.DictReader((ROOT / "motion_ablation.csv").open()))
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--input-dir", type=Path, required=True)
+parser.add_argument("--out", type=Path, required=True)
+args = parser.parse_args()
+with (args.input_dir / "motion_ablation.csv").open() as source:
+    rows = list(csv.DictReader(source))
 fig, axes = plt.subplots(2, 1, figsize=(11, 7), sharex=True)
 colors = {"raw+vy": "#333333", "fir5+vy": "#1f77b4",
           "raw-no-vy": "#d95f02", "ideal-imu+vy": "#2ca02c"}
@@ -32,4 +37,5 @@ for ax in axes:
     ax.grid(alpha=.25)
     ax.legend(ncol=2)
 fig.tight_layout()
-fig.savefig(ROOT / "motion_ablation.png", dpi=160)
+with args.out.open("xb") as output:
+    fig.savefig(output, format="png", dpi=160)

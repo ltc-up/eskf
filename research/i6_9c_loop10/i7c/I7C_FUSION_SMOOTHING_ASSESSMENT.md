@@ -69,7 +69,7 @@ AB4 的 B0/C20/C50/D 比较输出在每个 100 Hz Header 槽位生成，无额�
 | 925–945 s | 0.519 mm | 3.897 mm | 4.178 mm | 2.031 mm | 1.484 mm |
 | 1125–1145 s | 0.541 mm | 3.972 mm | 4.123 mm | 1.993 mm | 1.600 mm |
 
-![I7-C 既有高速窗口横向步长对照](i7c_existing_lateral_p95.png)
+![I7-C 既有高速窗口横向步长对照](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7c/i7c_existing_lateral_p95.png>)
 
 C50 相比 C20 降低了步长，但同时间后验位置偏差由 5.36 mm 增至 9.83 mm。I7-B 在这些窗口中 C50 的位置导数与旋转后 body twist 差 P95 为 0.238–0.243 m/s，C20 为 0.298–0.299 m/s；这不是独立速度真值。现有数据没有 D 序列，也没有弯道横向定位真值或每候选精确 state age。不能据此选择正式接管方案。
 

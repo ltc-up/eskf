@@ -22,15 +22,15 @@
 | 模拟轨迹与原记录 XY 差 P95，m | 0.0217 / 0.0212 | 0.0215 / 0.0212 |
 | 1/5 模拟轨迹同刻 XY 差 P95，mm | 3.04 | 3.99 |
 
-五步在此原 6D 模型中把横向步长 P95 降低 **2.37 倍、1.99 倍**，不是微小作用；其每份修正减小，完整吸收至少跨约 40 ms 的四个后续 timer 周期。它还改善这两个窗口的偏航步长和位置差分速度一致性。不过 I7-B 中 ESKF A100 相对于原 EKF 的横向步长约为 3.90/0.52 与 3.97/0.54，即约 **7.5/7.3 倍**；这不是同一条 NDT 闭环输入，不能把 `2×` 从 `7–8×` 中直接做算术扣除，更不能说分步是全部差距的主因。[图](ablation_comparison.png)同时展示两个完整窗口的 P95 和其中两秒的逐时刻步长。
+五步在此原 6D 模型中把横向步长 P95 降低 **2.37 倍、1.99 倍**，不是微小作用；其每份修正减小，完整吸收至少跨约 40 ms 的四个后续 timer 周期。它还改善这两个窗口的偏航步长和位置差分速度一致性。不过 I7-B 中 ESKF A100 相对于原 EKF 的横向步长约为 3.90/0.52 与 3.97/0.54，即约 **7.5/7.3 倍**；这不是同一条 NDT 闭环输入，不能把 `2×` 从 `7–8×` 中直接做算术扣除，更不能说分步是全部差距的主因。[图](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7e/ablation_comparison.png>)同时展示两个完整窗口的 P95 和其中两秒的逐时刻步长。
 
-**累计信息并非实际始终 1 份。** 两个窗口中单步原型各有 477 条位姿被成功更新、7 条超出历史；五步原型的位姿更新次数为 2351、2265，超出历史的份额分别为 68、154，NIS/距离门控拒绝为 0。按成功更新份数统计，首窗口 452/477、第二窗口 420/477 条位姿得到完整五份；其余只得到 2–4 份或在窗口尾部仍待完成。仿真计数混有窗口截断，不能直接等同原节点正式统计，但已证明 15 延迟块与多周期调度会使实际份额不固定，不能假设每条观测必然等价于一次原 R 更新。[窗口摘要 1](ablation_925_945/summary.json)、[窗口摘要 2](ablation_1125_1145/summary.json)。
+**累计信息并非实际始终 1 份。** 两个窗口中单步原型各有 477 条位姿被成功更新、7 条超出历史；五步原型的位姿更新次数为 2351、2265，超出历史的份额分别为 68、154，NIS/距离门控拒绝为 0。按成功更新份数统计，首窗口 452/477、第二窗口 420/477 条位姿得到完整五份；其余只得到 2–4 份或在窗口尾部仍待完成。仿真计数混有窗口截断，不能直接等同原节点正式统计，但已证明 15 延迟块与多周期调度会使实际份额不固定，不能假设每条观测必然等价于一次原 R 更新。[窗口摘要 1](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7e/ablation_925_945/summary.json>)、[窗口摘要 2](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7e/ablation_1125_1145/summary.json>)。
 
 ## 3. 其余平滑因素：受控权重检查与未解耦项
 
 原袋中 NDT 位姿的中位原始 x/y 方差约 0.102/0.104 m²、yaw 方差约 0.051/0.052 rad²；旧 EKF 回调后中位 x/y 方差约 **0.0051 m²**、yaw 约 **2.6×10⁻⁵ rad²**。当前 ESKF 固定 LiDAR R 对位置为 0.25 m²、姿态每轴约 3.05×10⁻⁴ rad²，而且是 6D + 杆臂更新。原 EKF 的单份 R 再乘 steps，全部成功时标称恢复为其回调后的 R。两套系统的观测权重和测量维度显著不同，不能直接按同一 Kalman 增益解释。[原回调](/home/ltc/flyagle/auto-eagle/src/a2rl_localization/ekf_localizer/src/ekf_localizer.cpp:551)、[现 LiDAR R](/home/ltc/flyagle/auto-eagle/src/a2rl_localization/eskf_localizer/src/measurements/lidar_pose.cpp:27)。
 
-作为**单独的权重敏感性**而非 1/5 主消融，在同一 6D 模型中仅把 NDT x/y/yaw R 换成 ESKF 固定数值、其余不变：横向步长 P95 对 steps=1/5 为 1.104/0.397 mm 和 1.066/0.413 mm。五步作用仍存在；改变 R 后模拟轨迹相对旧记录的 XY P95 差增至约 0.24/0.29 m，说明权重直接影响位置结果。这个对照**不证明**当前 ESKF 使用固定 R 可以得到相同平滑，也不是精度评价。[固定 R 摘要](r_fixed_925_945/summary.json)。
+作为**单独的权重敏感性**而非 1/5 主消融，在同一 6D 模型中仅把 NDT x/y/yaw R 换成 ESKF 固定数值、其余不变：横向步长 P95 对 steps=1/5 为 1.104/0.397 mm 和 1.066/0.413 mm。五步作用仍存在；改变 R 后模拟轨迹相对旧记录的 XY P95 差增至约 0.24/0.29 m，说明权重直接影响位置结果。这个对照**不证明**当前 ESKF 使用固定 R 可以得到相同平滑，也不是精度评价。[固定 R 摘要](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7e/r_fixed_925_945/summary.json>)。
 
 原 6D EKF 的 `p_dot=vx[cos(yaw+b),sin(yaw+b)]` 没有独立横向速度；当前 15D ESKF 的世界系速度有自由横向分量，IMU 力/姿态/零偏耦合及 6D LiDAR 杆臂可把误差投影到横向位置。原 6D 的 Twist 与 ESKF 的 Kistler/Wheel/IMU 链也不相同。这些是剩余差距的**有源码依据的机制候选**，尚未被单独量化；必须用同输入、同状态定义的控制实验进一步隔离。仅凭本次 6D 内消融不能把横向运动自由度或惯性传播定为已证实根因。[6D 模型](/home/ltc/flyagle/auto-eagle/src/a2rl_localization/ekf_localizer/src/state_transition.cpp:27)、[15D 传播](/home/ltc/flyagle/auto-eagle/src/a2rl_localization/eskf_localizer/src/kalman_filter/imu_propagation.cpp:17)。
 
@@ -38,7 +38,7 @@
 
 [ef_linear_replay.py](ef_linear_replay.py)采用二维 `[p,v]` 状态、非零过程噪声、三个迟到位置观测（分别分 3/4/2 份，原始 Header 固定）、每个时刻的速度观测；A/B/C 三条位置观测的未完成份额同时存在。E 用完整联合历史状态和**所有交叉协方差**（故意不做省略块的轻量化）；F 只保存 2D 滤波状态与因素日志，每个延迟份额到达时按原始 Header 从检查点确定性重放。另以独立批量信息矩阵 `J` 与信息向量 `h` 求精确联合后验。第 5 步三个未完成因素使裁剪被拒绝且状态不变；第 7 步份额完成后才边缘化/检查点裁剪；随后仍有速度观测。非法 R、已裁剪 Header 各对 E/F 做原子失败检查。
 
-[线性结果](ef_linear_result.json)：18 个中间状态检查全部通过；E/F 当前状态最大均值差 `1.78×10⁻¹⁵`、P 最大差 `1.39×10⁻¹⁶`，与独立批量信息后验最大差 `3.80×10⁻¹³`；两类失败共四次保持原状态。故**线性固定观测模型下 E 与 F 均可严格维持累计信息和交错观测一致性**。结果不证明非线性 ESKF 的 SO(3) 注入、NIS、门控或实时性。
+[线性结果](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/i7e/ef_linear_result.json>)：18 个中间状态检查全部通过；E/F 当前状态最大均值差 `1.78×10⁻¹⁵`、P 最大差 `1.39×10⁻¹⁶`，与独立批量信息后验最大差 `3.80×10⁻¹³`；两类失败共四次保持原状态。故**线性固定观测模型下 E 与 F 均可严格维持累计信息和交错观测一致性**。结果不证明非线性 ESKF 的 SO(3) 注入、NIS、门控或实时性。
 
 | 机制 | E：完整历史克隆 | F：原 Header 因素重放 |
 |---|---|---|
@@ -62,10 +62,11 @@ FAR-LIO 的车辆模型、IMU FIR/偏置/有效性处理、DelayCompensation、�
 ## 6. 运行方法与产物
 
 ```bash
-OPENBLAS_NUM_THREADS=1 python3 -B research/i6_9c_loop10/i7e/ekf_pose_steps_ablation.py --begin 920 --end 945 --settling 5 --out research/i6_9c_loop10/i7e/ablation_925_945
-OPENBLAS_NUM_THREADS=1 python3 -B research/i6_9c_loop10/i7e/ekf_pose_steps_ablation.py --begin 1120 --end 1145 --settling 5 --out research/i6_9c_loop10/i7e/ablation_1125_1145
+RUN=$(mktemp -d "/media/ltc/新加卷/autoeagle/eskf_data/experiments/i7-recheck-XXXXXX")
+OPENBLAS_NUM_THREADS=1 python3 -B research/i6_9c_loop10/i7e/ekf_pose_steps_ablation.py --begin 920 --end 945 --settling 5 --out "$RUN/ablation_925_945"
+OPENBLAS_NUM_THREADS=1 python3 -B research/i6_9c_loop10/i7e/ekf_pose_steps_ablation.py --begin 1120 --end 1145 --settling 5 --out "$RUN/ablation_1125_1145"
 OPENBLAS_NUM_THREADS=1 python3 -B research/i6_9c_loop10/i7e/ef_linear_replay.py
-python3 -B research/i6_9c_loop10/i7e/plot_ablation.py
+python3 -B research/i6_9c_loop10/i7e/plot_ablation.py --input-dir "$RUN" --out "$RUN/ablation_comparison.png"
 ```
 
 固定 R 敏感性实验另外传 `--ndt-r-mode eskf-fixed`。CSV/JSON/PNG 仅含短窗派生结果，原始 bag/map 未复制。原型结果不替代正式 ROS 节点的编译或车辆闭环验收。

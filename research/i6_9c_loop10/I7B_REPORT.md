@@ -60,9 +60,9 @@ The IMU forward frontier change is expected travel between IMU event frontiers, 
 
 The looped path in the local plot shows the candidate streams tracking close to the ESKF posterior, with the recorded old production EKF displaced by about 0.08 m at the passes. This is a comparison between runs, not an accuracy ranking.
 
-![Target point local trajectory comparison, 3 m by 3 m](runs/AB4_i7b_target_0_1160_domain42/analysis/target_local_xy_zoom3m.png)
+![Target point local trajectory comparison, 3 m by 3 m](</media/ltc/新加卷/autoeagle/eskf_data/archive/auto-eagle-embedded-eskf-20261218/research/i6_9c_loop10/runs/AB4_i7b_target_0_1160_domain42/analysis/target_local_xy_zoom3m.png>)
 
-![Lateral 10 ms output steps around both target passes](runs/AB4_i7b_target_0_1160_domain42/analysis/target_lateral_steps.png)
+![Lateral 10 ms output steps around both target passes](</media/ltc/新加卷/autoeagle/eskf_data/archive/auto-eagle-embedded-eskf-20261218/research/i6_9c_loop10/runs/AB4_i7b_target_0_1160_domain42/analysis/target_lateral_steps.png>)
 
 ## Bosch gap and Deskew coverage
 

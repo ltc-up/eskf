@@ -76,7 +76,7 @@ B10 相对 B0 的共同 Header 接收时间差中位数 10.049 ms、P95 13.195 m
 
 位置和速度反馈按独立一阶误差反馈、姿态在 SO(3) 切空间反馈；此简化 Predictor 不等同 PX4 的完整输出预测器，也没有联合状态观测器的约束。位置导数与速度通道 P95 不一致在 C20/C50/C100/C200 分别约为 0.202/0.181/0.185/0.213 m/s；C50 指标最低，但 C20 对原始后验偏离较小。由于速度来源/时间对齐和输出延迟同样影响该度量，不能仅凭该指标宣称 C 改进了真实运动学。
 
-![A/B/C 候选输出对照](analysis/i7_candidate_comparison.png)
+![A/B/C 候选输出对照](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/analysis/i7_candidate_comparison.png>)
 
 ## 闭环状态、边界与剩余风险
 

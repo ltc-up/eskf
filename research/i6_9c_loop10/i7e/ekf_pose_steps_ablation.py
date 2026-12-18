@@ -265,9 +265,9 @@ def main():
     ap.add_argument("--end", type=float, default=945.0)
     ap.add_argument("--settling", type=float, default=5.0)
     ap.add_argument("--ndt-r-mode", choices=("callback", "eskf-fixed"), default="callback")
-    ap.add_argument("--out", type=Path, default=Path(__file__).parent / "ablation_925_945")
+    ap.add_argument("--out", type=Path, required=True, help="new output directory")
     args = ap.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+    args.out.mkdir(parents=True, exist_ok=False)
     events = load_window(args.bag, args.begin, args.end)
     initial = next((msg for _, topic, msg in events if topic == TOPIC_OUTPUT), None)
     if initial is None:

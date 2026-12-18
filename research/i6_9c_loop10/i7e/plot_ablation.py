@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render the two fixed-input EKF ablation windows from saved CSV/JSON."""
 
+import argparse
 import csv
 import json
 from pathlib import Path
@@ -11,7 +12,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-ROOT = Path(__file__).parent
 WINDOWS = ("ablation_925_945", "ablation_1125_1145")
 LABELS = ("925–945 s", "1125–1145 s")
 SOURCES = ("steps1", "steps5", "recorded")
@@ -33,13 +33,17 @@ def lateral_steps(data):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input-dir', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
     fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
     x = np.arange(2)
     width = 0.22
     for i, (source, color) in enumerate(zip(SOURCES, COLORS)):
         values = []
         for window in WINDOWS:
-            summary = json.loads((ROOT / window / "summary.json").read_text())
+            summary = json.loads((args.input_dir / window / "summary.json").read_text())
             values.append(summary["metrics"][source]["lateral_step_mm"]["p95"])
         axes[0].bar(x + (i - 1) * width, values, width, label=source, color=color)
     axes[0].set_xticks(x, LABELS)
@@ -49,7 +53,7 @@ def main():
     axes[0].legend()
 
     for source, color in zip(SOURCES, COLORS):
-        data = load_csv(ROOT / WINDOWS[0] / f"{source}.csv")
+        data = load_csv(args.input_dir / WINDOWS[0] / f"{source}.csv")
         t = data["bag_time_s"][1:]
         mask = (t >= 932) & (t < 934)
         axes[1].plot(t[mask], lateral_steps(data)[mask], label=source,
@@ -59,7 +63,8 @@ def main():
     axes[1].set_title("Representative 2 s sample; the bar chart uses full 20 s windows")
     axes[1].grid(alpha=0.25)
     axes[1].legend()
-    fig.savefig(ROOT / "ablation_comparison.png", dpi=160)
+    with args.out.open("xb") as output:
+        fig.savefig(output, format="png", dpi=160)
     plt.close(fig)
 
 

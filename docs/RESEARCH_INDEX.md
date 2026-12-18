@@ -4,7 +4,7 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
-仓库内的 `research/` 保留可复现的脚本、配置和测试，`experimental/` 保留未接入默认链路的试验源码，`docs/` 保留索引、结论和接口约定。新运行的包、点云、逐帧轨迹、日志和生成图表写入新加卷，不提交进工作树。原有小型结果快照在确认外置归档内容一致、复核报告和读取路径前保留；测试夹具不按后缀清理。
+仓库内的 `research/` 保留可复现的脚本、配置和测试，`experimental/` 保留未接入默认链路的试验源码，`docs/` 保留索引、结论和接口约定。新运行的包、点云、逐帧轨迹、日志和生成图表写入新加卷，不提交进工作树。I7/I8 的逐帧派生表、图和内存剖析已汇总到[外置历史结果及逐文件清单](</media/ltc/新加卷/autoeagle/eskf_data/archive/i7-i8-repo-results-20261218/manifest.json>)；测试夹具不按后缀清理。
 
 I5 历史记录：[工程架构审查](history/I5_ARCHITECTURE_AUDIT.md)、[I5-Final 与 I6 对照准备](history/I5_FINAL_I6_REVIEW.md)。
 
