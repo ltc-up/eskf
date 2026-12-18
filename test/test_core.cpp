@@ -209,39 +209,6 @@ void initStationaryEstimator(StateEstimator& estimator)
   EXPECT_TRUE(estimator.initializeIfReady());
 }
 
-TEST(ResearchHooks, PosteriorPerturbPreservesConvergedCovarianceAndResetsReplayEpoch)
-{
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
-  initStationaryEstimator(estimator);
-  const Estimate before = estimator.current();
-  const Eigen::Vector3d dp(0.5, -0.25, 0.0);
-  const Eigen::Vector3d dtheta(0.0, 0.0, 0.01);
-  std::string reason;
-  ASSERT_TRUE(estimator.researchPerturbCurrent(dp, dtheta, reason)) << reason;
-  EXPECT_EQ(reason, "RESEARCH_POSTERIOR_PERTURBATION_APPLIED");
-  const Estimate after = estimator.current();
-  EXPECT_NEAR((after.x.p - before.x.p - dp).norm(), 0.0, 1e-12);
-  EXPECT_NEAR((before.x.R.transpose() * after.x.R - so3Exp(dtheta)).norm(), 0.0, 1e-12);
-  EXPECT_EQ(after.x.stamp_ns, before.x.stamp_ns);
-  EXPECT_NEAR((after.P - before.P).norm(), 0.0, 1e-12);
-  LidarPoseMeasurement old_pose;
-  old_pose.stamp_ns = before.x.stamp_ns;
-  old_pose.p_base = before.x.p;
-  old_pose.R_base = before.x.R;
-  old_pose.matcher_valid = true;
-  old_pose.converged = true;
-  old_pose.fitness = 1.0;
-  old_pose.backend = "cpu_ndt_omp";
-  const auto across_boundary = estimator.submit(
-      {before.x.stamp_ns, 9001, old_pose}, "LIDAR");
-  EXPECT_FALSE(across_boundary.accepted);
-  ASSERT_EQ(across_boundary.completed.size(), 1u);
-  EXPECT_EQ(across_boundary.completed.front().result.reason,
-            "OUTSIDE_CHECKPOINT_HISTORY");
-}
-
 LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
 {
   LidarPoseMeasurement z;
@@ -255,47 +222,6 @@ LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
   return z;
 }
 }  // namespace
-
-TEST(Replay, Sim7QualityInjectionExercisesLegacyFixedPath)
-{
-  Estimate estimate;
-  estimate.x.stamp_ns = 1000000000LL;
-  estimate.P = initialCovariance();
-  ImuSample held;
-  held.stamp_ns = estimate.x.stamp_ns;
-  held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
-      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
-  LidarObservationManager::Config config;
-  config.sim7_quality_reject.enable = true;
-  config.sim7_quality_reject.start_s = .02;
-  config.sim7_quality_reject.end_s = .06;
-  replay.configureLidar(config);
-
-  held.stamp_ns += 10000000LL;
-  ASSERT_TRUE(replay.ingest({held.stamp_ns, 1, held}).accepted);
-  const int64_t first_lidar = held.stamp_ns + 10000000LL;
-  auto first = replay.ingest({first_lidar, 2, poseAt(first_lidar, 0.)});
-  ASSERT_TRUE(first.accepted) << first.reason << " / " << first.update.reason;
-  ASSERT_TRUE(first.update.accepted);
-  for (int i = 1; i <= 2; ++i) {
-    ImuSample next_imu = held;
-    next_imu.stamp_ns = first_lidar + (2 * i - 1) * 10000000LL;
-    ASSERT_TRUE(replay.ingest({next_imu.stamp_ns, static_cast<uint64_t>(2 * i + 1), next_imu}).accepted);
-    const int64_t stamp = first_lidar + i * 20000000LL;
-    auto rejected = replay.ingest({stamp, static_cast<uint64_t>(2 * i + 2), poseAt(stamp, 0.)});
-    ASSERT_TRUE(rejected.accepted) << rejected.reason << " / " << rejected.update.reason;
-    EXPECT_FALSE(rejected.update.accepted);
-    EXPECT_EQ(rejected.update.reason, "SIM7_QUALITY_REJECT_INJECTION");
-  }
-  ImuSample final_imu = held;
-  final_imu.stamp_ns = first_lidar + 50000000LL;
-  ASSERT_TRUE(replay.ingest({final_imu.stamp_ns, 8, final_imu}).accepted);
-  const int64_t end = first_lidar + 60000000LL;
-  const auto resumed = replay.ingest({end, 9, poseAt(end, 0.)});
-  EXPECT_TRUE(resumed.accepted);
-  EXPECT_TRUE(resumed.update.accepted) << resumed.update.reason;
-}
 
 TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
 {

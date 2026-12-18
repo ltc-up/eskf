@@ -186,8 +186,6 @@ private:
   std::unique_ptr<StateEstimator> shadow_estimator_;
   std::ofstream shadow_trace_file_;
   std::ofstream shadow_event_file_;
-  std::ofstream shadow_seed_trace_file_;
-  std::ofstream map_pose_pair_passthrough_file_;
   std::string shadow_trace_path_;
   uint64_t shadow_comparison_count_ = 0;
   uint64_t shadow_mismatch_count_ = 0;
@@ -199,28 +197,8 @@ private:
   int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
   int64_t shadow_trace_period_ns_{1000000000LL};
   bool shadow_trace_every_mismatch_{true};
-  struct ResearchMapPose
-  {
-    int64_t header_ns = 0;
-    Eigen::Vector3d p = Eigen::Vector3d::Zero();
-    Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
-  };
-  struct ResearchMapPosePair
-  {
-    ResearchMapPose map_a;
-    ResearchMapPose map_b;
-  };
-  std::unordered_map<uint64_t, ResearchMapPosePair> research_map_pose_pairs_;
-  int64_t research_map_pose_start_ns_ = 0;
-  int64_t research_map_pose_end_ns_ = 0;
-  uint64_t research_map_pose_applied_primary_ = 0;
-  uint64_t research_map_pose_applied_shadow_ = 0;
-  uint64_t research_map_pose_missing_ = 0;
-  uint64_t research_map_pose_passthrough_ = 0;
-  int64_t research_map_pose_expected_passthrough_ = -1;
   int64_t shadow_event_trace_start_ns_ = 0;
   int64_t shadow_event_trace_end_ns_ = 0;
-  int64_t last_shadow_seed_trace_ns_ = 0;
   std::unique_ptr<OutputPredictor> output_predictor_;
   std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
   std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
@@ -243,17 +221,6 @@ private:
   std::uint64_t seed_trace_sequence_ = 0;
   int64_t last_state_trace_ns_ = 0;
   int64_t last_state_trace_header_ns_ = 0;
-  // I10-P3 fixed-input diagnostic only; disabled in every production configuration.
-  std::string static_lidar_ablation_ = "off";
-  int64_t static_lidar_start_ns_ = 0;
-  int64_t static_lidar_end_ns_ = 0;
-  bool posterior_perturb_enabled_ = false;
-  bool posterior_perturb_done_ = false;
-  double posterior_perturb_at_s_ = 0.0;
-  int64_t first_lidar_header_ns_ = 0;
-  Eigen::Vector3d posterior_perturb_dp_ = Eigen::Vector3d::Zero();
-  Eigen::Vector3d posterior_perturb_dtheta_ = Eigen::Vector3d::Zero();
-
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;
   std::unique_ptr<ImuAdapter> bosch_adapter_;

@@ -20,29 +20,6 @@ StateEstimator::StateEstimator(const ImuInputManager::Config& imu_config,
 {
 }
 
-bool StateEstimator::researchPerturbCurrent(const Eigen::Vector3d& dp_map,
-                                           const Eigen::Vector3d& dtheta_body,
-                                           std::string& reason)
-{
-  if (!dp_map.allFinite() || !dtheta_body.allFinite()) {
-    reason = "NONFINITE_RESEARCH_PERTURBATION";
-    return false;
-  }
-  Estimate estimate = replay_.current();
-  if (estimate.x.stamp_ns <= 0) {
-    reason = "FILTER_NOT_INITIALIZED";
-    return false;
-  }
-  estimate.x.p += dp_map;
-  estimate.x.R = estimate.x.R * so3Exp(dtheta_body);
-  // The operation is an experiment boundary: no prior event may be replayed
-  // across the injected posterior error. Preserve P and the current held IMU.
-  replay_.reset(estimate, replay_.currentImu());
-  pending_observations_.clear();
-  reason = "RESEARCH_POSTERIOR_PERTURBATION_APPLIED";
-  return true;
-}
-
 namespace {
 constexpr int64_t kPendingImuCatchupNs = 25000000LL;
 constexpr int64_t kPendingGapRetryAdvanceNs = 25000000LL;

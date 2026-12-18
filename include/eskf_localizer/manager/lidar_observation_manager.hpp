@@ -52,18 +52,10 @@ public:
       bool isolate = false;         // true: reject instead of downweight
     };
     InnovationMonitorConfig monitor;
-    // SIM-7-only mechanism injection. Times are relative to the first LiDAR
-    // Header seen in the replay epoch; disabled by default and never reads GT.
-    struct QualityRejectInjection {
-      bool enable = false;
-      double start_s = 0.;
-      double end_s = 0.;
-    } sim7_quality_reject;
     void validate() const;
   };
   struct State {
     int64_t last_stamp_ns = 0;
-    int64_t first_lidar_stamp_ns = 0;
     unsigned confirmations = 0, rejected_good = 0;
     Phase phase = Phase::Interrupted;
     bool recovery_requested = false;
@@ -89,22 +81,9 @@ public:
   explicit LidarObservationManager(const Config& config);
   const Config& config() const { return config_; }
   Decision evaluate(const EskfState& prior, const LidarPoseMeasurement& z) const;
-  /**
-   * @brief Apply one managed-policy update.
-   * @param bypass_monitor_scaling SIM-8: when the monitor is already faulted and
-   *        the base-R NIS is within the hard 6.0 release gate, skip this frame's
-   *        action scaling/isolation; monitor counters and latch still advance.
-   * @param force_usable SIM-8: admit a Suspect frame only when it is a
-   *        BACKEND_FITNESS_SUSPECT; no other rejection path is forced.
-   * @param preview Reuse a Decision from evaluate() instead of re-evaluating.
-   * @param skip_bounded_xy_inflation SIM-8 C2: the recovery frame already
-   *        inflates P along the attributed axis, so the two must not stack.
-   */
+  /// Apply one managed-policy update.
   UpdateResult update(Estimate& estimate, const LidarPoseMeasurement& z,
-                      const LidarPoseObservation& model, State& state,
-                      bool bypass_monitor_scaling = false, bool force_usable = false,
-                      const Decision* preview = nullptr,
-                      bool skip_bounded_xy_inflation = false) const;
+                      const LidarPoseObservation& model, State& state) const;
   Phase phaseAt(const State& state, int64_t now_ns) const;
   static const char* name(Quality quality);
   static const char* name(Phase phase);

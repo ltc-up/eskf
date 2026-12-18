@@ -33,11 +33,6 @@ void LidarObservationManager::Config::validate() const {
       !(monitor.release_ratio > 0. && monitor.release_ratio < 1.) ||
       monitor.release_frames == 0 || monitor.max_isolation_frames == 0 ||
       !positive(monitor.action_scale) || monitor.action_scale < 1. ||
-      (sim7_quality_reject.enable &&
-       (!std::isfinite(sim7_quality_reject.start_s) ||
-        !std::isfinite(sim7_quality_reject.end_s) ||
-        sim7_quality_reject.start_s < 0. ||
-        sim7_quality_reject.end_s <= sim7_quality_reject.start_s)) ||
       (std::any_of(monitor.normal_scale.begin(), monitor.normal_scale.end(),
                    [](double s) { return !positive(s); })) ||
       (std::any_of(monitor.delta_threshold.begin(), monitor.delta_threshold.end(),
@@ -142,34 +137,12 @@ LidarObservationManager::Decision LidarObservationManager::evaluate(
   return d;
 }
 UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPoseMeasurement& z,
-    const LidarPoseObservation& model, State& s, bool bypass_monitor_scaling,
-    bool force_usable, const Decision* preview, bool skip_bounded_xy_inflation) const {
-  auto d = preview ? *preview : evaluate(estimate.x,z);
-  if (s.first_lidar_stamp_ns == 0 && z.stamp_ns > 0)
-    s.first_lidar_stamp_ns = z.stamp_ns;
-  if (config_.sim7_quality_reject.enable && d.usable && s.first_lidar_stamp_ns > 0) {
-    const double relative_s = static_cast<double>(z.stamp_ns-s.first_lidar_stamp_ns)*1e-9;
-    if (relative_s >= config_.sim7_quality_reject.start_s &&
-        relative_s < config_.sim7_quality_reject.end_s) {
-      d.quality = Quality::Suspect;
-      d.reason = "SIM7_QUALITY_REJECT_INJECTION";
-      d.usable = false;
-    }
-  }
-  // SIM-8 may admit only a Suspect that is caused by the backend fitness MSE.
-  // Every other rejection path keeps its baseline semantics.
-  if (force_usable && !d.usable && d.quality == Quality::Suspect &&
-      d.reason == "BACKEND_FITNESS_SUSPECT") {
-    d.quality = Quality::Good;
-    d.reason += "_SIM8_FORCED";
-    d.usable = true;
-  }
+    const LidarPoseObservation& model, State& s) const {
+  auto d = evaluate(estimate.x,z);
   UpdateResult out;
   out.nis=out.raw_nis=out.raw_model_nis=std::numeric_limits<double>::quiet_NaN();
   {
-    // Full 6D base-R NIS before the monitor state machine, isolation or any
-    // bounded inflation. This is the supervisor's monitor-bypass predicate and
-    // is reported even for frames the manager later rejects.
+    // Full 6D base-R NIS before monitor action or bounded inflation.
     auto base_full = model.linearize(estimate.x, z);
     base_full.R = d.base_R;
     const Eigen::MatrixXd S = base_full.H*estimate.P*base_full.H.transpose()+base_full.R;
@@ -179,7 +152,6 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
         ? base_full.residual.dot(ldlt.solve(base_full.residual))
         : std::numeric_limits<double>::infinity();
   }
-  const bool quality_suspect = d.quality == Quality::Suspect;
   const auto previous = phaseAt(s,z.stamp_ns);
   if (previous==Phase::Interrupted) {
     s.awaiting_good_recovery=true; s.confirmations=0; s.rejected_good=0;
@@ -275,17 +247,10 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
       }
     }
     out.monitor_faulted = s.monitor_faulted;
-    // SIM-8 bypass: the supervisor already established that the base-R NIS is
-    // within the hard 6.0 release gate and the quality is not Suspect. Skip
-    // this frame's scaling/isolation only; counters and latch advanced above.
-    const bool skip_monitor_action = bypass_monitor_scaling && s.monitor_faulted &&
-        !quality_suspect && std::isfinite(out.base_nis) && out.base_nis <= 6.0;
     if (s.monitor_faulted) {
       d.quality = Quality::Degraded;
       d.reason += "_INNOVATION_FAULT";
-      if (skip_monitor_action) {
-        d.reason += "_SIM8_BYPASS";
-      } else if (mc.isolate) {
+      if (mc.isolate) {
         monitor_isolate = true;
       } else {
         d.R *= mc.action_scale;
@@ -367,7 +332,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate, const LidarPose
     return projected.residual.dot(ldlt.solve(projected.residual));
   };
   out.raw_model_nis=calculateNis(projected.R);
-  if (config_.bounded_xy_inflation && !skip_bounded_xy_inflation &&
+  if (config_.bounded_xy_inflation &&
       out.raw_model_nis>config_.soft_nis_threshold) {
     const Eigen::Matrix2d base_xy=d.R.topLeftCorner<2,2>();
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> xy_eig(base_xy);

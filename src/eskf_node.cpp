@@ -57,23 +57,16 @@ EskfNode::~EskfNode()
   if (shadow_trace_file_) shadow_trace_file_.flush();
   if (shadow_event_file_) shadow_event_file_.flush();
   if (shadow_seed_trace_file_) shadow_seed_trace_file_.flush();
-  if (map_pose_pair_passthrough_file_) map_pose_pair_passthrough_file_.flush();
   if (shadow_trace_path_.empty()) return;
-  const bool pose_pair_complete = research_map_pose_pairs_.empty() ||
-      (research_map_pose_missing_ == 0 &&
-       research_map_pose_applied_primary_ == research_map_pose_pairs_.size() &&
-       research_map_pose_applied_shadow_ == research_map_pose_pairs_.size() &&
-       research_map_pose_expected_passthrough_ >= 0 &&
-       research_map_pose_passthrough_ == static_cast<uint64_t>(research_map_pose_expected_passthrough_));
   std::ofstream qualification(shadow_trace_path_ + ".qualification.json",
                               std::ios::out | std::ios::trunc);
   if (!qualification) return;
   qualification << "{\n  \"status\": \""
       << (shadow_expected_divergence_ ?
-          (shadow_event_mismatch_count_ == 0 && shadow_comparison_count_ > 0 && pose_pair_complete ?
+          (shadow_event_mismatch_count_ == 0 && shadow_comparison_count_ > 0 ?
               "DIAGNOSTIC_DIVERGENCE" : "FAIL") :
-          (shadow_gain_mode_ != 0 ? (pose_pair_complete ? "ABLATION" : "FAIL") :
-           (shadow_mismatch_count_ == 0 && shadow_comparison_count_ > 0 && pose_pair_complete ?
+          (shadow_gain_mode_ != 0 ? "ABLATION" :
+           (shadow_mismatch_count_ == 0 && shadow_comparison_count_ > 0 ?
                 "PASS" : "FAIL")))
       << "\",\n  \"shadow_gain_mode\": " << shadow_gain_mode_
       << ",\n  \"comparisons\": " << shadow_comparison_count_
@@ -81,13 +74,7 @@ EskfNode::~EskfNode()
       << ",\n  \"state_mismatches\": " << shadow_state_mismatch_count_
       << ",\n  \"event_identity_mismatches\": " << shadow_event_mismatch_count_
       << ",\n  \"expected_divergence\": " << (shadow_expected_divergence_ ? "true" : "false")
-      << ",\n  \"first_mismatch\": \"" << shadow_first_mismatch_ << "\",\n"
-      << "  \"research_map_pose_pair_count\": " << research_map_pose_pairs_.size() << ",\n"
-      << "  \"research_map_pose_primary_applied\": " << research_map_pose_applied_primary_ << ",\n"
-      << "  \"research_map_pose_shadow_applied\": " << research_map_pose_applied_shadow_ << ",\n"
-      << "  \"research_map_pose_missing\": " << research_map_pose_missing_ << ",\n"
-      << "  \"research_map_pose_passthrough\": " << research_map_pose_passthrough_ << ",\n"
-      << "  \"research_map_pose_expected_passthrough\": " << research_map_pose_expected_passthrough_ << "\n}\n";
+      << ",\n  \"first_mismatch\": \"" << shadow_first_mismatch_ << "\"\n}\n";
 }
 
 /** @brief Declare configurable topics, modes, timing and transform fallbacks. */
@@ -109,15 +96,8 @@ void EskfNode::declareParameters()
   declare_parameter("research.native_shadow_trace_period_ms", 1000);
   declare_parameter("research.native_shadow_trace_every_mismatch", true);
   declare_parameter("research.native_shadow_expected_divergence", false);
-  declare_parameter("research.map_pose_pair_csv", std::string(""));
-  declare_parameter("research.map_pose_pair_start_ns", int64_t{0});
-  declare_parameter("research.map_pose_pair_end_ns", int64_t{0});
-  declare_parameter("research.map_pose_pair_expected_count", 0);
-  declare_parameter("research.map_pose_pair_expected_passthrough_count", -1);
-  declare_parameter("research.map_pose_pair_passthrough_path", std::string(""));
   declare_parameter("research.shadow_event_trace_start_ns", int64_t{0});
   declare_parameter("research.shadow_event_trace_end_ns", int64_t{0});
-  declare_parameter("research.native_shadow_seed_trace_path", std::string(""));
   declare_parameter("research.primary_velocity_mode", 0);
   declare_parameter("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_parameter("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
@@ -162,9 +142,6 @@ void EskfNode::declareParameters()
   declare_parameter("lidar.monitor_action", std::string("downweight"));
   declare_parameter("lidar.monitor_normal_scale",
                     std::vector<double>{0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870});
-  declare_parameter("research.sim7_quality_reject.enabled", false);
-  declare_parameter("research.sim7_quality_reject.start_s", 0.);
-  declare_parameter("research.sim7_quality_reject.end_s", 0.);
   declare_parameter("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_parameter("topics.initial_pose", std::string("/initialpose3d"));
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -191,17 +168,6 @@ void EskfNode::declareParameters()
   declare_parameter("research.seed_trace_path", std::string(""));
   declare_parameter("research.event_trace_start_ns", int64_t{0});
   declare_parameter("research.event_trace_end_ns", int64_t{0});
-  declare_parameter("research.static_lidar_ablation", std::string("off"));
-  declare_parameter("research.static_lidar_start_ns", int64_t{0});
-  declare_parameter("research.static_lidar_end_ns", int64_t{0});
-  declare_parameter("research.posterior_perturb.enabled", false);
-  declare_parameter("research.posterior_perturb.at_s", 0.0);
-  declare_parameter("research.posterior_perturb.dx_map_m", 0.0);
-  declare_parameter("research.posterior_perturb.dy_map_m", 0.0);
-  declare_parameter("research.posterior_perturb.dz_map_m", 0.0);
-  declare_parameter("research.posterior_perturb.droll_deg", 0.0);
-  declare_parameter("research.posterior_perturb.dpitch_deg", 0.0);
-  declare_parameter("research.posterior_perturb.dyaw_deg", 0.0);
   declare_parameter("topics.pose_prediction", std::string("localization/deskew/pose"));
   declare_parameter("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -318,9 +284,6 @@ void EskfNode::configureCore()
   lc.interruption_ns=static_cast<int64_t>(interruption_ms*1e6);
   lc.recovery_confirmations=static_cast<unsigned>(confirmations);
   lc.rejected_good_request=static_cast<unsigned>(requests);
-  lc.sim7_quality_reject.enable=get_parameter("research.sim7_quality_reject.enabled").as_bool();
-  lc.sim7_quality_reject.start_s=get_parameter("research.sim7_quality_reject.start_s").as_double();
-  lc.sim7_quality_reject.end_s=get_parameter("research.sim7_quality_reject.end_s").as_double();
   lc.monitor.enable=get_parameter("lidar.innovation_monitor").as_bool();
   lc.monitor.release_ratio=get_parameter("lidar.monitor_release_ratio").as_double();
   lc.monitor.action_scale=get_parameter("lidar.monitor_action_scale").as_double();
@@ -365,33 +328,6 @@ void EskfNode::configureCore()
   const auto trace_path = get_parameter("research.event_trace_path").as_string();
   event_trace_start_ns_ = get_parameter("research.event_trace_start_ns").as_int();
   event_trace_end_ns_ = get_parameter("research.event_trace_end_ns").as_int();
-  static_lidar_ablation_ = get_parameter("research.static_lidar_ablation").as_string();
-  static_lidar_start_ns_ = get_parameter("research.static_lidar_start_ns").as_int();
-  static_lidar_end_ns_ = get_parameter("research.static_lidar_end_ns").as_int();
-  posterior_perturb_enabled_ = get_parameter("research.posterior_perturb.enabled").as_bool();
-  posterior_perturb_at_s_ = get_parameter("research.posterior_perturb.at_s").as_double();
-  posterior_perturb_dp_ = Eigen::Vector3d(
-      get_parameter("research.posterior_perturb.dx_map_m").as_double(),
-      get_parameter("research.posterior_perturb.dy_map_m").as_double(),
-      get_parameter("research.posterior_perturb.dz_map_m").as_double());
-  constexpr double kDegToRad = M_PI / 180.0;
-  posterior_perturb_dtheta_ = Eigen::Vector3d(
-      get_parameter("research.posterior_perturb.droll_deg").as_double() * kDegToRad,
-      get_parameter("research.posterior_perturb.dpitch_deg").as_double() * kDegToRad,
-      get_parameter("research.posterior_perturb.dyaw_deg").as_double() * kDegToRad);
-  if (posterior_perturb_enabled_ &&
-      (!std::isfinite(posterior_perturb_at_s_) || posterior_perturb_at_s_ <= 0.0 ||
-       !posterior_perturb_dp_.allFinite() || !posterior_perturb_dtheta_.allFinite())) {
-    throw std::invalid_argument("INVALID_RESEARCH_POSTERIOR_PERTURBATION");
-  }
-  if (static_lidar_ablation_ != "off" && static_lidar_ablation_ != "attitude_only" &&
-      static_lidar_ablation_ != "no_update" && static_lidar_ablation_ != "xyz_yaw")
-    throw std::invalid_argument("research.static_lidar_ablation must be off, attitude_only, xyz_yaw or no_update");
-  if (static_lidar_ablation_ != "off" &&
-      (static_lidar_start_ns_ <= 0 || static_lidar_end_ns_ <= static_lidar_start_ns_))
-    throw std::invalid_argument("research static LiDAR ablation requires a finite Header window");
-  if (static_lidar_ablation_ == "attitude_only" && !lc.enable_subspace)
-    throw std::invalid_argument("attitude_only requires lidar.enable_subspace=true");
   if (!trace_path.empty()) {
     event_trace_file_.open(trace_path, std::ios::out | std::ios::trunc);
     if (!event_trace_file_) throw std::runtime_error("cannot open research.event_trace_path");
@@ -524,95 +460,8 @@ void EskfNode::configureCore()
         << "n0_scan_posterior_state,s0_scan_posterior_state,"
         << "n0_frontier_before_ns,s0_frontier_before_ns,n0_frontier_after_ns,s0_frontier_after_ns,"
         << "n0_frontier_before,s0_frontier_before,n0_frontier_after,s0_frontier_after\n";
-    const auto shadow_seed_path = get_parameter("research.native_shadow_seed_trace_path").as_string();
-    if (!shadow_seed_path.empty()) {
-      shadow_seed_trace_file_.open(shadow_seed_path, std::ios::out | std::ios::trunc);
-      if (!shadow_seed_trace_file_)
-        throw std::runtime_error("cannot open research.native_shadow_seed_trace_path");
-      shadow_seed_trace_file_ << std::setprecision(17)
-          << "state_header_ns,px,py,pz,vx,vy,vz,qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz";
-      for (int i = 0; i < 15; ++i)
-        for (int j = 0; j < 15; ++j) shadow_seed_trace_file_ << ",P" << i << '_' << j;
-      shadow_seed_trace_file_ << '\n';
-    }
   }
 
-  // FA11-only pose substitution: map results are joined by both source-local
-  // observation ID and unchanged Scan Header. Metadata, input covariance,
-  // event ordering, and all non-LiDAR events remain the original bag values.
-  const auto pose_pair_path = get_parameter("research.map_pose_pair_csv").as_string();
-  research_map_pose_start_ns_ = get_parameter("research.map_pose_pair_start_ns").as_int();
-  research_map_pose_end_ns_ = get_parameter("research.map_pose_pair_end_ns").as_int();
-  const int expected_pose_pairs = get_parameter("research.map_pose_pair_expected_count").as_int();
-  research_map_pose_expected_passthrough_ = get_parameter(
-      "research.map_pose_pair_expected_passthrough_count").as_int();
-  shadow_event_trace_start_ns_ = get_parameter("research.shadow_event_trace_start_ns").as_int();
-  shadow_event_trace_end_ns_ = get_parameter("research.shadow_event_trace_end_ns").as_int();
-  if ((shadow_event_trace_start_ns_ == 0) != (shadow_event_trace_end_ns_ == 0) ||
-      (shadow_event_trace_start_ns_ != 0 &&
-       shadow_event_trace_end_ns_ <= shadow_event_trace_start_ns_))
-    throw std::runtime_error("invalid native shadow event trace time range");
-  if (!pose_pair_path.empty()) {
-    if (!shadow_estimator_)
-      throw std::runtime_error("research.map_pose_pair_csv requires native shadow tracing");
-    if (research_map_pose_start_ns_ <= 0 ||
-        research_map_pose_end_ns_ <= research_map_pose_start_ns_ || expected_pose_pairs <= 0 ||
-        research_map_pose_expected_passthrough_ < 0)
-      throw std::runtime_error("invalid FA11 map-pose-pair window or expected count");
-    const auto passthrough_path = get_parameter("research.map_pose_pair_passthrough_path").as_string();
-    if (passthrough_path.empty())
-      throw std::runtime_error("FA11 map pose intervention requires a passthrough audit path");
-    map_pose_pair_passthrough_file_.open(passthrough_path, std::ios::out | std::ios::trunc);
-    if (!map_pose_pair_passthrough_file_)
-      throw std::runtime_error("cannot open research.map_pose_pair_passthrough_path");
-    map_pose_pair_passthrough_file_ << "observation_id,header_ns,action\n";
-    std::ifstream input(pose_pair_path);
-    if (!input) throw std::runtime_error("cannot open research.map_pose_pair_csv");
-    std::string line;
-    if (!std::getline(input, line) ||
-        line != "observation_id,header_ns,mapa_x,mapa_y,mapa_z,mapa_qx,mapa_qy,mapa_qz,mapa_qw,mapb_x,mapb_y,mapb_z,mapb_qx,mapb_qy,mapb_qz,mapb_qw")
-      throw std::runtime_error("FA11 map-pose-pair CSV has an unexpected header");
-    size_t line_number = 1;
-    while (std::getline(input, line)) {
-      ++line_number;
-      if (line.empty()) continue;
-      std::vector<std::string> fields;
-      std::stringstream row(line);
-      std::string field;
-      while (std::getline(row, field, ',')) fields.push_back(field);
-      if (fields.size() != 16)
-        throw std::runtime_error("invalid FA11 map-pose-pair CSV field count at line " +
-                                 std::to_string(line_number));
-      const uint64_t observation_id = std::stoull(fields[0]);
-      const int64_t header_ns = std::stoll(fields[1]);
-      ResearchMapPosePair pair;
-      pair.map_a.header_ns = header_ns;
-      pair.map_b.header_ns = header_ns;
-      auto read_pose = [&](size_t offset, ResearchMapPose& pose) {
-        pose.p = Eigen::Vector3d(std::stod(fields[offset]), std::stod(fields[offset + 1]),
-                                 std::stod(fields[offset + 2]));
-        pose.q = Eigen::Quaterniond(std::stod(fields[offset + 6]),
-                                    std::stod(fields[offset + 3]),
-                                    std::stod(fields[offset + 4]),
-                                    std::stod(fields[offset + 5]));
-        if (!pose.p.allFinite() || !pose.q.coeffs().allFinite() ||
-            pose.q.norm() < 1e-12 || std::abs(pose.q.norm() - 1.0) > 1e-3)
-          throw std::runtime_error("nonfinite or nonunit FA11 map pose at line " +
-                                   std::to_string(line_number));
-        pose.q.normalize();
-      };
-      read_pose(2, pair.map_a);
-      read_pose(9, pair.map_b);
-      if (header_ns < research_map_pose_start_ns_ || header_ns > research_map_pose_end_ns_)
-        throw std::runtime_error("FA11 map-pose-pair Header falls outside frozen window");
-      if (!research_map_pose_pairs_.emplace(observation_id, std::move(pair)).second)
-        throw std::runtime_error("duplicate FA11 observation ID in map-pose-pair CSV");
-    }
-    if (research_map_pose_pairs_.size() != static_cast<size_t>(expected_pose_pairs))
-      throw std::runtime_error("FA11 map-pose-pair count mismatch: expected " +
-          std::to_string(expected_pose_pairs) + ", loaded " +
-          std::to_string(research_map_pose_pairs_.size()));
-  }
 }
 
 /** @brief Install atomic runtime mode validation for ROS parameter updates. */
@@ -1396,23 +1245,6 @@ void EskfNode::compareShadowState(const std::string& source, uint64_t event_id,
   // persist on a configurable simulated-time cadence and optionally on mismatch.
   const bool checkpoint_due = shadow_last_trace_stamp_ns_ == std::numeric_limits<int64_t>::min() ||
       std::llabs(n0.x.stamp_ns - shadow_last_trace_stamp_ns_) >= shadow_trace_period_ns_;
-  if (shadow_seed_trace_file_ && source == "IMU" && event_id > 0 &&
-      n0.x.stamp_ns == event_id && s0.x.stamp_ns == event_id &&
-      n0.x.stamp_ns >= research_map_pose_start_ns_ &&
-      n0.x.stamp_ns <= research_map_pose_end_ns_ &&
-      n0.x.stamp_ns / 10000000LL > last_shadow_seed_trace_ns_ / 10000000LL) {
-    const Eigen::Quaterniond q(s0.x.R);
-    shadow_seed_trace_file_ << std::setprecision(17) << s0.x.stamp_ns << ','
-        << s0.x.p.x() << ',' << s0.x.p.y() << ',' << s0.x.p.z() << ','
-        << s0.x.v.x() << ',' << s0.x.v.y() << ',' << s0.x.v.z() << ','
-        << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w() << ','
-        << s0.x.bg.x() << ',' << s0.x.bg.y() << ',' << s0.x.bg.z() << ','
-        << s0.x.ba.x() << ',' << s0.x.ba.y() << ',' << s0.x.ba.z();
-    for (int i = 0; i < 15; ++i)
-      for (int j = 0; j < 15; ++j) shadow_seed_trace_file_ << ',' << s0.P(i, j);
-    shadow_seed_trace_file_ << '\n';
-    last_shadow_seed_trace_ns_ = s0.x.stamp_ns;
-  }
   if (!checkpoint_due && (!shadow_trace_every_mismatch_ || state_match || shadow_gain_mode_ != 0)) return;
   shadow_last_trace_stamp_ns_ = n0.x.stamp_ns;
   shadow_trace_file_ << std::setprecision(17) << source << ',' << event_id << ','
@@ -1695,39 +1527,6 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         compareShadowSubmissions("IMU_RETRY", {primary_retry}, {shadow_retry});
       }
       consumeSubmission(primary_retry);
-    }
-    if (posterior_perturb_enabled_ && !posterior_perturb_done_ &&
-        first_lidar_header_ns_ > 0 &&
-        selected.stamp_ns - first_lidar_header_ns_ >=
-            static_cast<int64_t>(posterior_perturb_at_s_ * 1e9)) {
-      std::string reason;
-      const Estimate before = estimator_->current();
-      if (estimator_->researchPerturbCurrent(
-              posterior_perturb_dp_, posterior_perturb_dtheta_, reason)) {
-        if (shadow_estimator_) {
-          std::string shadow_reason;
-          if (!shadow_estimator_->researchPerturbCurrent(
-                  posterior_perturb_dp_, posterior_perturb_dtheta_, shadow_reason)) {
-            ++shadow_mismatch_count_;
-            if (shadow_first_mismatch_.empty()) shadow_first_mismatch_ =
-                "RESEARCH_PERTURB_FAILED:" + shadow_reason;
-          }
-        }
-        posterior_perturb_done_ = true;
-        const Estimate after = estimator_->current();
-        RCLCPP_WARN(get_logger(),
-            "RESEARCH_POSTERIOR_PERTURB header_ns=%ld dp=[%.9g %.9g %.9g] "
-            "dtheta_rad=[%.9g %.9g %.9g] Pdiag_p=[%.9g %.9g %.9g]",
-            static_cast<long>(after.x.stamp_ns), posterior_perturb_dp_.x(),
-            posterior_perturb_dp_.y(), posterior_perturb_dp_.z(),
-            posterior_perturb_dtheta_.x(), posterior_perturb_dtheta_.y(),
-            posterior_perturb_dtheta_.z(), before.P(0, 0), before.P(1, 1),
-            before.P(2, 2));
-      } else {
-        RCLCPP_ERROR(get_logger(), "RESEARCH_POSTERIOR_PERTURB_FAILED reason=%s",
-                     reason.c_str());
-        posterior_perturb_done_ = true;
-      }
     }
     const auto primary_drain = estimator_->drainVelocity(selected.stamp_ns);
     if (shadow_estimator_) {
@@ -2016,8 +1815,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
-  if (first_lidar_header_ns_ == 0)
-    first_lidar_header_ns_ = stampNs(m->header.stamp);
   const uint64_t input_id = estimator_->nextEventId();
   const auto reserve_shadow_id = [&]() {
     if (!shadow_estimator_) return;
@@ -2105,63 +1902,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
               z.p_base.y(),
               z.p_base.z());
   z.observation_id = static_cast<uint64_t>(z.stamp_ns);
-  if (static_lidar_ablation_ != "off" && z.stamp_ns >= static_lidar_start_ns_ &&
-      z.stamp_ns < static_lidar_end_ns_) {
-    if (static_lidar_ablation_ == "attitude_only") {
-      Eigen::Matrix<double, 3, 6> attitude = Eigen::Matrix<double, 3, 6>::Zero();
-      attitude.rightCols<3>().setIdentity();
-      z.reliable_projection = attitude;
-    } else if (static_lidar_ablation_ == "xyz_yaw") {
-      Eigen::Matrix<double,4,6> xyz_yaw=Eigen::Matrix<double,4,6>::Zero();
-      xyz_yaw(0,0)=1.; xyz_yaw(1,1)=1.; xyz_yaw(2,2)=1.; xyz_yaw(3,5)=1.;
-      z.horizontal_yaw_only=true; z.reliable_projection=xyz_yaw;
-    } else {
-      // Keep the physical event and diagnostic, but forbid a measurement correction.
-      z.matcher_valid = false;
-    }
-  }
-  const bool in_pose_pair_window = !research_map_pose_pairs_.empty() &&
-      z.stamp_ns >= research_map_pose_start_ns_ && z.stamp_ns <= research_map_pose_end_ns_;
-  if (in_pose_pair_window) {
-    const auto pair = research_map_pose_pairs_.find(z.observation_id);
-    if (pair == research_map_pose_pairs_.end()) {
-      // Preserve out-of-manifest original observations identically on both
-      // branches. These are not silently discarded and do not receive a
-      // Map-B pose because no qualified paired re-registration exists.
-      ++research_map_pose_passthrough_;
-      if (map_pose_pair_passthrough_file_)
-        map_pose_pair_passthrough_file_ << z.observation_id << ',' << z.stamp_ns << ",KEEP_ORIGINAL_BOTH\n";
-      const SensorEvent event{z.stamp_ns, input_id, z};
-      addEvent(event, "LIDAR", event);
-      return;
-    }
-    if (pair->second.map_a.header_ns != z.stamp_ns || pair->second.map_b.header_ns != z.stamp_ns) {
-      ++research_map_pose_missing_;
-      RCLCPP_ERROR(get_logger(),
-          "FA11_MAP_PAIR_HEADER_MISMATCH observation_id=%lu header_ns=%ld; rejecting both arm poses",
-          static_cast<unsigned long>(z.observation_id), static_cast<long>(z.stamp_ns));
-      z.matcher_valid = false;
-      auto shadow_z = z;
-      shadow_z.matcher_valid = false;
-      const SensorEvent event{z.stamp_ns, input_id, z};
-      const SensorEvent shadow_event{z.stamp_ns, input_id, shadow_z};
-      addEvent(event, "LIDAR", shadow_event);
-      return;
-    }
-    const auto& map_a = pair->second.map_a;
-    const auto& map_b = pair->second.map_b;
-    z.p_base = map_a.p;
-    z.R_base = map_a.q.toRotationMatrix();
-    auto shadow_z = z;
-    shadow_z.p_base = map_b.p;
-    shadow_z.R_base = map_b.q.toRotationMatrix();
-    ++research_map_pose_applied_primary_;
-    ++research_map_pose_applied_shadow_;
-    const SensorEvent event{z.stamp_ns, input_id, z};
-    const SensorEvent shadow_event{z.stamp_ns, input_id, shadow_z};
-    addEvent(event, "LIDAR", shadow_event);
-    return;
-  }
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 
