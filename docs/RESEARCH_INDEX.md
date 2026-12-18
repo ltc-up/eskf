@@ -4,6 +4,8 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+较早的 IESKF、AW–BG、GICP/Koide、生产侧审计及 2026-12-10 方法参考已集中归档。见[历史研究日期索引](</media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/README.md>)；当前 SIM/FA 实验看[新加卷实验索引](</media/ltc/新加卷/autoeagle/eskf_data/experiments/README.md>)。历史日志中的旧绝对路径以归档搬迁映射为准，不恢复顶层别名。
+
 ## FA16：Loop44 + Map 1224 跨包诊断
 
 原回放末端覆盖已核实；NDT 19.995 Hz、内部状态 99.524 Hz。修复预选圈与全部可用圈混用。预选三圈 G1 同历元 877 对，ESKF/NDT/生产 EKF 对 GPS1 的 XY RMSE 为 0.572/1.137/1.486 m，八圈敏感性为 0.913/1.283/1.987 m。ESKF 对 NDT 的纵向落后方向复现，幅值从 Loop32 −8.66 cm 增至 Loop44 预选 −65.72 cm，不等同于真实时间延迟。旧 run_17 轨迹损坏，Map 0105 不能同历元配对。不声明绝对精度或生产替换资格。见 [FA16 报告](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md#fa16-续接结果loop44--map-1224) 和外置 `experiments/fa16_loop44_1224/final_audit_v1/`。

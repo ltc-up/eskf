@@ -18,9 +18,9 @@
 ## 历史实现与证据
 
 1. `ndt_test:src/a2rl_localization/lidar_ndt/src/gicp_registration.cpp` 的 `Impl::alignLocked/buildTree/estimateCovariances/solve` 已包含不可变目标所有权、pointer/version/ROI generation缓存、源缓存、OMP及TBB task_arena、刚体Seed/点数/非有限检查。`ndt_process.cpp` 已有选择器与shadow编排。G1直接提取该类到 `experimental/lidar/ndt_test` 并编译；没有再写另一个求解器。新增仅原生Hessian诊断导出、统一Header元数据和资源接口。ROS路径直接传原有PCL shared_ptr，避免测试用Eigen适配的来回转换。原生small_gicp仍是原数学目标；不启用旧small_vgicp/FAST_VGICP候选、不搬shadow并行帧。
-2. G2历史目录 `/media/ltc/新加卷/autoeagle/phase_gicp15d_pipeline/g2_closed_loop/` 的lap_g0_summary记录1468帧、1401次延迟15D更新、67次无收敛，wall P50/P95/P99/max 20.123/30.356/47.047/117.293ms。它明确标记actual_small_gicp=true、actual_CUDA=false（仅Deskew用CUDA），不是本轮G2 CUDA候选。旧工程R被标UNQUALIFIED，不搬它的R或“已验证实时”结论。
+2. G2历史目录 `/media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_gicp15d_pipeline/g2_closed_loop/` 的lap_g0_summary记录1468帧、1401次延迟15D更新、67次无收敛，wall P50/P95/P99/max 20.123/30.356/47.047/117.293ms。它明确标记actual_small_gicp=true、actual_CUDA=false（仅Deskew用CUDA），不是本轮G2 CUDA候选。旧工程R被标UNQUALIFIED，不搬它的R或“已验证实时”结论。
 3. `audits/i6_8_small_gicp_8threads/scripts/small_threads.cpp` 实际分别计时目标tree/cov、源tree/cov和align；TBB arena控制线程数，缓存map_id目标。长尾可能来自源每帧KD树/KNN协方差、反复对应查询/迭代、ROI目标重建及调度竞争；只看align均值不能定位原因。该脚本和ndt_test适配可复用；本轮未重跑旧数据或认定最优线程数。
-4. `/media/ltc/新加卷/autoeagle/phase_bg_far_lio/c4/reports_final/FINAL_CONCLUSION.md` 和 `LOOP44_1013_FAILURE_RECONSTRUCTION.md` 记录正确/错误分支切换、地图支撑及重复观测收缩问题；这属于历史报告证据，不把历史标签当独立真值，也不移植同物理观测重复融合。
+4. `/media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_bg_far_lio/c4/reports_final/FINAL_CONCLUSION.md` 和 `LOOP44_1013_FAILURE_RECONSTRUCTION.md` 记录正确/错误分支切换、地图支撑及重复观测收缩问题；这属于历史报告证据，不把历史标签当独立真值，也不移植同物理观测重复融合。
 5. BD归档 `repository/src/geometry_ieskf/seeded_geometry.py::SeededUpdate.correct` 真正保持P0，`chart_map`把当前切空间映射回先验；其中此类实验返回P0且`covariance_updates=0`，不能直接当作本轮完整IESKF后验。BD的`geometry.py`、`objective.py`及实验P0_HISTORICAL_EVIDENCE说明了旧人工谱/Huber/约束策略；本轮不复活这些实验参数。历史G2目录未含独立实现源码，已结合其输入hash、摘要与BD共享实现审查，保留来源边界。
 
 ## small_gicp 实际源码链路

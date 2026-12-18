@@ -6,7 +6,7 @@
 
 ## 1. 版本与审查范围
 
-官方仓库在外置卷固定版本，完整记录见 [manifest](</media/ltc/新加卷/autoeagle/phase_new_methods_2026-12-10/references/review_manifest.json>)。路径根为 `/media/ltc/新加卷/autoeagle/phase_new_methods_2026-12-10/references/`；没有修改任何参考算法。
+官方仓库在外置卷固定版本，完整记录见 [manifest](</media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_new_methods_2026-12-10/references/review_manifest.json>)。路径根为 `/media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_new_methods_2026-12-10/references/`；没有修改任何参考算法。
 
 | 官方实现 | 本轮固定 commit | 审查落点 |
 |---|---|---|
