@@ -16,6 +16,7 @@ p = argparse.ArgumentParser()
 for name in ('run', 'bag', 'gps_csv', 'gps_npz'):
     p.add_argument(name, type=Path)
 p.add_argument('--output', type=Path)
+p.add_argument('--live-profile', action='store_true', help='Use successful profile rows for an interim comparison while MCAP is open')
 a = p.parse_args()
 origin = 1760962504771398879
 raw = np.load(a.gps_npz)
@@ -61,7 +62,7 @@ def read_track(path, stamp, coordinates, selector=lambda row: True):
     with path.open() as handle:
         rows = csv.DictReader(handle)
         return [(int(row[stamp]), *(float(row[k]) for k in coordinates))
-                for row in rows if row.get(coordinates[-1]) and selector(row)]
+                for row in rows if row.get(stamp) and all(row.get(k) for k in coordinates) and selector(row)]
 
 ekf = production
 est = read_track(a.run/'seed_trace.csv','state_header_ns',('px','py','pz','qx','qy','qz','qw'))
@@ -73,16 +74,20 @@ profile_rows = read_track(profile,'sensor_stamp_ns',('matching_total_ms','queue_
 with (a.run/'event_trace.csv').open() as handle:
     lidar_events = [row for row in csv.DictReader(handle) if row['source']=='LIDAR']
 
-reader = rosbag2_py.SequentialReader()
-reader.open(rosbag2_py.StorageOptions(uri=str(a.run/'ndt_capture'),storage_id='mcap'),
-            rosbag2_py.ConverterOptions('', ''))
-reader.set_filter(rosbag2_py.StorageFilter(topics=['/localization/ndt_pose']))
-ndt = []
-while reader.has_next():
-    _, data, _ = reader.read_next()
-    msg = deserialize_message(data,PoseWithCovarianceStamped)
-    stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-    ndt.append((stamp,msg.pose.pose.position.x,msg.pose.pose.position.y))
+if a.live_profile:
+    ndt = read_track(profile,'sensor_stamp_ns',('ndt_x','ndt_y'),
+                     lambda row: row['success']=='1' and row['measurement_valid']=='1')
+else:
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(a.run/'ndt_capture'),storage_id='mcap'),
+                rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=['/localization/ndt_pose']))
+    ndt = []
+    while reader.has_next():
+        _, data, _ = reader.read_next()
+        msg = deserialize_message(data,PoseWithCovarianceStamped)
+        stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        ndt.append((stamp,msg.pose.pose.position.x,msg.pose.pose.position.y))
 
 
 def interpolate(track, max_gap):
@@ -111,7 +116,7 @@ dt=np.diff(time)
 rate=np.full_like(time,np.nan)
 rate[1:]=np.divide(np.diff(yaw),dt,out=np.full_like(dt,np.nan),where=(dt>.1)&(dt<.3))
 fast=speed>=25
-result={'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
+result={'ndt_source':'live_profile' if a.live_profile else 'recorded_ros_match', 'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
         'raw_reference_alignment':int(valid.sum()), 'gps_jump_pairs_excluded':int(jump.sum()), 'ndt_profile_rows':len(profile_rows),
         'ndt_matching_ms':metrics(np.array([row[1] for row in profile_rows])),
         'ndt_queue_drop_max':max(row[2] for row in profile_rows),
