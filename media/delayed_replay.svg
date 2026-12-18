@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 422" role="img" aria-labelledby="title desc">
+  <title id="title">Delayed LiDAR observation</title>
+  <desc id="desc">Rewind only within retained IMU history; replay back to the committed frontier.</desc>
+  <defs><marker id="arrow" markerWidth="9" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#45627a"/></marker></defs>
+  <rect width="1060" height="422" rx="18" fill="#f7fafc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#162b3c">
+    <text x="38" y="49" font-size="27" font-weight="700">Delayed LiDAR observation</text>
+    <text x="38" y="77" font-size="14" fill="#486278">Rewind only within retained IMU history; replay back to the committed frontier.</text>
+    <text x="39" y="130" font-size="13" font-weight="700" fill="#486278">SENSOR HEADER TIME</text>
+    <path d="M54 190L1005 190" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <circle cx="140" cy="190" r="7" fill="#14867c"/>
+    <text x="71" y="222" font-size="15" font-weight="700" fill="#162b3c">Saved checkpoint</text>
+    <text x="71" y="244" font-size="13" font-weight="400" fill="#486278">before the scan</text>
+    <circle cx="410" cy="190" r="7" fill="#14867c"/>
+    <text x="341" y="222" font-size="15" font-weight="700" fill="#162b3c">Scan Header</text>
+    <text x="341" y="244" font-size="13" font-weight="400" fill="#486278">apply NDT here</text>
+    <circle cx="650" cy="190" r="7" fill="#14867c"/>
+    <text x="581" y="222" font-size="15" font-weight="700" fill="#162b3c">Later IMU</text>
+    <text x="581" y="244" font-size="13" font-weight="400" fill="#486278">recompute suffix</text>
+    <circle cx="900" cy="190" r="7" fill="#14867c"/>
+    <text x="831" y="222" font-size="15" font-weight="700" fill="#162b3c">Current frontier</text>
+    <text x="831" y="244" font-size="13" font-weight="400" fill="#486278">next publication</text>
+    <rect x="702" y="292" width="296" height="64" rx="12" fill="#fff3da" stroke="#afc8db"/>
+    <text x="716" y="318" font-size="16" font-weight="700" fill="#162b3c">Delayed ROS arrival</text>
+    <text x="716" y="341" font-size="13" font-weight="400" fill="#486278">Enqueue; keep original scan stamp</text>
+    <path d="M744 292L445 201" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
+    <path d="M416 271L913 271" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <text x="482" y="264" font-size="14" font-weight="400" fill="#486278">Reapply retained events in Header order</text>
+    <text x="38" y="392" font-size="15" font-weight="400" fill="#486278">Arrival and ROS clock are not measurement time. Already-published odometry is not reissued.</text>
+  </g>
+</svg>

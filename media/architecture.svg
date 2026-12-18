@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 535" role="img" aria-labelledby="title desc">
+  <title id="title">ESKF signal flow</title>
+  <desc id="desc">Standard ROS inputs, a single committed estimator, and three output roles.</desc>
+  <defs><marker id="arrow" markerWidth="9" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#45627a"/></marker></defs>
+  <rect width="1060" height="535" rx="18" fill="#f7fafc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#162b3c">
+    <text x="38" y="49" font-size="27" font-weight="700">ESKF signal flow</text>
+    <text x="38" y="77" font-size="14" fill="#486278">Standard ROS inputs, a single committed estimator, and three output roles.</text>
+    <text x="38" y="119" font-size="12" font-weight="700" fill="#486278">INPUT</text>
+    <text x="300" y="119" font-size="12" font-weight="700" fill="#486278">ROS BOUNDARY</text>
+    <text x="560" y="119" font-size="12" font-weight="700" fill="#486278">ESTIMATION</text>
+    <text x="818" y="119" font-size="12" font-weight="700" fill="#486278">PUBLISHED</text>
+    <rect x="38" y="140" width="213" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="52" y="166" font-size="16" font-weight="700" fill="#162b3c">Bosch / VectorNav</text>
+    <text x="52" y="189" font-size="13" font-weight="400" fill="#486278">Angular rate, specific force</text>
+    <path d="M251 171L297 257" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="38" y="225" width="213" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="52" y="251" font-size="16" font-weight="700" fill="#162b3c">Kistler / Wheel</text>
+    <text x="52" y="274" font-size="13" font-weight="400" fill="#486278">Velocity in sensor axes</text>
+    <path d="M251 256L297 257" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="38" y="310" width="213" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="52" y="336" font-size="16" font-weight="700" fill="#162b3c">NDT + initial pose</text>
+    <text x="52" y="359" font-size="13" font-weight="400" fill="#486278">Pose and original Header</text>
+    <path d="M251 341L297 257" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="300" y="225" width="206" height="64" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="314" y="251" font-size="16" font-weight="700" fill="#162b3c">Adapters + FIFO</text>
+    <text x="314" y="274" font-size="13" font-weight="400" fill="#486278">TF, validate, enqueue</text>
+    <path d="M506 257L557 257" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="560" y="225" width="209" height="64" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="574" y="251" font-size="16" font-weight="700" fill="#162b3c">StateEstimator</text>
+    <text x="574" y="274" font-size="13" font-weight="400" fill="#486278">Init and source selection</text>
+    <path d="M663 289L663 322" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="560" y="324" width="209" height="64" rx="12" fill="#dff3ee" stroke="#afc8db"/>
+    <text x="574" y="350" font-size="16" font-weight="700" fill="#162b3c">DelayedReplay</text>
+    <text x="574" y="373" font-size="13" font-weight="400" fill="#486278">Commit events by Header</text>
+    <path d="M663 388L663 411" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="560" y="414" width="209" height="64" rx="12" fill="#dff3ee" stroke="#afc8db"/>
+    <text x="574" y="440" font-size="16" font-weight="700" fill="#162b3c">15D ESKF</text>
+    <text x="574" y="463" font-size="13" font-weight="400" fill="#486278">Propagate; update; reset</text>
+    <path d="M769 356L815 235" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="818" y="204" width="206" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="832" y="230" font-size="16" font-weight="700" fill="#162b3c">Seed</text>
+    <text x="832" y="253" font-size="13" font-weight="400" fill="#486278">For the NDT consumer</text>
+    <path d="M769 356L815 310" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="818" y="279" width="206" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="832" y="305" font-size="16" font-weight="700" fill="#162b3c">Prediction</text>
+    <text x="832" y="328" font-size="13" font-weight="400" fill="#486278">Independent of activation</text>
+    <path d="M769 356L815 385" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="818" y="354" width="206" height="63" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="832" y="380" font-size="16" font-weight="700" fill="#162b3c">Formal odometry</text>
+    <text x="832" y="403" font-size="13" font-weight="400" fill="#486278">Activation-gated</text>
+    <text x="38" y="508" font-size="14" font-weight="400" fill="#486278">NDT is a separate front-end. The filter does not match point clouds.</text>
+  </g>
+</svg>

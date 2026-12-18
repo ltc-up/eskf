@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 403" role="img" aria-labelledby="title desc">
+  <title id="title">State, error and reference points</title>
+  <desc id="desc">The filter state and the published pose refer to different physical origins.</desc>
+  <defs><marker id="arrow" markerWidth="9" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#45627a"/></marker></defs>
+  <rect width="1060" height="403" rx="18" fill="#f7fafc"/>
+  <g font-family="DejaVu Sans, sans-serif" fill="#162b3c">
+    <text x="38" y="49" font-size="27" font-weight="700">State, error and reference points</text>
+    <text x="38" y="77" font-size="14" fill="#486278">The filter state and the published pose refer to different physical origins.</text>
+    <rect x="38" y="138" width="290" height="70" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="52" y="164" font-size="16" font-weight="700" fill="#162b3c">Map / ENU</text>
+    <text x="52" y="187" font-size="13" font-weight="400" fill="#486278">p and v live in this frame</text>
+    <rect x="385" y="138" width="290" height="70" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="399" y="164" font-size="16" font-weight="700" fill="#162b3c">IMU origin / body</text>
+    <text x="399" y="187" font-size="13" font-weight="400" fill="#486278">R maps filter body axes to map</text>
+    <rect x="732" y="138" width="290" height="70" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
+    <text x="746" y="164" font-size="16" font-weight="700" fill="#162b3c">base_link</text>
+    <text x="746" y="187" font-size="13" font-weight="400" fill="#486278">NDT pose and ROS output</text>
+    <path d="M328 174L382 174" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <path d="M675 174L729 174" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <text x="38" y="251" font-size="16" font-weight="700" fill="#162b3c">Nominal state</text>
+    <text x="38" y="284" font-size="22" font-weight="400" fill="#162b3c">x = (p, v, R, b_g, b_a)</text>
+    <text x="38" y="315" font-size="14" font-weight="400" fill="#486278">Body axes align with base_link.</text>
+    <text x="385" y="251" font-size="16" font-weight="700" fill="#162b3c">15D right error</text>
+    <text x="385" y="284" font-size="19" font-weight="400" fill="#162b3c">[δp, δv, δθ, δb_g, δb_a]</text>
+    <text x="385" y="315" font-size="17" font-weight="400" fill="#486278">R_true = R · Exp(δθ)</text>
+    <text x="732" y="251" font-size="16" font-weight="700" fill="#162b3c">Translate the reference point</text>
+    <text x="732" y="284" font-size="20" font-weight="400" fill="#162b3c">p_base = p_imu − R ℓ</text>
+    <text x="732" y="315" font-size="14" font-weight="400" fill="#486278">ℓ: base-to-IMU lever arm</text>
+    <text x="38" y="372" font-size="16" font-weight="400" fill="#486278">Propagate with IMU → evaluate observation → inject error → transport covariance through reset</text>
+  </g>
+</svg>
