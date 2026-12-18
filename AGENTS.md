@@ -29,3 +29,17 @@
 - For stale binaries, missing compiled-in paths, invalid map references or outdated runner configurations, trace the actual dependency chain. Prefer rebuilding the affected component in the designated research overlay and migrating existing configurations to the current schema. Never bypass runtime qualification by weakening checks or silently substituting inputs.
 - After each repair, rerun the relevant preflight checks and verify the actual resolved executable, loaded libraries, effective configuration, input identity and runtime graph. A successful build or corrected YAML alone is insufficient.
 - Continue repairing independent blockers in the same task. Stop only when all required gates pass, an external dependency genuinely prevents repair, or further work would require an explicitly prohibited action. Record unresolved blockers with their exact evidence and the next repair action.
+## 实验执行方式与效率原则
+
+本节更新前文关于强制使用 runner、初始化发布方式和自动化门的规定。runner 是辅助工具；允许使用 tmux 九宫格、独立终端及手动 ROS 启动，优先复用成功的命令、节点顺序和初始化流程。runner 连续因自身问题阻塞时，切换手动流程；不要为满足 runner 反复修改工具、增加资格门或重写功能。
+
+启动前集中核对实际生效的配置、TF、外参、地图、程序、话题和 QoS。修复影响定位正确性或数据完整性的错误。辅助脚本错误、占位符比较错误和非必要计数差异本身不阻断运行。准备在实际启动条件满足时结束。
+
+静止阶段可按正常 ROS 流程发布包内有效初值，保留原始 Header。初始化不要求固定到达时刻或固定消息数，但必须观察到 ESKF 实际接受并激活。保留定位所需的数据质量、时间新鲜度和状态机条件。静态预检只证明准备状态，验收依据是实际运行和数据产出。
+
+- P0：实际定位配置正确、初始化成功、完整数据进入系统。
+- P1：必要的运行状态、频率、延迟和轨迹记录。
+- P2：离线精度分析和实验归档。
+- P3：无关的工具重构、额外自动化及历史审计。不得用 P3 延迟 P0。
+
+唯一工作树、统一外置构建与数据目录、代码与数据分离、生产默认参数保护、运行可追溯和禁止自动推送的规则继续适用。
