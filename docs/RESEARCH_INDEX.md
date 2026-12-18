@@ -4,6 +4,12 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA13-C 最终状态：SIM-1 与 Loop44（2026-12-18）
+
+SIM-1 Map-B run_08 完整播放并完成单次诊断：Match XY RMSE 9.87 cm，scan-time ESKF prior→posterior 9.43→9.08 cm，Yaw 0.0988→0.0927°；高速弯横向 P95 18.10 cm。延迟重传播缺陷和 IMU/Kistler 因果贡献仍未能隔离；Yaw 降 R 仅有单步冻结反事实，segment 242 有回退，三个后端改动均不晋级。
+
+Loop44 run_17 以包内静止段 EKF 位姿初始化，当前研究 ESKF 原生接受并激活，完整 917.793 s 播放到 EOF；输入总计数全部匹配，402,584 条输出的 Header 平均频率 439.61 Hz。runner 的诊断状态轨迹为 5,814 行，低于现存 7,000 行门槛，因此 qualification 保留为 NOT_RUN，不能把话题输出吞吐当作 NDT 20 Hz 或精度结果。没有独立真值，不能报告绝对精度。受控非生产源影子工程验证已完成；精度资格及替代生产 EKF 尚未具备。详见 [FA13 最终报告](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md)，机器记录在 `experiments/fa13c_loop44_current_eskf_2026-12-17/run_02/full_replay_17/`。
+
 ## FA13-C: Loop44 当前研究 ESKF 运行链实测门（2026-12-17）
 
 用户恢复实车测试后，确认的宿主机 Loop44 原始 bag 已通过全包静态审计：SHA256 `0be29d090557accc27581007b45660cb5b0063dbcbdd3f3b798e33ff64c1db14`、917.793 s、1,082,535 条选定事件。宿主机实验卷实际为 `rw`，写探测通过；canonical ESKF overlay 验证成功。外置 Map 0105 SHA256 为 `8561cd2254ed35164134a3146e89dfcd403643193ff11c84db93fde2b77ad52a`，`preflight_03` 的 `static_preflight` 为 PASS。

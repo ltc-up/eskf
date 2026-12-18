@@ -291,3 +291,19 @@ Loop44 位置已由用户更正并确认：宿主机包位于 `/home/ltc/flyagle
 这次启动日志同时暴露另一个必须先修的实车硬门：`global_init` 实际报告 `[MAP] ready path=/home/ltc/flyagle/data/map_data/map_1224.pcd`，而本运行合同要求外置 Map 0105。ESKF 进程映射到本轮研究 overlay，但 global_init 使用的可执行文件 SHA256 为 `208a51be…ee61cb`，其修改时间早于当前源码；当前源码已实现 `config_file` 参数并可读取外置 YAML，旧二进制启动却仍加载编译默认配置。由于实际地图身份不符，runner 在 `/clock`/全传感器播放前终止；`run_01/run_01/player.log` 为 0 字节，输出轨迹仅有表头，不能作为定位或实时性测量。没有把 system `map_1224.pcd` 替代成预注册地图，也没有改写 `auto-eagle`。
 
 因此 Loop44 当前研究 ESKF 的本轮结论仍是 **NOT_RUN**（不是实车算法失败）：实车 bag 身份和静态输入预检通过，live stack 的实际地图硬门失败，完整闭环、20 Hz 端到端时延、异常恢复及精度都未测量。I5-Final 历史 19.90 Hz 与连续性数字只适用于旧生产栈。继续实车回放前必须从当前 `global_init` 源码生成只用于研究的配置可控二进制，并在运行时确认 `[MAP] ready path=` 精确指向外置 Map 0105；随后还需将合法的双消费者路径登记进外部 runtime contract 并重新做当前版本资格检查。受仓库“唯一 build 入口”与“不修改 `auto-eagle`”限制，本轮没有采用另一套 colcon/CMake 命令，也没有擅自创建额外 build/install/log 树。实车影子运行资格仍未取得。
+
+### FA13-C 后续更正：静止段初始化及 Loop44 完整回放（2026-12-18）
+
+本节取代本报告前文“实车运行仍未开始”的当前状态判断，保留此前内容作为 run_01 当时的失败记录。Loop44 包由用户确认位于 `/home/ltc/flyagle/data/rosbag/loop44/loop44_0.db3`。run_14/run_15 曾分别在初始化前因 Kistler 接收计数少 1 条停止。按用户确认，仅对 Kistler 预初始化接收数增加 1 条容差；时间新鲜度、Header 年龄、ESKF 原生初始化接受、激活及整包最终接收计数门未放宽。初值从包内 `/localization/pose_with_covariance` 选取，Header `1763205421888543566`，对应静止轮速（wheel vx=0）；用 `ros2 topic pub` 发送至 `/initialpose3d`，没有运行 `global_init`。
+
+修正 runner 对 `topic_pub` 初始化结果解析后，run_17 在 DIAGNOSTIC 模式完成 917.793 s 全包播放至 EOF，播放器返回 0。ESKF 原生接受初值，pose age 0.5 ms，随后激活 ACTIVE。五路输入计数全部匹配：Bosch 183,351、VectorNav 91,778、Kistler measurement 229,253、Kistler status 9,170、wheel twist 91,777；`/clock` 194,344 次、无倒退。运行中状态持续工作，传感器在 bag EOF 后变 stale，最终状态为 DEGRADED。
+
+runner run result 为 PASS、`continuous_playback_complete=true`；顶层 qualification 仍为 NOT_RUN，因为诊断 state trace 5,814 行低于既有 7,000 行覆盖门。最大状态 Header 间隔 210.1 ms。该门未被改写或伪装成 PASS。独立输出适配器 trace 有 402,584 条，Header 平均频率 439.61 Hz、最大间隔 10.12 ms；clock−Header 延迟 p50/p95/p99/max 为 −0.543/2.239/3.664/44.384 ms。这仅是高频输出 topic 吞吐与延迟，不能等同于高频内部状态轨迹、NDT 20 Hz 匹配能力或定位精度。
+
+Loop44 事件 trace 记录 402,585 行，包括 LiDAR 18,278、Kistler 融合事件 182,417、Wheel 融合事件 18,870；这些融合事件数与输入消息接收计数口径不同。LiDAR 事件均接受并融合，事件 NIS p50/p95/p99/max：LiDAR 1.207/7.941/9.942/20.165，Kistler 1.028/6.305/10.455/31.753，Wheel 0.000221/0.00338/0.0611/0.882。主/shadow 同事件序执行 320,514 个 checkpoint 无差异；这只能说明同序执行一致，不是物理时间排序对照。没有独立绝对真值，本次不报告绝对精度，也不把 NDT 或旧生产 EKF 作为真值。没有完成可靠的 NDT 端到端 20 Hz 长尾、异常恢复/连续拒绝、独立精度评价。
+
+SIM-1 Map-B 完整诊断结论沿用 run_08 离线复算：Match XY/GT-body 横向/纵向 RMSE 9.87/5.94/7.89 cm，scan-time ESKF prior→posterior XY 9.43→9.08 cm、横向 6.49→6.10 cm、Yaw 0.0988→0.0927°；高速弯横向 P95 18.10 cm。单次诊断不能给运行间方差。后端候选裁决：延迟重传播没有已复现缺陷，但缺少同事件集物理时间有序参考，不能标为已排除；IMU/Kistler 因果贡献未分离，不支持算法修改；冻结 prior 的 Yaw 降 R 单步反事实总体改善、但 segment 242 退化，未做完整递归 B0–B3，因此不晋级。三个方向均不改生产滤波参数。
+
+最终资格：SIM-1 单次完整诊断已完成，但 runner 终端状态覆盖门未通过，故不是性能验收；Loop44 单次完整实车包播放和当前研究 ESKF 输出已验证，runner 的状态 trace 覆盖门仍 NOT_RUN。实车链当前可进入受控、非生产源的影子工程试运行；正式精度资格和替代生产 EKF 仍不具备，尚缺独立绝对真值、达到预注册覆盖的状态轨迹、异常/恢复验证、NDT/Deskew/后端长尾实时性及独立重复运行波动。
+
+实车机器记录目录：`/media/ltc/新加卷/autoeagle/esk_data/experiments/fa13c_loop44_current_eskf_2026-12-17/run_02/full_replay_17/`（统一目录实际名为 `eskf_data`）；运行结果 `run_01/result.json`，qualification `qualification.json`，配置 SHA256 `f1a408d64e0780cbaefa69c82ab9ae62b868b894c11ffc4bc70a60c21e1d6640`。输入包 SHA256 `0be29d090557accc27581007b45660cb5b0063dbcbdd3f3b798e33ff64c1db14`，Map 0105 SHA256 `8561cd2254ed35164134a3146e89dfcd403643193ff11c84db93fde2b77ad52a`。SIM-1 机器记录位于 `experiments/phase_fa13c_final_diagnostic_2026-12-17/runs/map_b_full_diag_08/analysis/`。
