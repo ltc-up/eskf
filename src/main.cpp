@@ -1,4 +1,4 @@
-#include "eskf_localizer/eskf_node.hpp"
+#include "eskf_localizer/ros/eskf_node.hpp"
 
 /** @brief Initialize ROS, spin the single ESKF node and shut down cleanly. */
 int main(int argc, char** argv)

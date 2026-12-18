@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <stdexcept>
 
-#include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/manager/imu_input_manager.hpp"
 #include "eskf_localizer/manager/initialization_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"

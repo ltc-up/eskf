@@ -1,13 +1,13 @@
 #include <gtest/gtest.h>
 
 #include "eskf_localizer/kalman_filter/covariance.hpp"
-#include "eskf_localizer/delayed_replay.hpp"
-#include "eskf_localizer/output_predictor.hpp"
+#include "eskf_localizer/estimation/delayed_replay.hpp"
+#include "eskf_localizer/estimation/output_predictor.hpp"
 #include "eskf_localizer/manager/initialization_manager.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/manager/velocity_input_manager.hpp"
 #include "eskf_localizer/manager/sensor_mode_manager.hpp"
-#include "eskf_localizer/state_estimator.hpp"
+#include "eskf_localizer/estimation/state_estimator.hpp"
 
 using namespace eskf_localizer;
 

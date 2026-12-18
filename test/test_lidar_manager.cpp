@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
-#include "eskf_localizer/delayed_replay.hpp"
+#include "eskf_localizer/estimation/delayed_replay.hpp"
 using namespace eskf_localizer;
 
 namespace {

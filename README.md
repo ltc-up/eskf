@@ -10,12 +10,17 @@ NDT。当前主线用于工程集成与影子运行，不代表已取得实车�
 
 - **ROS 接入**：`EskfNode` 和 `adapters/` 校验消息、TF、Header，排队后交给估计器；
   初始化、重定位与正式发布各有独立资格。
-- **估计器**：`StateEstimator` 负责初始化、IMU 与 Kistler/Wheel 选择、等待 IMU 覆盖的
+- **估计器（`estimation/`）**：`StateEstimator` 负责初始化、IMU 与 Kistler/Wheel 选择、等待 IMU 覆盖的
   观测和健康状态修订。`DelayedReplay` 按测量时间提交事件，是正常融合结果的唯一来源。
 - **数学与观测**：`kalman_filter/` 定义传播、误差注入和协方差更新；`measurements/`
   定义各传感器残差、雅可比和物理约束。ROS 消息类型不进入核心。
 - **发布**：`OutputAdapter` 将 IMU 原点的估计换算到 `base_link`。独立的 Seed、
   预测与正式里程计作用不同；`OutputPredictor` 的可选对照输出不回写滤波器。
+
+按职责查代码：[`ros/eskf_node.cpp`](src/ros/eskf_node.cpp) 是节点入口与消息调度；
+[`node_configuration.cpp`](src/ros/node_configuration.cpp) 管参数和组装，
+[`node_diagnostics.cpp`](src/ros/node_diagnostics.cpp) 管状态、追踪与对照诊断，
+[`node_output.cpp`](src/ros/node_output.cpp) 管发布调度。滤波所有权没有因为拆文件而改变。
 
 ## 2. 状态、误差和参考点
 

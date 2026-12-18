@@ -1,4 +1,4 @@
-#include "eskf_localizer/diagnostics.hpp"
+#include "eskf_localizer/ros/diagnostics.hpp"
 
 #include <algorithm>
 #include <cmath>

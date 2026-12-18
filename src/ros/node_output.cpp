@@ -1,0 +1,223 @@
+#include <chrono>
+#include <functional>
+#include <utility>
+
+#include "eskf_localizer/ros/eskf_node.hpp"
+
+namespace eskf_localizer {
+
+/** @brief Create diagnostics publishers and the periodic status timer. */
+void EskfNode::createPublishers()
+{
+  state_pub_ = create_publisher<std_msgs::msg::String>("/eskf_state", 10);
+  diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
+  diagnostics_ = std::make_unique<Diagnostics>(get_logger(), state_pub_, diag_pub_);
+  status_timer_ =
+      create_wall_timer(std::chrono::milliseconds(100), std::bind(&EskfNode::publishStatus, this));
+}
+
+/** Generate candidate slots from committed IMU Header time; no wall-clock prediction. */
+void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switched)
+{
+  if (output_mode_ == 'A' || !estimator_->initialized()) {
+    return;
+  }
+  constexpr int64_t period_ns = 10000000LL;
+  Estimate posterior;
+  const auto current = estimator_->current();
+  const int64_t pose_epoch_ns = estimator_->lastRelocalizedPose();
+  const bool pose_epoch_reset = pose_epoch_ns > 0 && pose_epoch_ns != last_candidate_pose_epoch_ns_;
+  last_candidate_pose_epoch_ns_ = pose_epoch_ns;
+  const bool input_epoch_reset =
+      last_candidate_imu_ns_ > 0 && (imu.stamp_ns <= last_candidate_imu_ns_ ||
+                                     imu.stamp_ns - last_candidate_imu_ns_ > 50000000LL);
+  last_candidate_imu_ns_ = imu.stamp_ns;
+  if (output_predictor_) {
+    if (current.x.stamp_ns == imu.stamp_ns) {
+      posterior = current;
+    } else if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
+      output_predictor_->reset(Estimate{}, ImuSample{});
+      next_output_ns_ = 0;
+      return;
+    }
+    if (source_switched || input_epoch_reset || pose_epoch_reset || !output_predictor_->ready()) {
+      output_predictor_->reset(posterior, imu);
+      next_output_ns_ = 0;
+    } else {
+      output_predictor_->advance(imu, posterior);
+    }
+    if (!output_predictor_->ready()) {
+      return;
+    }
+  } else if (source_switched || input_epoch_reset || pose_epoch_reset) {
+    next_output_ns_ = 0;
+  }
+  if (output_mode_ == 'X' || output_mode_ == 'Y' || output_mode_ == 'Z') {
+    if (current.x.stamp_ns == imu.stamp_ns) {
+      posterior = current;
+    } else if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
+      for (auto& predictor : comparison_predictors_) {
+        if (predictor) {
+          predictor->reset(Estimate{}, ImuSample{});
+        }
+      }
+      if (joint_comparison_predictor_) {
+        joint_comparison_predictor_->reset(Estimate{}, ImuSample{});
+      }
+      comparison_next_ns_.fill(0);
+      return;
+    }
+    if (source_switched || input_epoch_reset || pose_epoch_reset) {
+      for (auto& predictor : comparison_predictors_) {
+        if (predictor) {
+          predictor->reset(posterior, imu);
+        }
+      }
+      if (joint_comparison_predictor_) {
+        joint_comparison_predictor_->reset(posterior, imu);
+      }
+      comparison_next_ns_.fill(0);
+    } else {
+      for (auto& predictor : comparison_predictors_) {
+        if (predictor) {
+          predictor->advance(imu, posterior);
+        }
+      }
+      if (joint_comparison_predictor_) {
+        joint_comparison_predictor_->advance(imu, posterior);
+      }
+    }
+    if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
+      for (auto& predictor : comparison_predictors_) {
+        if (predictor) {
+          predictor->reset(posterior, imu);
+        }
+      }
+      if (joint_comparison_predictor_) {
+        joint_comparison_predictor_->reset(posterior, imu);
+      }
+      comparison_next_ns_.fill(0);
+      return;
+    }
+    publishComparisonCandidates(imu, source_switched || input_epoch_reset || pose_epoch_reset);
+    return;
+  }
+  if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
+    if (output_predictor_) {
+      output_predictor_->reset(posterior, imu);
+    }
+    next_output_ns_ = 0;
+    return;
+  }
+  if (next_output_ns_ == 0) {
+    next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  }
+  // One old slot may have become unreachable after a source gap or replay reset.
+  if (imu.stamp_ns - next_output_ns_ > 50000000LL) {
+    next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  }
+  // Hold one output period so events with the same Header can reach the
+  // compute queue before this slot is published. Late replay never republishes.
+  while (next_output_ns_ <= imu.stamp_ns - period_ns) {
+    Estimate candidate;
+    ImuSample held;
+    if (output_mode_ == 'B') {
+      if (!estimator_->outputAt(next_output_ns_, candidate, &held)) {
+        break;
+      }
+    } else if (!output_predictor_->at(next_output_ns_, candidate, held)) {
+      break;
+    }
+    output_->publishCandidate(candidate, held, output_mode_ == 'B');
+    const auto error =
+        output_predictor_ ? output_predictor_->error() : OutputPredictor::TrackingError{};
+    RCLCPP_DEBUG_THROTTLE(get_logger(),
+                          *get_clock(),
+                          1000,
+                          "ESKF output mode=%c stamp_ns=%ld frontier_ns=%ld err_p_m=%.4f "
+                          "err_v_mps=%.4f err_R_rad=%.4f correction_p_m=%.4f correction_R_rad=%.4f",
+                          output_mode_,
+                          static_cast<long>(next_output_ns_),
+                          static_cast<long>(current.x.stamp_ns),
+                          error.position_m,
+                          error.velocity_m_s,
+                          error.attitude_rad,
+                          error.correction_position_m,
+                          error.correction_attitude_rad);
+    next_output_ns_ += period_ns;
+  }
+}
+
+void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoch)
+{
+  constexpr int64_t period_ns = 10000000LL;
+  constexpr int64_t delayed_ns = 10000000LL;
+  const std::array<size_t, 3> ab4_streams{0, 2, 4};
+  const std::array<size_t, 4> abcd_streams{0, 2, 4, 10};
+  if (reset_epoch) {
+    comparison_next_ns_.fill(0);
+  }
+  const int64_t first_slot = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  if (output_mode_ == 'Y' || output_mode_ == 'Z') {
+    for (const auto stream : ab4_streams) {
+      if (comparison_next_ns_[stream] == 0) {
+        comparison_next_ns_[stream] = first_slot;
+      }
+    }
+    if (output_mode_ == 'Z' && comparison_next_ns_[10] == 0) {
+      comparison_next_ns_[10] = first_slot;
+    }
+  } else {
+    for (auto& next : comparison_next_ns_) {
+      if (next == 0) {
+        next = first_slot;
+      }
+    }
+  }
+  const auto publish_stream = [this, &imu, period_ns, delayed_ns](size_t stream) {
+    const bool is_c = stream >= 2;
+    const bool delayed = (stream % 2) == 1;
+    const int64_t delay_ns = delayed ? delayed_ns : 0;
+    auto& next = comparison_next_ns_[stream];
+    while (next <= imu.stamp_ns - delay_ns) {
+      Estimate candidate;
+      ImuSample held;
+      if (stream == 10) {
+        if (!joint_comparison_predictor_ ||
+            !joint_comparison_predictor_->at(next, candidate, held)) {
+          break;
+        }
+      } else if (!is_c) {
+        if (!estimator_->outputAt(next, candidate, &held)) {
+          break;
+        }
+      } else if (delayed) {
+        Estimate final_posterior;
+        if (!estimator_->outputAt(next, final_posterior, &held) ||
+            !comparison_predictors_[(stream - 2) / 2]->correctedAt(
+                next, final_posterior, candidate, held)) {
+          break;
+        }
+      } else if (!comparison_predictors_[(stream - 2) / 2]->at(next, candidate, held)) {
+        break;
+      }
+      output_->publishComparisonCandidate(stream, candidate, held, !is_c);
+      next += period_ns;
+    }
+  };
+  if (output_mode_ == 'Y') {
+    for (const auto stream : ab4_streams) {
+      publish_stream(stream);
+    }
+  } else if (output_mode_ == 'Z') {
+    for (const auto stream : abcd_streams) {
+      publish_stream(stream);
+    }
+  } else {
+    for (size_t stream = 0; stream < comparison_next_ns_.size(); ++stream) {
+      publish_stream(stream);
+    }
+  }
+}
+
+} // namespace eskf_localizer
