@@ -4,6 +4,10 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA16：Loop44 + Map 1224 跨包诊断
+
+原回放末端覆盖已核实；NDT 19.995 Hz、内部状态 99.524 Hz。修复预选圈与全部可用圈混用。预选三圈 G1 同历元 877 对，ESKF/NDT/生产 EKF 对 GPS1 的 XY RMSE 为 0.572/1.137/1.486 m，八圈敏感性为 0.913/1.283/1.987 m。ESKF 对 NDT 的纵向落后方向复现，幅值从 Loop32 −8.66 cm 增至 Loop44 预选 −65.72 cm，不等同于真实时间延迟。旧 run_17 轨迹损坏，Map 0105 不能同历元配对。不声明绝对精度或生产替换资格。见 [FA16 报告](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md#fa16-续接结果loop44--map-1224) 和外置 `experiments/fa16_loop44_1224/final_audit_v1/`。
+
 ## FA15：Loop32 + Map 1224 实车回放
 
 运行记录位于外置 `experiments/fa15_loop32_map1224_2026-12-18/`，包括两次开发诊断 `manual_01`、`manual_02` 和正式回放 `manual_03`。通过现有 REPLAY 九宫格启动，ROS Domain 221，当前研究 ESKF 可执行文件来自提交 `452e5ec` 的研究 overlay。Map 1224 加载 55,645,991 点。Loop32 原包的前轴相对 base_link 为 1.606 m，实际 Bosch 杆臂为 −0.044/0.172/0.0403 m，GPS1 按本次指定的 3.247/0/0.583 m 处理。Wheel 关闭。

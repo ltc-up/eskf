@@ -19,7 +19,11 @@ p.add_argument('--output', type=Path)
 p.add_argument('--gps-ant1-x', type=float, default=3.247, help='GPS1 antenna x in base_link, metres')
 p.add_argument('--live-profile', action='store_true', help='Use successful profile rows for an interim comparison while MCAP is open')
 p.add_argument('--laps', type=Path, help='Loop44 fixed production gate selection JSON')
+p.add_argument('--lap-scope', choices=('selected', 'all-usable'), default='selected',
+               help='Primary preselected laps or explicit all-usable-lap sensitivity')
 a = p.parse_args()
+if a.output and (a.output.exists() or a.output.with_suffix('.csv').exists()):
+    p.error('Refusing to overwrite existing evaluation outputs')
 origin = 1763205419874260329 if a.laps else 1760962504771398879
 raw = np.load(a.gps_npz)
 gps_ns = np.rint(raw['gps1__timestamp'] * 1e9).astype('int64') - 75_000_000
@@ -31,10 +35,13 @@ reference = g[idx]
 valid = (abs(ref_ns[idx] - gps_ns) <= 1500) & (reference["truth_valid"] == 1)
 time = (gps_ns-origin)*1e-9
 course = (time >= 215.8) & (time <= 765.8)
+selected_laps = None
 if a.laps:
-    laps = json.loads(a.laps.read_text())['all_laps']
-    course = np.logical_or.reduce([(gps_ns >= lap['start_ns']) & (gps_ns < lap['end_ns'])
-                                   for lap in laps if lap['usable']])
+    from evaluation_windows import resolve_laps, within_laps
+    selected_laps = resolve_laps(json.loads(a.laps.read_text()), a.lap_scope)
+    course = within_laps(gps_ns, selected_laps)
+if not course.any():
+    p.error('No GPS epochs inside declared evaluation windows')
 posu = raw['gps1__posu']
 horizontal = np.linalg.norm(posu[:, :2], axis=1)
 g0 = course & valid & (raw['gps1__fix'] == 8) & (raw['gps1__numsats'] >= 12)
@@ -109,7 +116,7 @@ def interpolate(track, max_gap):
 
 def metrics(values):
     return dict(rmse=float(np.sqrt(np.mean(values**2))),
-                mean=float(values.mean()), p50=float(np.quantile(abs(values),.5)),
+                mean=float(values.mean()), std=float(values.std()), p50=float(np.quantile(abs(values),.5)),
                 p95=float(np.quantile(abs(values),.95)), p99=float(np.quantile(abs(values),.99)),
                 max=float(abs(values).max()))
 
@@ -120,9 +127,16 @@ speed=np.linalg.norm(raw['gps1__velned'][:,:2],axis=1)
 yaw=np.unwrap(np.arctan2(heading[:,1],heading[:,0]))
 dt=np.diff(time)
 rate=np.full_like(time,np.nan)
-rate[1:]=np.divide(np.diff(yaw),dt,out=np.full_like(dt,np.nan),where=(dt>.1)&(dt<.3))
+adjacent = (dt > .1) & (dt <= .3) & course[:-1] & course[1:]
+rate[1:] = np.divide(np.diff(yaw), dt, out=np.full_like(dt, np.nan), where=adjacent)
+acc = np.full_like(time, np.nan)
+acc[1:] = np.divide(np.diff(speed), dt, out=np.full_like(dt, np.nan), where=adjacent)
 fast=speed>=25
-result={'gps_ant1_in_base_m':[a.gps_ant1_x,0,.583], 'ndt_source':'live_profile' if a.live_profile else 'recorded_ros_match', 'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
+result={'window': {'scope': a.lap_scope if a.laps else 'loop32_fixed',
+                   'laps': selected_laps,
+                   'duration_s': sum((l['end_ns']-l['start_ns'])*1e-9 for l in selected_laps)
+                                 if a.laps else 550.},
+        'gps_ant1_in_base_m':[a.gps_ant1_x,0,.583], 'ndt_source':'live_profile' if a.live_profile else 'recorded_ros_match', 'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
         'raw_reference_alignment':int(valid.sum()), 'gps_jump_pairs_excluded':int(jump.sum()), 'ndt_profile_rows':len(profile_rows),
         'ndt_matching_ms':metrics(np.array([row[1] for row in profile_rows])),
         'ndt_queue_drop_max':max(row[2] for row in profile_rows),
@@ -133,19 +147,25 @@ result={'gps_ant1_in_base_m':[a.gps_ant1_x,0,.583], 'ndt_source':'live_profile' 
         'track_rows':{'ESKF':len(eskf),'NDT':len(ndt),'production_EKF':len(ekf)}}
 for name,quality in [('G0',g0),('G1',g1)]:
     pair = quality & tracks['ESKF'][1] & tracks['production_EKF'][1]
-    continuous = np.diff(np.r_[False,quality,False].astype(int))
-    starts = np.flatnonzero(continuous==1)
-    ends = np.flatnonzero(continuous==-1)-1
-    lengths = [float(time[end]-time[start]) for start,end in zip(starts,ends)]
+    from evaluation_windows import coverage_lengths
+    lengths = coverage_lengths(time, quality)
     result[name]={'qualified':int(quality.sum()), 'coverage_seconds':sum(lengths),
                   'longest_continuous_seconds':max(lengths,default=0.), 'paired':int((quality&common).sum()),
+                  'qualified_epoch_fraction': float(quality.sum()/course.sum()),
+                  'coverage_fraction': float(sum(lengths)/result['window']['duration_s']),
                   'eskf_ekf_common': {'n':int(pair.sum())}}
     if pair.any():
         for label in ('ESKF','production_EKF'):
             err=tracks[label][0]
             result[name]['eskf_ekf_common'][label]=metrics(np.linalg.norm(err[pair],axis=1))
-    for key, group in [('all',np.ones_like(common)),('fast_curve',fast&(abs(rate)>=.10)),
-                       ('fast_straight',fast&(abs(rate)<.04))]:
+    groups = [('all', np.ones_like(common)), ('speed_lt10', speed < 10),
+              ('speed_10_to_25', (speed >= 10) & ~fast), ('speed_ge25', fast),
+              ('fast_curve', fast & (abs(rate) >= .10)),
+              ('fast_straight', fast & (abs(rate) < .04)),
+              ('braking', acc < -2), ('accelerating', acc > 2)]
+    groups += [(f'lap_{lap["id"]}', (gps_ns >= lap['start_ns']) & (gps_ns < lap['end_ns']))
+               for lap in selected_laps or []]
+    for key, group in groups:
         mask=quality&common&group
         result[name][key]={'n':int(mask.sum())}
         if not mask.any():
