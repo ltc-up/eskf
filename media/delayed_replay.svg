@@ -23,7 +23,7 @@
     <rect x="702" y="292" width="296" height="64" rx="12" fill="#fff3da" stroke="#afc8db"/>
     <text x="716" y="318" font-size="16" font-weight="700" fill="#162b3c">Delayed ROS arrival</text>
     <text x="716" y="341" font-size="13" font-weight="400" fill="#486278">Enqueue; keep original scan stamp</text>
-    <path d="M744 292L445 201" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
+    <path d="M702 329H316V205L396 193" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)" stroke-dasharray="6 5"/>
     <path d="M416 271L913 271" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
     <text x="482" y="264" font-size="14" font-weight="400" fill="#486278">Reapply retained events in Header order</text>
     <text x="38" y="392" font-size="15" font-weight="400" fill="#486278">Arrival and ROS clock are not measurement time. Already-published odometry is not reissued.</text>
