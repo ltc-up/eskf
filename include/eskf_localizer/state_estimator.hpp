@@ -27,49 +27,108 @@ public:
                  const Eigen::Vector3d& optical_in_imu,
                  const Eigen::Matrix3d& R_imu_optical);
 
-  void configureLidar(const LidarObservationManager::Config& c) { replay_.configureLidar(c); }
-  void setResearchKistlerGainZeroRows(uint16_t rows) {
+  void configureLidar(const LidarObservationManager::Config& c)
+  {
+    replay_.configureLidar(c);
+  }
+
+  void setResearchKistlerGainZeroRows(uint16_t rows)
+  {
     replay_.setResearchKistlerGainZeroRows(rows);
   }
+
   /** Research-only Kistler measurement intervention; set before the event epoch. */
-  void setResearchVelocityMode(uint8_t mode) {
-    if (mode > 2) throw std::invalid_argument("research velocity mode must be 0..2");
+  void setResearchVelocityMode(uint8_t mode)
+  {
+    if (mode > 2) {
+      throw std::invalid_argument("research velocity mode must be 0..2");
+    }
     research_velocity_mode_ = mode;
   }
 
-  LidarObservationManager::State lidarObservationState() const { return replay_.lidarState(); }
-  LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const {
+  LidarObservationManager::State lidarObservationState() const
+  {
+    return replay_.lidarState();
+  }
+
+  LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const
+  {
     return replay_.lidarPhaseAt(now_ns);
   }
-  Estimate current() const { return replay_.current(); }
-  uint64_t currentEventId() const { return replay_.currentEventId(); }
-  ImuSample currentImu() const { return replay_.currentImu(); }
-  bool at(int64_t stamp_ns, Estimate& out) const { return replay_.at(stamp_ns, out); }
-  bool outputAt(int64_t stamp_ns, Estimate& out, ImuSample* held = nullptr) const {
+
+  Estimate current() const
+  {
+    return replay_.current();
+  }
+
+  uint64_t currentEventId() const
+  {
+    return replay_.currentEventId();
+  }
+
+  ImuSample currentImu() const
+  {
+    return replay_.currentImu();
+  }
+
+  bool at(int64_t stamp_ns, Estimate& out) const
+  {
+    return replay_.at(stamp_ns, out);
+  }
+
+  bool outputAt(int64_t stamp_ns, Estimate& out, ImuSample* held = nullptr) const
+  {
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
-  bool initialized() const { return init_.ready(); }
-  SensorModes modes() const { return modes_.get(); }
-  bool setModes(const SensorModes& modes, std::string& reason) {
+
+  bool initialized() const
+  {
+    return init_.ready();
+  }
+
+  SensorModes modes() const
+  {
+    return modes_.get();
+  }
+
+  bool setModes(const SensorModes& modes, std::string& reason)
+  {
     return modes_.set(modes, reason);
   }
-  ImuSource imuSource() const { return imu_input_.source(); }
-  int imuCalibrationPairs() const { return imu_input_.calibrationPairs(); }
-  void expectSource(const std::string& source) { health_.expectSource(source); }
-  void recordReceived(const std::string& source,
-      std::chrono::steady_clock::time_point received) {
+
+  ImuSource imuSource() const
+  {
+    return imu_input_.source();
+  }
+
+  int imuCalibrationPairs() const
+  {
+    return imu_input_.calibrationPairs();
+  }
+
+  void expectSource(const std::string& source)
+  {
+    health_.expectSource(source);
+  }
+
+  void recordReceived(const std::string& source, std::chrono::steady_clock::time_point received)
+  {
     health_.recordReceived(source, received);
   }
-  void record(const std::string& source, bool accepted,
-      int64_t stamp_ns, const std::string& reason) {
+
+  void record(const std::string& source, bool accepted, int64_t stamp_ns, const std::string& reason)
+  {
     health_.record(source, accepted, stamp_ns, reason);
   }
-  bool observeClock(int64_t now_ns, bool use_sim_time,
-      std::chrono::steady_clock::time_point steady_now) {
+
+  bool
+  observeClock(int64_t now_ns, bool use_sim_time, std::chrono::steady_clock::time_point steady_now)
+  {
     return health_.observeClock(now_ns, use_sim_time, steady_now);
   }
 
-  struct CompletedEvent {
+  struct CompletedEvent
+  {
     SensorEvent event;
     std::string source;
     ReplayResult result;
@@ -88,7 +147,9 @@ public:
     Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
     std::optional<ObservationUpdateTrace> header_update;
   };
-  struct Submission {
+
+  struct Submission
+  {
     bool accepted = false;
     bool lidar_deferred = false;
     std::string deferred_reason;
@@ -96,14 +157,22 @@ public:
     double max_replay_ms = 0.0;
     std::vector<CompletedEvent> completed;
   };
-  struct FrontierSnapshot {
+
+  struct FrontierSnapshot
+  {
     int64_t stamp_ns = 0;
     Eigen::Vector3d p = Eigen::Vector3d::Zero();
     Eigen::Vector3d v = Eigen::Vector3d::Zero();
     Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
   };
-  void setEventTraceEnabled(bool enabled) { event_trace_enabled_ = enabled; }
-  struct FusionCache {
+
+  void setEventTraceEnabled(bool enabled)
+  {
+    event_trace_enabled_ = enabled;
+  }
+
+  struct FusionCache
+  {
     Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
     int64_t velocity_stamp_ns = 0;
     std::chrono::steady_clock::time_point velocity_receive{};
@@ -116,19 +185,41 @@ public:
     Eigen::Vector3d lidar_covariance = Eigen::Vector3d::Zero();
     double lidar_nis = std::numeric_limits<double>::quiet_NaN();
   };
-  const FusionCache& fusion() const { return fusion_; }
-  const ImuSample& selectedImu() const { return last_imu_; }
-  bool haveImu() const { return have_imu_; }
-  std::chrono::steady_clock::time_point selectedImuReceive() const {
+
+  const FusionCache& fusion() const
+  {
+    return fusion_;
+  }
+
+  const ImuSample& selectedImu() const
+  {
+    return last_imu_;
+  }
+
+  bool haveImu() const
+  {
+    return have_imu_;
+  }
+
+  std::chrono::steady_clock::time_point selectedImuReceive() const
+  {
     return last_selected_imu_steady_;
   }
+
   void updateStationaryEvidence();
   void clearStationaryEvidence();
   void observeGlobalInitScan(int64_t stamp_ns);
-  int64_t lastRelocalizedPose() const { return last_relocalized_pose_ns_; }
-  bool acceptInitialPose(const Eigen::Vector3d& p_base, const Eigen::Matrix3d& R,
-                         int64_t pose_stamp_ns);
-  struct RelocalizationRequest {
+
+  int64_t lastRelocalizedPose() const
+  {
+    return last_relocalized_pose_ns_;
+  }
+
+  bool
+  acceptInitialPose(const Eigen::Vector3d& p_base, const Eigen::Matrix3d& R, int64_t pose_stamp_ns);
+
+  struct RelocalizationRequest
+  {
     Eigen::Vector3d p_base = Eigen::Vector3d::Zero();
     Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
     int64_t pose_stamp_ns = 0;
@@ -136,64 +227,96 @@ public:
     bool stationary_confirmed = false;
     std::chrono::steady_clock::time_point steady_now{};
   };
+
   bool relocalize(const RelocalizationRequest& request, std::string& reason);
-  TrackingState trackingState(int64_t now_ns, bool active,
+  TrackingState trackingState(int64_t now_ns,
+                              bool active,
                               int64_t active_elapsed_ns,
-                              double planner_traj, double planner_s) const;
+                              double planner_traj,
+                              double planner_s) const;
   StateMachine::StatusSnapshot status(int64_t now_ns,
-      std::chrono::steady_clock::time_point steady_now,
-      bool active, int64_t active_elapsed_ns, bool sim_paused, bool legacy_wheel_input,
-      double planner_traj, double planner_s, bool activation_requested = false,
-      const std::string& activation_wait_reason = {}) const;
-  StateMachine::ActivationDecision activationDecision(int64_t now_ns,
-      std::chrono::steady_clock::time_point steady_now,
-      bool active, int64_t active_elapsed_ns, bool sim_paused,
-      double planner_traj, double planner_s) const;
-  std::string gnssRejection(const GnssMeasurement& sample,
-                            double planner_traj, double planner_s) const;
+                                      std::chrono::steady_clock::time_point steady_now,
+                                      bool active,
+                                      int64_t active_elapsed_ns,
+                                      bool sim_paused,
+                                      bool legacy_wheel_input,
+                                      double planner_traj,
+                                      double planner_s,
+                                      bool activation_requested = false,
+                                      const std::string& activation_wait_reason = {}) const;
+  StateMachine::ActivationDecision
+  activationDecision(int64_t now_ns,
+                     std::chrono::steady_clock::time_point steady_now,
+                     bool active,
+                     int64_t active_elapsed_ns,
+                     bool sim_paused,
+                     double planner_traj,
+                     double planner_s) const;
+  std::string
+  gnssRejection(const GnssMeasurement& sample, double planner_traj, double planner_s) const;
   /** Submit one Header-time event and retry bounded deferred work after a committed IMU. */
   Submission submit(const SensorEvent& event, const std::string& source);
   Submission retryDeferredAfterImu();
-  uint64_t nextEventId() { return next_id_++; }
-  struct VelocityReports {
+
+  uint64_t nextEventId()
+  {
+    return next_id_++;
+  }
+
+  struct VelocityReports
+  {
     std::vector<Submission> reports;
     bool wheel_suppressed_by_kistler = false;
     bool should_drain = false;
   };
-  double wheelSpeedAt(int64_t stamp_ns) const {
+
+  double wheelSpeedAt(int64_t stamp_ns) const
+  {
     return velocity_input_.wheelSpeedAt(stamp_ns);
   }
-  void setReliabilityFirstLowSpeed(bool enabled) {
+
+  void setReliabilityFirstLowSpeed(bool enabled)
+  {
     velocity_input_.setReliabilityFirstLowSpeed(enabled);
   }
+
   VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
   VelocityReports processWheel(const WheelVelocityMeasurement& sample, bool native_wheel);
-  void observeLegacyWheelRaw(uint64_t source_stamp_ns, double left_rad_s,
+  void observeLegacyWheelRaw(uint64_t source_stamp_ns,
+                             double left_rad_s,
                              std::chrono::steady_clock::time_point received);
   VelocityReports processLegacyWheel(const WheelVelocityMeasurement& sample,
-      bool frame_valid, std::chrono::steady_clock::time_point received);
+                                     bool frame_valid,
+                                     std::chrono::steady_clock::time_point received);
   VelocityReports drainVelocity(int64_t now_ns);
-  struct ImuStep {
+
+  struct ImuStep
+  {
     ImuSample selected;
     bool initialized_now = false;
     bool processed = false;
     std::vector<Submission> submissions;
   };
+
   ImuSelection selectImuSource(const ImuSample& sample, bool bosch);
   ImuStep processSelectedImu(const ImuSample& selected,
-      std::chrono::steady_clock::time_point received = {});
-  struct RawMotionDecision {
+                             std::chrono::steady_clock::time_point received = {});
+
+  struct RawMotionDecision
+  {
     bool velocity_valid = false;
     Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
     double variance = 0.0;
   };
+
   RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
   /** Start the replay epoch exactly once after a pose and a selected IMU exist.
    *  @param rejection Optional stable rejection reason for the caller's log. */
   bool initializeIfReady(std::string* rejection = nullptr);
 
   /** Last initialization decision, including accepted seed and rejection details. */
-  struct InitializationReport {
+  struct InitializationReport
+  {
     uint64_t serial = 0;
     bool accepted = false;
     int64_t pose_stamp_ns = 0;
@@ -205,7 +328,11 @@ public:
     double seed_vx = 0.0;
     std::string rejection;
   };
-  const InitializationReport& initializationReport() const { return init_report_; }
+
+  const InitializationReport& initializationReport() const
+  {
+    return init_report_;
+  }
 
 private:
   DelayedReplay replay_;
@@ -237,14 +364,19 @@ private:
   int64_t last_legacy_wheel_output_ns_ = 0;
   bool legacy_raw_wheel_valid_ = false;
   std::chrono::steady_clock::time_point last_legacy_raw_wheel_steady_{};
-  struct PendingObservation {
+
+  struct PendingObservation
+  {
     SensorEvent event;
     std::string source;
     int64_t last_retry_frontier_ns = 0;
   };
+
   std::deque<PendingObservation> pending_observations_;
+
   /** @brief Recent committed decisions, retained for late-replay revision repair. */
-  struct DecisionRecord {
+  struct DecisionRecord
+  {
     uint64_t id = 0;
     int64_t stamp_ns = 0;
     std::string source;
@@ -261,16 +393,23 @@ private:
     Eigen::Vector3d lidar_covariance =
         Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
   };
+
   std::deque<DecisionRecord> decisions_;
   void reconcileRevisions(const std::vector<ReplayDecision>& revised);
   void retryPending(Submission& result);
   void resetFusionCache();
   void invalidateWheelVelocity();
-  void clearLateral() { fusion_.have_lateral = false; }
-  void selectImu(const ImuSample& sample,
-                 std::chrono::steady_clock::time_point received);
+
+  void clearLateral()
+  {
+    fusion_.have_lateral = false;
+  }
+
+  void selectImu(const ImuSample& sample, std::chrono::steady_clock::time_point received);
   void restoreSelectedImu(const ImuSample& sample, bool had_imu);
-  struct VelocitySeed {
+
+  struct VelocitySeed
+  {
     bool valid = false;
     Eigen::Vector3d v_map = Eigen::Vector3d::Zero();
     double variance = 0.0;
@@ -278,20 +417,27 @@ private:
     std::string source = "none";
     double vx = 0.0;
   };
+
   VelocitySeed velocitySeedAt(int64_t target_ns) const;
   const ImuSample* imuNear(int64_t target_ns) const;
   void recordSeedCandidate(const OpticalVelocityMeasurement& sample);
   void recordSeedCandidate(const WheelVelocityMeasurement& sample);
   void clearInitializationHistory();
   bool repropagateFromPose(const InitializationManager::InitTiming& timing,
-                           const Estimate& initial, const ImuSample& held,
+                           const Estimate& initial,
+                           const ImuSample& held,
                            std::string& reason);
   void dispatchVelocity(const VelocitySelection& selection, VelocityReports& reports);
   bool gnssEnabled(double planner_traj, double planner_s) const;
-  StateMachine::TrackingInputs trackingInputs(int64_t now_ns, bool active,
-      int64_t active_elapsed_ns, double planner_traj, double planner_s) const;
-  void complete(Submission& report, const SensorEvent& event,
-                const std::string& source, const ReplayResult& result,
+  StateMachine::TrackingInputs trackingInputs(int64_t now_ns,
+                                              bool active,
+                                              int64_t active_elapsed_ns,
+                                              double planner_traj,
+                                              double planner_s) const;
+  void complete(Submission& report,
+                const SensorEvent& event,
+                const std::string& source,
+                const ReplayResult& result,
                 const FrontierSnapshot* frontier_before = nullptr,
                 const ObservationUpdateTrace* header_update = nullptr);
   FrontierSnapshot captureTraceBefore() const;

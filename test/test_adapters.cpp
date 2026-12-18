@@ -85,7 +85,7 @@ TEST(Adapters, KistlerWheelArbitrationNeedsRecentAcceptedSample)
   EXPECT_FALSE(adapter.opticalUsableAt(2000000000LL));
   EXPECT_TRUE(adapter.checkedOptical(sample, 8.0).measurement.status_good);
   EXPECT_TRUE(adapter.opticalUsableAt(2000000000LL));
-  adapter.setStatus(1990000000LL, 1);  // delayed fault cannot supersede newer status
+  adapter.setStatus(1990000000LL, 1); // delayed fault cannot supersede newer status
   EXPECT_TRUE(adapter.opticalUsableAt(2000000000LL));
   adapter.setStatus(2100000000LL, 1);
   EXPECT_FALSE(adapter.opticalUsableAt(2100000000LL));

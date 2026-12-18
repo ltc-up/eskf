@@ -106,7 +106,8 @@ public:
    *  @param state_stamp_ns State time used for the first replay checkpoint.
    *  @param v_map Initial map-frame velocity of the IMU origin, metres/second.
    *  @param position_offset_map Bounded-alignment displacement, metres. */
-  Estimate initial(const Eigen::Vector3d& lever, int64_t state_stamp_ns,
+  Estimate initial(const Eigen::Vector3d& lever,
+                   int64_t state_stamp_ns,
                    const Eigen::Vector3d& v_map,
                    const Eigen::Vector3d& position_offset_map = Eigen::Vector3d::Zero()) const;
 

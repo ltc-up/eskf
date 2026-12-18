@@ -10,6 +10,7 @@
 #include "eskf_localizer/state_estimator.hpp"
 
 using namespace eskf_localizer;
+
 TEST(OpticalVelocity, IndependentAxisVariancePreservesAxisOnYOnlyEvent)
 {
   OpticalVelocityObservation model(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
@@ -35,16 +36,30 @@ TEST(OpticalVelocity, FullRightErrorJacobianMatchesFiniteDifference)
   const Eigen::Matrix3d R_imu_kistler = so3Exp(Eigen::Vector3d(0.03, -0.02, 0.04));
   OpticalVelocityObservation model(lever, R_imu_kistler);
   const Eigen::Matrix<double, 2, 3> A = R_imu_kistler.transpose().topRows<2>();
-  struct Case { Eigen::Vector3d v, bg, omega; Eigen::Matrix3d R; };
+
+  struct Case
+  {
+    Eigen::Vector3d v, bg, omega;
+    Eigen::Matrix3d R;
+  };
+
   const std::vector<Case> cases{
-    {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-     Eigen::Matrix3d::Identity()},
-    {Eigen::Vector3d(48., 0.2, 0.), Eigen::Vector3d(0.001, -0.002, 0.0007),
-     Eigen::Vector3d(0.02, -0.01, 0.03), so3Exp(Eigen::Vector3d(0.01, -0.03, 0.4))},
-    {Eigen::Vector3d(32., 3.5, -0.3), Eigen::Vector3d(-0.002, 0.001, -0.001),
-     Eigen::Vector3d(-0.04, 0.02, -0.6), so3Exp(Eigen::Vector3d(-0.08, 0.12, -0.7))},
-    {Eigen::Vector3d(21., -2.1, 0.1), Eigen::Vector3d(0.003, -0.001, 0.002),
-     Eigen::Vector3d(0.03, -0.02, 0.8), so3Exp(Eigen::Vector3d(0.22, 0.17, 1.2))},
+      {Eigen::Vector3d::Zero(),
+       Eigen::Vector3d::Zero(),
+       Eigen::Vector3d::Zero(),
+       Eigen::Matrix3d::Identity()},
+      {Eigen::Vector3d(48., 0.2, 0.),
+       Eigen::Vector3d(0.001, -0.002, 0.0007),
+       Eigen::Vector3d(0.02, -0.01, 0.03),
+       so3Exp(Eigen::Vector3d(0.01, -0.03, 0.4))},
+      {Eigen::Vector3d(32., 3.5, -0.3),
+       Eigen::Vector3d(-0.002, 0.001, -0.001),
+       Eigen::Vector3d(-0.04, 0.02, -0.6),
+       so3Exp(Eigen::Vector3d(-0.08, 0.12, -0.7))},
+      {Eigen::Vector3d(21., -2.1, 0.1),
+       Eigen::Vector3d(0.003, -0.001, 0.002),
+       Eigen::Vector3d(0.03, -0.02, 0.8),
+       so3Exp(Eigen::Vector3d(0.22, 0.17, 1.2))},
   };
   double maximum_error = 0.0;
   for (const auto& c : cases) {
@@ -56,32 +71,32 @@ TEST(OpticalVelocity, FullRightErrorJacobianMatchesFiniteDifference)
     z.status_good = true;
     z.variance = 0.26;
     z.xy = Eigen::Vector2d(45., -1.5);
-    for (const auto& axes : {std::pair{true, false}, std::pair{false, true},
-                             std::pair{true, true}}) {
+    for (const auto& axes :
+         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
       z.use_x = axes.first;
       z.use_y = axes.second;
       const auto analytic = model.linearize(x, c.omega, z);
       ASSERT_EQ(analytic.H.rows(), static_cast<int>(axes.first) + static_cast<int>(axes.second));
       for (int column = 0; column < 15; ++column) {
-        const std::array<double, 3> epsilons = column < 3
-            ? std::array<double, 3>{1e-3, 1e-4, 1e-5}
-            : std::array<double, 3>{1e-4, 1e-5, 1e-6};
+        const std::array<double, 3> epsilons = column < 3 ? std::array<double, 3>{1e-3, 1e-4, 1e-5}
+                                                          : std::array<double, 3>{1e-4, 1e-5, 1e-6};
         for (const double epsilon : epsilons) {
           Vector15 delta = Vector15::Zero();
           delta[column] = epsilon;
           EskfState plus = x, minus = x;
           inject(plus, delta);
           inject(minus, -delta);
-          const Eigen::Vector2d h_plus = A *
-              (plus.R.transpose() * plus.v + (c.omega - plus.bg).cross(lever));
-          const Eigen::Vector2d h_minus = A *
-              (minus.R.transpose() * minus.v + (c.omega - minus.bg).cross(lever));
+          const Eigen::Vector2d h_plus =
+              A * (plus.R.transpose() * plus.v + (c.omega - plus.bg).cross(lever));
+          const Eigen::Vector2d h_minus =
+              A * (minus.R.transpose() * minus.v + (c.omega - minus.bg).cross(lever));
           int row = 0;
           for (int axis = 0; axis < 2; ++axis) {
-            if ((axis == 0 && !axes.first) || (axis == 1 && !axes.second)) continue;
+            if ((axis == 0 && !axes.first) || (axis == 1 && !axes.second)) {
+              continue;
+            }
             const double numerical = (h_plus[axis] - h_minus[axis]) / (2.0 * epsilon);
-            maximum_error = std::max(maximum_error,
-                                     std::abs(numerical - analytic.H(row, column)));
+            maximum_error = std::max(maximum_error, std::abs(numerical - analytic.H(row, column)));
             ++row;
           }
         }
@@ -119,19 +134,17 @@ TEST(Initialization, ExplicitPoseReplacementStartsFreshNominalState)
   imu.stamp_ns = 3000000000LL;
   imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
   manager.setImu(imu);
-  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0),
-                  Eigen::Matrix3d::Identity(),
-                  2900000000LL);
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(), 2900000000LL);
   ASSERT_TRUE(manager.ready());
-  const Estimate first = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), imu.stamp_ns,
-                                         Eigen::Vector3d::Zero());
+  const Estimate first =
+      manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), imu.stamp_ns, Eigen::Vector3d::Zero());
   EXPECT_NEAR(first.x.p.x(), 1.5, 1e-12);
   EXPECT_EQ(first.x.stamp_ns, imu.stamp_ns);
 
   Eigen::Matrix3d rotated = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.4));
   manager.setPose(Eigen::Vector3d(8.0, -3.0, 1.0), rotated, 3100000000LL);
-  const Estimate relocated = manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), 3100000000LL,
-                                             Eigen::Vector3d::Zero());
+  const Estimate relocated =
+      manager.initial(Eigen::Vector3d(0.5, 0.0, 0.0), 3100000000LL, Eigen::Vector3d::Zero());
   EXPECT_NEAR(relocated.x.p.x(), 8.0 + (rotated * Eigen::Vector3d(0.5, 0.0, 0.0)).x(), 1e-12);
   EXPECT_NEAR((relocated.x.R - rotated).norm(), 0.0, 1e-12);
   EXPECT_EQ(relocated.x.stamp_ns, 3100000000LL);
@@ -152,17 +165,20 @@ TEST(Initialization, ZeroHeaderPoseStartsAtCurrentImuTime)
   EXPECT_TRUE(timing.current);
   EXPECT_FALSE(timing.reject);
   EXPECT_EQ(timing.state_stamp_ns, imu.stamp_ns);
-  const Estimate e = manager.initial(Eigen::Vector3d(1.0, 0.0, 0.0),
-                                     timing.state_stamp_ns, Eigen::Vector3d::Zero());
+  const Estimate e = manager.initial(
+      Eigen::Vector3d(1.0, 0.0, 0.0), timing.state_stamp_ns, Eigen::Vector3d::Zero());
   EXPECT_EQ(e.x.stamp_ns, imu.stamp_ns);
   EXPECT_NEAR(e.x.p.x(), 5.0, 1e-12);
 }
 
 TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   ImuSample imu;
   imu.stamp_ns = 2000000000LL;
   imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
@@ -175,13 +191,12 @@ TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
   estimator.processOptical(kistler);
 
   WheelVelocityMeasurement wheel;
-  wheel.stamp_ns = 1999000000LL;  // Closer to the IMU time than the Kistler sample.
+  wheel.stamp_ns = 1999000000LL; // Closer to the IMU time than the Kistler sample.
   wheel.speed_m_s = 13.0;
   wheel.valid = true;
   estimator.processWheel(wheel, true);
 
-  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(),
-                                          Eigen::Matrix3d::Identity(), 0));
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 0));
   ASSERT_TRUE(estimator.initializeIfReady());
   const auto report = estimator.initializationReport();
   EXPECT_EQ(report.seed_source, "kistler");
@@ -204,8 +219,7 @@ void initStationaryEstimator(StateEstimator& estimator)
   seed.xy = Eigen::Vector2d::Zero();
   seed.status_good = true;
   estimator.processOptical(seed);
-  EXPECT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(),
-                                          Eigen::Matrix3d::Identity(), 0));
+  EXPECT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 0));
   EXPECT_TRUE(estimator.initializeIfReady());
 }
 
@@ -221,13 +235,16 @@ LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
   z.backend = "cpu_ndt_omp";
   return z;
 }
-}  // namespace
+} // namespace
 
 TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   initStationaryEstimator(estimator);
   constexpr int64_t kEarlier = 2010000000LL;
   constexpr int64_t kLater = 2020000000LL;
@@ -237,8 +254,8 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   ASSERT_EQ(first.completed.size(), 1u);
   ASSERT_TRUE(first.completed[0].fused);
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
-  const auto before = estimator.status(kLater, std::chrono::steady_clock::now(),
-                                       false, 0, false, false, 0.0, 0.0);
+  const auto before =
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
   ASSERT_EQ(before.sources.at("LIDAR").accepted, 1u);
   ASSERT_EQ(before.sources.at("LIDAR").rejected, 0u);
 
@@ -251,8 +268,8 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   ASSERT_TRUE(inserted.completed[0].fused);
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kEarlier);
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
-  const auto after = estimator.status(kLater, std::chrono::steady_clock::now(),
-                                      false, 0, false, false, 0.0, 0.0);
+  const auto after =
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
   EXPECT_EQ(after.sources.at("LIDAR").accepted, 1u);
   EXPECT_EQ(after.sources.at("LIDAR").rejected, 1u);
   EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kEarlier);
@@ -260,9 +277,12 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
 
 TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   initStationaryEstimator(estimator);
   constexpr int64_t kEarlier = 2010000000LL;
   constexpr int64_t kLater = 2020000000LL;
@@ -283,8 +303,8 @@ TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
   EXPECT_TRUE(std::isfinite(estimator.fusion().lidar_nis));
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
-  const auto after = estimator.status(kLater, std::chrono::steady_clock::now(),
-                                      false, 0, false, false, 0.0, 0.0);
+  const auto after =
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
   EXPECT_EQ(after.sources.at("LIDAR").accepted, 2u);
   EXPECT_EQ(after.sources.at("LIDAR").rejected, 0u);
   EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kLater);
@@ -296,8 +316,7 @@ TEST(Initialization, HistoricalPoseRepropagatesFromBufferedImu)
   ImuSample latest;
   latest.stamp_ns = 3000000000LL;
   manager.setImu(latest);
-  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(),
-                  1500000000LL);
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(), 1500000000LL);
   std::vector<ImuSample> history;
   for (int64_t t = 1000000000LL; t <= 2500000000LL; t += 5000000LL) {
     ImuSample s;
@@ -317,9 +336,12 @@ TEST(Initialization, HistoricalPoseRepropagatesFromBufferedImu)
 
 TEST(Initialization, HistoricalPoseInitializesEstimatorThroughBufferedImuReplay)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   constexpr int64_t kPoseNs = 1500000000LL;
   std::vector<ImuSample> history;
   for (int64_t t = 1000000000LL; t <= 2500000000LL; t += 5000000LL) {
@@ -336,8 +358,8 @@ TEST(Initialization, HistoricalPoseInitializesEstimatorThroughBufferedImuReplay)
   kistler.status_good = true;
   estimator.processOptical(kistler);
 
-  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
-                                          Eigen::Matrix3d::Identity(), kPoseNs));
+  ASSERT_TRUE(estimator.acceptInitialPose(
+      Eigen::Vector3d(10.0, 20.0, 0.0), Eigen::Matrix3d::Identity(), kPoseNs));
   std::string rejection;
   ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
   const auto report = estimator.initializationReport();
@@ -359,9 +381,12 @@ TEST(Initialization, HistoricalPoseInitializesEstimatorThroughBufferedImuReplay)
 
 TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   for (int64_t t = 1000000000LL; t <= 1500000000LL; t += 5000000LL) {
     ImuSample s;
     s.stamp_ns = t;
@@ -380,15 +405,15 @@ TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
   kistler.status_good = true;
   estimator.processOptical(kistler);
 
-  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
-                                          Eigen::Matrix3d::Identity(), 1500000000LL));
+  ASSERT_TRUE(estimator.acceptInitialPose(
+      Eigen::Vector3d(10.0, 20.0, 0.0), Eigen::Matrix3d::Identity(), 1500000000LL));
   std::string rejection;
   EXPECT_FALSE(estimator.initializeIfReady(&rejection));
   EXPECT_EQ(rejection, "INITIALIZATION_IMU_HISTORY_GAP");
   EXPECT_EQ(estimator.initializationReport().rejection, rejection);
   // The rejected pose is dropped, so a later current pose can still initialize.
-  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(1.0, 2.0, 0.0),
-                                          Eigen::Matrix3d::Identity(), 0));
+  ASSERT_TRUE(
+      estimator.acceptInitialPose(Eigen::Vector3d(1.0, 2.0, 0.0), Eigen::Matrix3d::Identity(), 0));
   ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
   EXPECT_EQ(estimator.current().x.stamp_ns, 2500000000LL);
   EXPECT_NEAR(estimator.current().x.p.x(), 1.0, 1e-9);
@@ -396,9 +421,12 @@ TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
 
 TEST(Initialization, ValidatedLegacyWheelCanSeedBeforeKistlerIsAvailable)
 {
-  StateEstimator estimator(ImuInputManager::Config{}, ImuNoise{},
-                           Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
+  StateEstimator estimator(ImuInputManager::Config{},
+                           ImuNoise{},
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Vector3d::Zero(),
+                           Eigen::Matrix3d::Identity());
   for (int64_t t = 1000000000LL; t <= 2000000000LL; t += 5000000LL) {
     ImuSample imu;
     imu.stamp_ns = t;
@@ -414,8 +442,8 @@ TEST(Initialization, ValidatedLegacyWheelCanSeedBeforeKistlerIsAvailable)
   estimator.observeLegacyWheelRaw(wheel.stamp_ns, 2.0, received);
   estimator.processLegacyWheel(wheel, true, received);
 
-  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d(10.0, 20.0, 0.0),
-                                          Eigen::Matrix3d::Identity(), wheel.stamp_ns));
+  ASSERT_TRUE(estimator.acceptInitialPose(
+      Eigen::Vector3d(10.0, 20.0, 0.0), Eigen::Matrix3d::Identity(), wheel.stamp_ns));
   std::string rejection;
   ASSERT_TRUE(estimator.initializeIfReady(&rejection)) << rejection;
   EXPECT_EQ(estimator.initializationReport().seed_source, "wheel");
@@ -428,8 +456,9 @@ TEST(Initialization, BoundedAlignmentOnlyWithinLimit)
   ImuSample latest;
   latest.stamp_ns = 3000000000LL;
   manager.setImu(latest);
-  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Matrix3d::Identity(),
-                  2800000000LL);  // 200 ms older than the IMU, no readable history.
+  manager.setPose(Eigen::Vector3d(1.0, 2.0, 3.0),
+                  Eigen::Matrix3d::Identity(),
+                  2800000000LL); // 200 ms older than the IMU, no readable history.
   const auto aligned = manager.resolveTiming({});
   ASSERT_TRUE(aligned.decided);
   EXPECT_TRUE(aligned.aligned);
@@ -438,8 +467,8 @@ TEST(Initialization, BoundedAlignmentOnlyWithinLimit)
   EXPECT_EQ(aligned.pose_age_ns, 200000000LL);
   const Eigen::Vector3d offset =
       Eigen::Vector3d(2.0, 0.0, 0.0) * (static_cast<double>(aligned.pose_age_ns) * 1e-9);
-  const Estimate e = manager.initial(Eigen::Vector3d::Zero(), aligned.state_stamp_ns,
-                                     Eigen::Vector3d(2.0, 0.0, 0.0), offset);
+  const Estimate e = manager.initial(
+      Eigen::Vector3d::Zero(), aligned.state_stamp_ns, Eigen::Vector3d(2.0, 0.0, 0.0), offset);
   EXPECT_NEAR(e.x.p.x(), 1.4, 1e-9);
 
   manager.setPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 1000000000LL);
@@ -454,8 +483,7 @@ TEST(Initialization, FuturePoseIsRejectedNotRetimed)
   ImuSample latest;
   latest.stamp_ns = 3000000000LL;
   manager.setImu(latest);
-  manager.setPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(),
-                  3100000000LL);
+  manager.setPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 3100000000LL);
   const auto timing = manager.resolveTiming({});
   ASSERT_TRUE(timing.decided);
   EXPECT_TRUE(timing.reject);
@@ -552,8 +580,9 @@ TEST(StateMachine, ActivationWaitsForVelocityAndAcceptsWheelFallback)
   }
   // Wheel takes over the missing Kistler vx.
   machine.record("WHEEL_VX", true, now, "ACCEPT");
-  for (int i = 0; i < 3; ++i)
+  for (int i = 0; i < 3; ++i) {
     EXPECT_TRUE(machine.activation(input, steady).allowed);
+  }
   // Disabling the wheel removes the only velocity source again.
   input.use_wheel = false;
   EXPECT_FALSE(machine.activation(input, steady).allowed);
@@ -572,7 +601,7 @@ TEST(StateMachine, PausedSimClockKeepsHeaderFreshAndResumesOnAdvance)
   input.have_imu = true;
   input.imu_values_finite = true;
   input.selected_imu_ns = input.now_ns;
-  input.selected_imu_receive = t0 - std::chrono::seconds(1);  // Wall receive is stale.
+  input.selected_imu_receive = t0 - std::chrono::seconds(1); // Wall receive is stale.
   input.filter_valid = true;
   input.simulation_clock_paused = true;
   machine.record("WHEEL_VX", true, input.now_ns, "ACCEPT");
@@ -667,6 +696,7 @@ TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
   EXPECT_EQ(manager.lastWheelStamp(), 0LL);
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 200000000LL, true, true).events.empty());
 }
+
 TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
 {
   VelocityInputManager manager;
@@ -686,6 +716,7 @@ TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
   EXPECT_TRUE(fallback.wheel_suppressed_by_kistler);
   EXPECT_TRUE(fallback.events.empty());
 }
+
 TEST(Measurements, IndependentJacobians)
 {
   EskfState x;
@@ -724,6 +755,7 @@ TEST(Measurements, IndependentJacobians)
   w.valid = true;
   EXPECT_TRUE(wheel.valid(x, Eigen::Vector3d::Zero(), w));
 }
+
 TEST(Replay, DelayedAndDuplicate)
 {
   Estimate e;
@@ -782,8 +814,12 @@ TEST(Replay, NdtOutlierIsRejectedAndNormalMatchCanRecover)
   ImuSample held;
   held.stamp_ns = estimate.x.stamp_ns;
   held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
-                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
   for (int i = 1; i <= 10; ++i) {
     ImuSample imu = held;
@@ -815,8 +851,12 @@ TEST(Replay, ObservationTraceSeparatesHeaderUpdateFromFrontierReplay)
   ImuSample held;
   held.stamp_ns = estimate.x.stamp_ns;
   held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
-                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
   for (int i = 1; i <= 4; ++i) {
     ImuSample imu = held;
@@ -849,8 +889,9 @@ TEST(Replay, ObservationTraceSeparatesHeaderUpdateFromFrontierReplay)
   // This is deliberately a different quantity: it includes the repropagated
   // suffix after the historical observation's exact Header-time update.
   EXPECT_GT((frontier_after.x.v - frontier_before.x.v).norm(), 1e-6);
-  EXPECT_GT((frontier_after.x.v - frontier_before.x.v -
-             (trace.after.x.v - trace.before.x.v)).norm(), 1e-8);
+  EXPECT_GT(
+      (frontier_after.x.v - frontier_before.x.v - (trace.after.x.v - trace.before.x.v)).norm(),
+      1e-8);
 }
 
 TEST(Replay, ExactTimestampQueryReturnsFinalSameHeaderPosterior)
@@ -861,8 +902,12 @@ TEST(Replay, ExactTimestampQueryReturnsFinalSameHeaderPosterior)
   ImuSample held;
   held.stamp_ns = estimate.x.stamp_ns;
   held.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  DelayedReplay replay(estimate, held, ImuNoise{}, Eigen::Vector3d::Zero(),
-                       Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+  DelayedReplay replay(estimate,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
 
   constexpr int64_t stamp = 1010000000LL;
@@ -930,8 +975,7 @@ TEST(OutputPredictor, DelayedCorrectionUsesFinalAlignedPosteriorOnSO3)
   EXPECT_GT(delayed.x.p.x(), early.x.p.x());
   EXPECT_LT(delayed.x.p.x(), final_posterior.x.p.x());
   EXPECT_GT(delayed.x.v.x(), early.x.v.x());
-  EXPECT_LT((delayed.x.R.transpose() * delayed.x.R - Eigen::Matrix3d::Identity()).norm(),
-            1e-12);
+  EXPECT_LT((delayed.x.R.transpose() * delayed.x.R - Eigen::Matrix3d::Identity()).norm(), 1e-12);
   EXPECT_NEAR(delayed.x.stamp_ns, stamp, 0);
   EXPECT_EQ(delayed_imu.stamp_ns, initial.x.stamp_ns);
 }
@@ -979,8 +1023,7 @@ TEST(OutputPredictor, CoupledCriticalFeedbackConvergesPositionVelocityAndSO3)
   imu.stamp_ns = initial.x.stamp_ns;
   imu.omega.z() = 0.2;
   imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  OutputPredictor predictor(ImuNoise{}, 0.05,
-      OutputPredictor::FeedbackMode::CoupledCritical);
+  OutputPredictor predictor(ImuNoise{}, 0.05, OutputPredictor::FeedbackMode::CoupledCritical);
   predictor.reset(initial, imu);
 
   Estimate posterior = initial;
@@ -1007,8 +1050,7 @@ TEST(OutputPredictor, CoupledCriticalFeedbackConvergesPositionVelocityAndSO3)
   EXPECT_LT(std::abs(settled.x.p.x() - posterior.x.p.x()), 1e-5);
   EXPECT_LT(std::abs(settled.x.v.x() - posterior.x.v.x()), 1e-4);
   EXPECT_LT(so3Log(settled.x.R.transpose() * posterior.x.R).norm(), 1e-4);
-  EXPECT_LT((settled.x.R.transpose() * settled.x.R - Eigen::Matrix3d::Identity()).norm(),
-            1e-12);
+  EXPECT_LT((settled.x.R.transpose() * settled.x.R - Eigen::Matrix3d::Identity()).norm(), 1e-12);
 }
 
 TEST(Replay, HistoricalQueryDoesNotCommit)
@@ -1019,8 +1061,12 @@ TEST(Replay, HistoricalQueryDoesNotCommit)
   ImuSample held;
   held.stamp_ns = e.x.stamp_ns;
   held.force = Eigen::Vector3d(0, 0, 9.80665);
-  DelayedReplay replay(e, held, ImuNoise{}, Eigen::Vector3d::Zero(),
-                       Eigen::Vector3d(1, 0, 0), Eigen::Vector3d::Zero(),
+  DelayedReplay replay(e,
+                       held,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d(1, 0, 0),
+                       Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
   for (int i = 1; i <= 3; ++i) {
     ImuSample imu = held;
@@ -1067,6 +1113,7 @@ TEST(Replay, ResetStartsNewEventIdentityEpoch)
   EXPECT_TRUE(replay.ingest({next.stamp_ns, 7, next}).accepted);
   EXPECT_NEAR(replay.current().x.p.x(), 20.0, 1e-9);
 }
+
 TEST(Replay, LongImuGapIsDeferredWithoutCommittingPartialState)
 {
   Estimate e;
@@ -1126,6 +1173,7 @@ TEST(Replay, ShortHeldImuGapIsSubdividedAndKeepsSensorTime)
   EXPECT_NEAR(replay.current().x.v.norm(), 0.0, 1e-12);
   EXPECT_TRUE(validCovariance(replay.current().P));
 }
+
 TEST(Replay, MeasurementsInsertedIntoDenseImuHistory)
 {
   Estimate estimate;
@@ -1159,6 +1207,7 @@ TEST(Replay, MeasurementsInsertedIntoDenseImuHistory)
   EXPECT_TRUE(result.accepted) << result.reason;
   EXPECT_EQ(replay.current().x.stamp_ns, 1490000000LL);
 }
+
 TEST(Update, JosephAndResetPreservePositiveCovariance)
 {
   Estimate e;
@@ -1179,6 +1228,7 @@ TEST(Update, JosephAndResetPreservePositiveCovariance)
   d[8] = 0.02;
   EXPECT_NEAR(resetJacobian(d)(6, 7), 0.01, 1e-5);
 }
+
 TEST(Update, ResearchKistlerGainMaskUsesSameJosephGain)
 {
   Estimate baseline;
@@ -1188,13 +1238,16 @@ TEST(Update, ResearchKistlerGainMaskUsesSameJosephGain)
   o.source = "KISTLER";
   o.residual = Eigen::Vector2d(0.4, -0.2);
   o.H = Eigen::MatrixXd::Zero(2, 15);
-  o.H(0, 3) = 1.0; o.H(1, 4) = 1.0;
-  o.H(0, 6) = 0.3; o.H(1, 7) = -0.2;
-  o.H(0, 11) = 0.1; o.H(1, 9) = -0.15;
+  o.H(0, 3) = 1.0;
+  o.H(1, 4) = 1.0;
+  o.H(0, 6) = 0.3;
+  o.H(1, 7) = -0.2;
+  o.H(0, 11) = 0.1;
+  o.H(1, 9) = -0.15;
   o.R = Eigen::Matrix2d::Identity() * 0.26;
   const auto k0 = josephUpdate(baseline, o);
-  const uint16_t mask = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8) |
-                                               (1u << 9) | (1u << 10) | (1u << 11));
+  const uint16_t mask = static_cast<uint16_t>((1u << 6) | (1u << 7) | (1u << 8) | (1u << 9) |
+                                              (1u << 10) | (1u << 11));
   const auto k3 = josephUpdate(masked, o, mask);
   ASSERT_TRUE(k0.accepted) << k0.reason;
   ASSERT_TRUE(k3.accepted) << k3.reason;
@@ -1209,6 +1262,7 @@ TEST(Update, ResearchKistlerGainMaskUsesSameJosephGain)
   EXPECT_TRUE(validCovariance(masked.P));
   EXPECT_TRUE(validCovariance(baseline.P));
 }
+
 TEST(Modes, AutoIsRoadSegmentAndHealth)
 {
   SensorModeManager m;
@@ -1220,6 +1274,7 @@ TEST(Modes, AutoIsRoadSegmentAndHealth)
   EXPECT_TRUE(m.gnssEnabled(4, 1000, true));
   EXPECT_FALSE(m.gnssEnabled(4, 1000, false));
 }
+
 TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
 {
   StateMachine h;
@@ -1234,19 +1289,18 @@ TEST(Health, InitializedWithoutPositionStaysInitializedUntilFirstFix)
   EXPECT_EQ(h.state(2500000001LL, true), TrackingState::DEGRADED);
   EXPECT_EQ(h.state(5000000000LL, true), TrackingState::LOST);
 }
+
 TEST(Health, FirstPositionTimeoutStartsOnlyAfterActivation)
 {
   StateMachine h;
   EXPECT_EQ(h.state(5000000000LL, true, true, false, false, 9000000000LL),
             TrackingState::INITIALIZED);
-  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 1500000000LL),
-            TrackingState::DEGRADED);
-  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 3000000000LL),
-            TrackingState::LOST);
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 1500000000LL), TrackingState::DEGRADED);
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 3000000000LL), TrackingState::LOST);
   h.record("LIDAR", true, 4900000000LL, "LIDAR:ACCEPT");
-  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 4000000000LL),
-            TrackingState::TRACKING);
+  EXPECT_EQ(h.state(5000000000LL, true, true, false, true, 4000000000LL), TrackingState::TRACKING);
 }
+
 TEST(Health, SmallFutureHeaderLeadDoesNotFlipFreshPositionToDegraded)
 {
   StateMachine h;
@@ -1254,6 +1308,7 @@ TEST(Health, SmallFutureHeaderLeadDoesNotFlipFreshPositionToDegraded)
   EXPECT_EQ(h.state(5000000000LL, true, true, false), TrackingState::TRACKING);
   EXPECT_EQ(h.state(4980000000LL, true, true, false), TrackingState::DEGRADED);
 }
+
 TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
 {
   StateMachine h;
@@ -1263,8 +1318,9 @@ TEST(Health, ReceiveWatchdogIsIndependentOfFilterEventHealth)
   const auto receive = h.receiveSnapshot();
   ASSERT_EQ(receive.at("LIDAR").received, 1u);
   EXPECT_EQ(receive.at("LIDAR").last_receive, before);
-  EXPECT_TRUE(h.sources().empty());  // Receipt does not imply valid or fused data.
+  EXPECT_TRUE(h.sources().empty()); // Receipt does not imply valid or fused data.
 }
+
 TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
 {
   StateMachine h;

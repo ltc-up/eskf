@@ -13,7 +13,8 @@
 
 namespace eskf_localizer {
 
-struct DiagnosticsInput {
+struct DiagnosticsInput
+{
   bool summary_ready = false;
   StateMachine::StatusSnapshot health;
   builtin_interfaces::msg::Time stamp;
@@ -39,7 +40,8 @@ struct DiagnosticsInput {
 };
 
 /** ROS reporting only. Decisions arrive as an immutable StateMachine snapshot. */
-class Diagnostics {
+class Diagnostics
+{
 public:
   Diagnostics(rclcpp::Logger logger,
               rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub,

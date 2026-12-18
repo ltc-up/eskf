@@ -101,18 +101,20 @@ private:
   /** @brief Fulfil a persistent activation request as soon as health allows. */
   bool tryActivate();
   bool addEvent(const SensorEvent& event, const std::string& source);
-  bool addEvent(const SensorEvent& event, const std::string& source,
-                const SensorEvent& shadow_event);
+  bool
+  addEvent(const SensorEvent& event, const std::string& source, const SensorEvent& shadow_event);
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
   void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
   void publishComparisonCandidates(const ImuSample& committed_imu, bool reset_epoch);
   void publishVelocityReports(const StateEstimator::VelocityReports& reports);
-  void compareShadowState(const std::string& source, uint64_t event_id = 0,
-                          bool accepted = true, const std::string& reason = "");
+  void compareShadowState(const std::string& source,
+                          uint64_t event_id = 0,
+                          bool accepted = true,
+                          const std::string& reason = "");
   void compareShadowSubmissions(const std::string& source,
-      const std::vector<StateEstimator::Submission>& primary,
-      const std::vector<StateEstimator::Submission>& shadow);
+                                const std::vector<StateEstimator::Submission>& primary,
+                                const std::vector<StateEstimator::Submission>& shadow);
   bool resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& message,
                    bool stationary_confirmed,
                    std::string& reason);
@@ -120,14 +122,13 @@ private:
 
   // Reporting: health state separates filter state from source availability.
   TrackingState trackingState(int64_t now_ns) const;
-  int64_t activeElapsedNs(int64_t now_ns,
-      std::chrono::steady_clock::time_point steady_now) const;
-  bool updateSimulationClockState(
-      int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
+  int64_t activeElapsedNs(int64_t now_ns, std::chrono::steady_clock::time_point steady_now) const;
+  bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void publishStatus();
 
   // Callback synchronization and event identity.
   std::mutex mutex_;
+
   struct QueuedInput
   {
     std::function<void()> process;
@@ -135,6 +136,7 @@ private:
     std::chrono::steady_clock::time_point received;
     uint64_t epoch = 0;
   };
+
   std::mutex imu_queue_mutex_;
   std::deque<QueuedInput> imu_queue_;
   std::atomic_uint64_t input_epoch_{0};

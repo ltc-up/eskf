@@ -27,10 +27,9 @@ void VelocityAdapter::setStatus(int64_t stamp_ns, int status)
 
 bool VelocityAdapter::opticalUsableAt(int64_t stamp_ns) const
 {
-  return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 &&
-      last_valid_optical_stamp_ns_ > 0 &&
-      std::abs(stamp_ns - status_stamp_ns_) <= kKistlerStatusFreshnessNs &&
-      std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= kKistlerMeasurementFreshnessNs;
+  return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 && last_valid_optical_stamp_ns_ > 0 &&
+         std::abs(stamp_ns - status_stamp_ns_) <= kKistlerStatusFreshnessNs &&
+         std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= kKistlerMeasurementFreshnessNs;
 }
 
 /**

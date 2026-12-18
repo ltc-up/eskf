@@ -12,6 +12,7 @@
 
 namespace eskf_localizer {
 const char* trackingStateName(TrackingState state);
+
 /** @brief Per-source event counts, last accepted Header time and latest reason. */
 struct SourceHealth
 {
@@ -34,7 +35,8 @@ struct ReceiveHealth
 class StateMachine
 {
 public:
-  struct ActivationInputs {
+  struct ActivationInputs
+  {
     TrackingState state = TrackingState::UNINITIALIZED;
     int64_t now_ns = 0;
     bool initialized = false;
@@ -47,7 +49,9 @@ public:
     bool use_wheel = true;
     bool filter_valid = false;
   };
-  struct ActivationDecision {
+
+  struct ActivationDecision
+  {
     bool allowed = false;
     bool imu_fresh = false;
     bool velocity_fresh = false;
@@ -55,28 +59,37 @@ public:
     TrackingState state = TrackingState::UNINITIALIZED;
     bool simulation_clock_paused = false;
   };
+
   /** @brief Single decision used by the trigger service for publication activation. */
   ActivationDecision activation(const ActivationInputs& input,
                                 std::chrono::steady_clock::time_point steady_now) const;
   /** @brief Detect a deliberately paused simulated clock without modifying sensor time. */
-  bool observeClock(int64_t now_ns, bool use_sim_time,
-                    std::chrono::steady_clock::time_point steady_now);
+  bool
+  observeClock(int64_t now_ns, bool use_sim_time, std::chrono::steady_clock::time_point steady_now);
   /** @brief Record one accepted/rejected event and its Header-time reason. */
   void
   record(const std::string& source, bool accepted, int64_t stamp_ns, const std::string& reason);
   /** @brief Re-apply a delayed-replay decision change without double counting. */
-  void revise(const std::string& source, bool was_accepted, bool accepted,
-              int64_t stamp_ns, const std::string& reason);
+  void revise(const std::string& source,
+              bool was_accepted,
+              bool accepted,
+              int64_t stamp_ns,
+              const std::string& reason);
   /** @brief Record transport reception without taking the filter-state mutex. */
   void recordReceived(const std::string& source, std::chrono::steady_clock::time_point received);
   void expectSource(const std::string& source);
   std::map<std::string, ReceiveHealth> receiveSnapshot() const;
   bool hasAcceptedPosition(bool use_lidar_pose, bool use_gnss) const;
   /** @brief Classify state from initialization and age of accepted observations. */
-  TrackingState state(int64_t now_ns, bool initialized,
-                      bool use_lidar_pose = true, bool use_gnss = false,
-                      bool active = false, int64_t active_elapsed_ns = 0) const;
-  struct TrackingInputs {
+  TrackingState state(int64_t now_ns,
+                      bool initialized,
+                      bool use_lidar_pose = true,
+                      bool use_gnss = false,
+                      bool active = false,
+                      int64_t active_elapsed_ns = 0) const;
+
+  struct TrackingInputs
+  {
     int64_t now_ns = 0;
     bool initialized = false;
     bool use_lidar_pose = true;
@@ -86,9 +99,13 @@ public:
     int64_t committed_imu_ns = 0;
     bool both_imu_unavailable = false;
   };
-  /** @brief Combine accepted position and committed IMU health; velocity stays an admission input. */
+
+  /** @brief Combine accepted position and committed IMU health; velocity stays an admission input.
+   */
   TrackingState trackingState(const TrackingInputs& input) const;
-  struct StatusInputs {
+
+  struct StatusInputs
+  {
     TrackingInputs tracking;
     std::chrono::steady_clock::time_point steady_now{};
     bool simulation_clock_paused = false;
@@ -107,7 +124,9 @@ public:
     int64_t fused_vy_ns = 0;
     int vectornav_calibration_pairs = 0;
   };
-  struct StatusSnapshot {
+
+  struct StatusSnapshot
+  {
     std::chrono::steady_clock::time_point steady_now{};
     TrackingState state = TrackingState::UNINITIALIZED;
     bool initialized = false;
@@ -137,6 +156,7 @@ public:
     uint8_t overall_level = 1;
     uint8_t sensor_level = 1;
   };
+
   /** Consistent decision snapshot shared by ROS diagnostics and terminal output. */
   StatusSnapshot status(const StatusInputs& input) const;
   /** @brief Clear freshness after a filter reset while preserving lifetime counters. */

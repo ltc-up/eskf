@@ -10,8 +10,14 @@ namespace eskf_localizer {
 class OutputPredictor
 {
 public:
-  enum class FeedbackMode { IndependentFirstOrder, CoupledCritical };
-  struct TrackingError {
+  enum class FeedbackMode
+  {
+    IndependentFirstOrder,
+    CoupledCritical
+  };
+
+  struct TrackingError
+  {
     double position_m = 0.0;
     double velocity_m_s = 0.0;
     double attitude_rad = 0.0;
@@ -19,25 +25,41 @@ public:
     double correction_attitude_rad = 0.0;
   };
 
-  explicit OutputPredictor(const ImuNoise& noise, double feedback_tau_s = 0.20,
+  explicit OutputPredictor(const ImuNoise& noise,
+                           double feedback_tau_s = 0.20,
                            FeedbackMode mode = FeedbackMode::IndependentFirstOrder)
-      : noise_(noise), feedback_tau_s_(feedback_tau_s), feedback_mode_(mode) {}
+      : noise_(noise), feedback_tau_s_(feedback_tau_s), feedback_mode_(mode)
+  {
+  }
+
   void reset(const Estimate& posterior, const ImuSample& imu);
   bool advance(const ImuSample& imu, const Estimate& aligned_posterior);
   bool at(int64_t stamp_ns, Estimate& output, ImuSample& held) const;
   /** Recompute one aligned output interval using a final same-Header posterior. */
-  bool correctedAt(int64_t stamp_ns, const Estimate& aligned_posterior,
-                   Estimate& output, ImuSample& held);
-  bool ready() const { return !history_.empty(); }
-  TrackingError error() const { return error_; }
+  bool correctedAt(int64_t stamp_ns,
+                   const Estimate& aligned_posterior,
+                   Estimate& output,
+                   ImuSample& held);
+
+  bool ready() const
+  {
+    return !history_.empty();
+  }
+
+  TrackingError error() const
+  {
+    return error_;
+  }
 
 private:
-  struct Snapshot {
+  struct Snapshot
+  {
     Estimate estimate;
     ImuSample held;
     Eigen::Vector3d attitude_error = Eigen::Vector3d::Zero();
     Eigen::Vector3d attitude_error_rate = Eigen::Vector3d::Zero();
   };
+
   ImuNoise noise_;
   double feedback_tau_s_;
   FeedbackMode feedback_mode_;

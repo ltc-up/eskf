@@ -17,15 +17,17 @@ double horizontalYaw(const Eigen::Matrix3d& R)
   return std::atan2(R(1, 0), R(0, 0));
 }
 
-double wrapRad(double a) { return std::atan2(std::sin(a), std::cos(a)); }
+double wrapRad(double a)
+{
+  return std::atan2(std::sin(a), std::cos(a));
+}
 
 double directionalDistance(const Eigen::VectorXd& residual,
                            const std::vector<double>& bound_diagonal)
 {
   double squared = 0.;
   for (Eigen::Index i = 0; i < residual.size(); ++i) {
-    squared += residual[i] * residual[i] /
-               bound_diagonal[static_cast<size_t>(i)];
+    squared += residual[i] * residual[i] / bound_diagonal[static_cast<size_t>(i)];
   }
   return std::sqrt(squared);
 }
@@ -46,8 +48,7 @@ bool advanceWithHeld(Estimate& estimate,
   }
   const double held_age = (target_ns - held.stamp_ns) * 1e-9;
   const double max_step = noise.max_interval_s;
-  if (!(max_step > 0.0) || !std::isfinite(max_step) ||
-      held_age > 2.0 * max_step) {
+  if (!(max_step > 0.0) || !std::isfinite(max_step) || held_age > 2.0 * max_step) {
     reason = "IMU_INTERVAL";
     return false;
   }
@@ -80,8 +81,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& gnss_in_imu,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
-    : base_{e, held, {}}, noise_(noise),
-      lidar_(imu_in_base), gnss_(gnss_in_imu),
+    : base_{e, held, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
       optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
 {
 }
@@ -109,12 +109,16 @@ int DelayedReplay::priority(const EventData& d) const
  * @param reason Propagation, physical-gate or observation result.
  * @return False for a late event or failed propagation; gated observations still advance time.
  */
-bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
+bool DelayedReplay::step(Snapshot& s,
+                         const SensorEvent& e,
+                         std::string& reason,
                          UpdateResult* update,
                          ObservationUpdateTrace* update_trace) const
 {
   reason.clear();
-  if (update_trace) update_trace->held_imu_stamp_ns = s.held.stamp_ns;
+  if (update_trace) {
+    update_trace->held_imu_stamp_ns = s.held.stamp_ns;
+  }
   if (e.stamp_ns < s.estimate.x.stamp_ns) {
     reason = "LATE";
     return false;
@@ -132,16 +136,19 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       // Production policy ignores all virtual/robust research event controls.
       const auto before = s.estimate;
       auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
-      if (update) *update = r;
+      if (update) {
+        *update = r;
+      }
       if (update_trace) {
-        update_trace->available = true; update_trace->before = before;
+        update_trace->available = true;
+        update_trace->before = before;
         update_trace->after = s.estimate;
         update_trace->observation = lidar_.linearize(before.x, *p);
         update_trace->observation.R = r.measurement_covariance;
         if (r.reliable_projection.rows() > 0) {
           const auto A = r.reliable_projection;
-          update_trace->observation.residual = A*update_trace->observation.residual.eval();
-          update_trace->observation.H = A*update_trace->observation.H.eval();
+          update_trace->observation.residual = A * update_trace->observation.residual.eval();
+          update_trace->observation.H = A * update_trace->observation.H.eval();
         }
       }
       reason = "LIDAR:" + r.reason;
@@ -152,21 +159,27 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     if (!lidar_.physicalGate(s.estimate.x, *p)) {
       if (update) {
         UpdateResult raw;
-        raw.reason="PHYSICAL_GATE"; raw.quality="UNASSESSED_LEGACY";
-        raw.quality_reason="LEGACY_FIXED"; raw.fusion_state="LEGACY";
-        raw.raw_innovation=raw.innovation=o.residual;
-        raw.base_measurement_covariance=raw.measurement_covariance=o.R;
-        raw.gate_measurement_covariance=o.R; raw.nis_limit=o.nis_limit;
-        raw.projected_state_covariance=o.H*s.estimate.P*o.H.transpose();
-        raw.innovation_covariance=raw.projected_state_covariance+o.R;
+        raw.reason = "PHYSICAL_GATE";
+        raw.quality = "UNASSESSED_LEGACY";
+        raw.quality_reason = "LEGACY_FIXED";
+        raw.fusion_state = "LEGACY";
+        raw.raw_innovation = raw.innovation = o.residual;
+        raw.base_measurement_covariance = raw.measurement_covariance = o.R;
+        raw.gate_measurement_covariance = o.R;
+        raw.nis_limit = o.nis_limit;
+        raw.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
+        raw.innovation_covariance = raw.projected_state_covariance + o.R;
         if (o.capture_update_matrices) {
-          raw.prior_state_covariance=s.estimate.P; raw.observation_jacobian=o.H;
+          raw.prior_state_covariance = s.estimate.P;
+          raw.observation_jacobian = o.H;
         }
-        raw.nis=raw.raw_nis=o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
-        raw.reliable_projection=Eigen::Matrix<double,6,6>::Identity();
-        raw.observation_dimension=6;
-        if(p->input_covariance) raw.input_measurement_covariance=*p->input_covariance;
-        *update=std::move(raw);
+        raw.nis = raw.raw_nis = o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
+        raw.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
+        raw.observation_dimension = 6;
+        if (p->input_covariance) {
+          raw.input_measurement_covariance = *p->input_covariance;
+        }
+        *update = std::move(raw);
       }
       reason = "LIDAR_PHYSICAL_GATE";
       return true;
@@ -245,8 +258,9 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
   if (e.robust_mode != SensorEvent::RobustMode::None) {
     raw = o.residual;
     if (e.robust_bound_diagonal.size() != static_cast<size_t>(o.residual.size()) ||
-        !std::all_of(e.robust_bound_diagonal.begin(), e.robust_bound_diagonal.end(),
-                     [](double x) { return std::isfinite(x) && x > 0.; })) {
+        !std::all_of(e.robust_bound_diagonal.begin(), e.robust_bound_diagonal.end(), [](double x) {
+          return std::isfinite(x) && x > 0.;
+        })) {
       reason = "INVALID_ROBUST_BOUNDS";
       return true;
     }
@@ -260,14 +274,20 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
                                      e.robust_bound_diagonal.begin() + 3);
       const double d_pos = directionalDistance(body_position, pos_bounds);
       const double d_rot = directionalDistance(
-          o.residual.tail<3>(), std::vector<double>(e.robust_bound_diagonal.begin() + 3,
-                                                    e.robust_bound_diagonal.end()));
+          o.residual.tail<3>(),
+          std::vector<double>(e.robust_bound_diagonal.begin() + 3, e.robust_bound_diagonal.end()));
       robust_distance = std::max(d_pos, d_rot);
-      if (d_pos > 1.) o.residual.head<3>() = s.estimate.x.R * (body_position / d_pos);
-      if (d_rot > 1.) o.residual.tail<3>() /= d_rot;
+      if (d_pos > 1.) {
+        o.residual.head<3>() = s.estimate.x.R * (body_position / d_pos);
+      }
+      if (d_rot > 1.) {
+        o.residual.tail<3>() /= d_rot;
+      }
     } else {
       robust_distance = directionalDistance(o.residual, e.robust_bound_diagonal);
-      if (robust_distance > 1.) o.residual /= robust_distance;
+      if (robust_distance > 1.) {
+        o.residual /= robust_distance;
+      }
     }
   }
   if (e.robust_mode == SensorEvent::RobustMode::RawGateConservative) {
@@ -286,14 +306,18 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
       raw_result.robust_distance = robust_distance;
       raw_result.gate_measurement_covariance = gate_R;
       raw_result.measurement_covariance = o.R;
-      if (update) *update = raw_result;
+      if (update) {
+        *update = raw_result;
+      }
       reason = o.source + ":" + raw_result.reason;
       return true;
     }
     // Reduced residual with unchanged R would contract P as if the full
     // physical innovation had been trusted. Inflate R when clipping occurs.
-    if (robust_distance > 1.) o.R *= robust_distance * robust_distance;
-    o.nis_limit = 0.;  // the original innovation already passed its NIS gate
+    if (robust_distance > 1.) {
+      o.R *= robust_distance * robust_distance;
+    }
+    o.nis_limit = 0.; // the original innovation already passed its NIS gate
   } else if (e.robust_mode == SensorEvent::RobustMode::FarReference) {
     // Reference-style clipping still uses the existing ESKF update gate, but
     // retain raw NIS for a direct comparison with the controlled candidate.
@@ -304,8 +328,7 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
   const Estimate update_before = s.estimate;
-  const uint16_t research_gain_rows = o.source == "KISTLER"
-      ? research_kistler_gain_zero_rows_ : 0;
+  const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
   if (update_trace) {
     update_trace->available = true;
@@ -320,13 +343,20 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
     r.gate_measurement_covariance = gate_R;
   }
   if (o.source == "LIDAR") {
-    const auto& z=std::get<LidarPoseMeasurement>(e.data);
-    r.quality="UNASSESSED_LEGACY"; r.quality_reason="LEGACY_FIXED"; r.fusion_state="LEGACY";
-    r.observation_dimension=6; r.base_measurement_covariance=lidar_.linearize(update_before.x,z).R;
-    r.reliable_projection=Eigen::Matrix<double,6,6>::Identity();
-    if (z.input_covariance) r.input_measurement_covariance=*z.input_covariance;
+    const auto& z = std::get<LidarPoseMeasurement>(e.data);
+    r.quality = "UNASSESSED_LEGACY";
+    r.quality_reason = "LEGACY_FIXED";
+    r.fusion_state = "LEGACY";
+    r.observation_dimension = 6;
+    r.base_measurement_covariance = lidar_.linearize(update_before.x, z).R;
+    r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
+    if (z.input_covariance) {
+      r.input_measurement_covariance = *z.input_covariance;
+    }
     if (e.robust_mode == SensorEvent::RobustMode::None) {
-      r.raw_innovation=o.residual; r.raw_nis=r.nis; r.gate_measurement_covariance=o.R;
+      r.raw_innovation = o.residual;
+      r.raw_nis = r.nis;
+      r.gate_measurement_covariance = o.R;
     }
   }
   if (update) {
@@ -341,13 +371,16 @@ bool DelayedReplay::step(Snapshot& s, const SensorEvent& e, std::string& reason,
  * @param e Event stamped by sensor time, never callback arrival time.
  * @return Result code; deferred IMU gaps restore the prior snapshots.
  */
-ReplayResult DelayedReplay::ingest(const SensorEvent& e,
-                                   ObservationUpdateTrace* update_trace)
+ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace* update_trace)
 {
-  if (update_trace) *update_trace = ObservationUpdateTrace{};
-  if (const auto* z=std::get_if<LidarPoseMeasurement>(&e.data)) {
+  if (update_trace) {
+    *update_trace = ObservationUpdateTrace{};
+  }
+  if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {
     if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed &&
-        z->stamp_ns != e.stamp_ns) return {false,"LIDAR_HEADER_MISMATCH",0,{}};
+        z->stamp_ns != e.stamp_ns) {
+      return {false, "LIDAR_HEADER_MISMATCH", 0, {}};
+    }
   }
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
     return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
@@ -393,33 +426,38 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
   const size_t start = std::min(index, snapshots_.size());
   // Preserve the affected suffix so an IMU gap cannot leave partial replay state committed.
   const std::deque<Snapshot> displaced(snapshots_.begin() + start, snapshots_.end());
-  const std::deque<ReplayDecision> displaced_decisions(
-      decisions_.begin() + start, decisions_.end());
+  const std::deque<ReplayDecision> displaced_decisions(decisions_.begin() + start,
+                                                       decisions_.end());
   while (snapshots_.size() > start) {
     snapshots_.pop_back();
   }
-  while (decisions_.size() > start) decisions_.pop_back();
+  while (decisions_.size() > start) {
+    decisions_.pop_back();
+  }
   Snapshot s = start == 0 ? base_ : snapshots_.back();
   std::string reason;
   std::string inserted_reason;
   size_t replayed = 0;
   UpdateResult inserted_update;
   bool blocked = false;
-  const auto decision_of = [](const SensorEvent& ev, const std::string& why,
+  const auto decision_of = [](const SensorEvent& ev,
+                              const std::string& why,
                               const UpdateResult& u) {
-    ReplayDecision decision{ev.id, ev.stamp_ns, why, u.accepted, u.nis,
-                            Eigen::Vector3d::Constant(
-                                std::numeric_limits<double>::quiet_NaN())};
+    ReplayDecision decision{ev.id,
+                            ev.stamp_ns,
+                            why,
+                            u.accepted,
+                            u.nis,
+                            Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN())};
     if (u.measurement_covariance.rows() == 6 && u.measurement_covariance.cols() == 6) {
-      decision.covariance_diagonal << u.measurement_covariance(0,0),
-          u.measurement_covariance(1,1), u.measurement_covariance(5,5);
+      decision.covariance_diagonal << u.measurement_covariance(0, 0),
+          u.measurement_covariance(1, 1), u.measurement_covariance(5, 5);
     }
     return decision;
   };
   for (size_t i = start; i < events_.size(); ++i) {
     UpdateResult step_update;
-    if (!step(s, events_[i], reason, &step_update,
-              i == index ? update_trace : nullptr)) {
+    if (!step(s, events_[i], reason, &step_update, i == index ? update_trace : nullptr)) {
       blocked = true;
       break;
     }
@@ -427,8 +465,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
       inserted_reason = reason;
       inserted_update = std::move(step_update);
     }
-    decisions_.push_back(decision_of(events_[i], reason,
-        i == index ? inserted_update : step_update));
+    decisions_.push_back(
+        decision_of(events_[i], reason, i == index ? inserted_update : step_update));
     snapshots_.push_back(s);
     ++replayed;
   }
@@ -437,12 +475,16 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
     while (snapshots_.size() > start) {
       snapshots_.pop_back();
     }
-    while (decisions_.size() > start) decisions_.pop_back();
+    while (decisions_.size() > start) {
+      decisions_.pop_back();
+    }
     snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
     decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
     // The inserted event did not commit. Do not expose its temporary update as
     // an observation correction when a later replay step forced transaction rollback.
-    if (update_trace) *update_trace = ObservationUpdateTrace{};
+    if (update_trace) {
+      *update_trace = ObservationUpdateTrace{};
+    }
     return {false, reason == "IMU_INTERVAL" ? "DEFERRED_IMU_GAP" : reason, replayed, {}};
   }
   // A successful replay commits the inserted event exactly once, then moves
@@ -470,13 +512,16 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e,
           inserted_reason.empty() ? (index + 1 == events_.size() ? "IN_ORDER" : "REPROPAGATED")
                                   : inserted_reason,
           replayed,
-          std::move(inserted_update), std::move(revised_decisions)};
+          std::move(inserted_update),
+          std::move(revised_decisions)};
 }
 
 std::optional<ReplayDecision> DelayedReplay::finalDecision(uint64_t event_id) const
 {
   for (const auto& decision : decisions_) {
-    if (decision.id == event_id) return decision;
+    if (decision.id == event_id) {
+      return decision;
+    }
   }
   return std::nullopt;
 }
@@ -533,15 +578,22 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
   return false;
 }
 
-bool DelayedReplay::atAfterEvents(int64_t t, Estimate& out,
-                                  ImuSample* held_out) const
+bool DelayedReplay::atAfterEvents(int64_t t, Estimate& out, ImuSample* held_out) const
 {
-  if (!at(t, out)) return false;
-  if (held_out) *held_out = base_.held;
+  if (!at(t, out)) {
+    return false;
+  }
+  if (held_out) {
+    *held_out = base_.held;
+  }
   for (size_t i = events_.size(); i > 0; --i) {
     if (events_[i - 1].stamp_ns <= t) {
-      if (events_[i - 1].stamp_ns == t) out = snapshots_[i - 1].estimate;
-      if (held_out) *held_out = snapshots_[i - 1].held;
+      if (events_[i - 1].stamp_ns == t) {
+        out = snapshots_[i - 1].estimate;
+      }
+      if (held_out) {
+        *held_out = snapshots_[i - 1].held;
+      }
       break;
     }
   }

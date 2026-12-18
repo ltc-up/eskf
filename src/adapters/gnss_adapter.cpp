@@ -56,9 +56,8 @@ GnssMeasurement GnssAdapter::convert(const vectornav_msgs::msg::GpsGroup& m) con
   z.stamp_ns = stampNs(m.header.stamp);
   z.fix_valid = z.stamp_ns > 0 && m.fix == 8 && (m.group_fields & m.GPSGROUP_POSLLA) &&
                 (m.group_fields & m.GPSGROUP_POSU) && std::isfinite(m.poslla.x) &&
-                std::isfinite(m.poslla.y) && std::isfinite(m.posu.x) &&
-                std::isfinite(m.posu.y) && m.posu.x > 0. && m.posu.y > 0. &&
-                std::abs(m.poslla.x) <= 90. &&
+                std::isfinite(m.poslla.y) && std::isfinite(m.posu.x) && std::isfinite(m.posu.y) &&
+                m.posu.x > 0. && m.posu.y > 0. && std::abs(m.poslla.x) <= 90. &&
                 std::abs(m.poslla.y) <= 180.;
   if (!z.fix_valid) {
     return z;

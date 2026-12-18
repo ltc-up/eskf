@@ -19,7 +19,8 @@ void VelocityInputManager::reset()
 double VelocityInputManager::wheelSpeedAt(int64_t stamp_ns) const
 {
   return last_wheel_ns_ > 0 && std::abs(stamp_ns - last_wheel_ns_) <= kWindowNs
-      ? last_wheel_speed_m_s_ : std::numeric_limits<double>::quiet_NaN();
+             ? last_wheel_speed_m_s_
+             : std::numeric_limits<double>::quiet_NaN();
 }
 
 VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasurement& z)
@@ -28,8 +29,9 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
   last_kistler_ns_ = z.stamp_ns;
   last_kistler_vx_ = z.xy.x();
   if (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) {
-    if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs)
+    if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       pending_wheel_.reset();
+    }
     auto both = z;
     both.use_y = true;
     selected.events.emplace_back(both);
@@ -52,30 +54,33 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 }
 
 VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasurement& z,
-                                                    bool kistler_x_fused, bool native_wheel)
+                                                    bool kistler_x_fused,
+                                                    bool native_wheel)
 {
   VelocitySelection selected;
   last_wheel_ns_ = z.stamp_ns;
   last_wheel_speed_m_s_ = z.speed_m_s;
   // Wheel yields only while a Kistler vx observation is actually reaching the
   // filter; adapter status alone must never blank the wheel fallback.
-  const bool comparable = kistler_x_fused &&
+  const bool comparable =
+      kistler_x_fused &&
       (reliability_first_low_speed_ || last_kistler_vx_ >= kKistlerLowSpeedMps) &&
-      last_kistler_ns_ > 0 &&
-      std::abs(z.stamp_ns - last_kistler_ns_) <= kWindowNs;
+      last_kistler_ns_ > 0 && std::abs(z.stamp_ns - last_kistler_ns_) <= kWindowNs;
   if (comparable) {
     selected.wheel_suppressed_by_kistler = true;
     return selected;
   }
-  if (!kistler_x_fused || last_kistler_ns_ <= 0 ||
-      z.stamp_ns - last_kistler_ns_ > kWindowNs) {
+  if (!kistler_x_fused || last_kistler_ns_ <= 0 || z.stamp_ns - last_kistler_ns_ > kWindowNs) {
     selected.events.emplace_back(z);
     if (native_wheel) {
       last_wheel_selected_ns_ = z.stamp_ns;
       pending_optical_x_.erase(std::remove_if(pending_optical_x_.begin(),
-          pending_optical_x_.end(), [&](const auto& x) {
-            return std::abs(x.stamp_ns - z.stamp_ns) <= kWindowNs;
-          }), pending_optical_x_.end());
+                                              pending_optical_x_.end(),
+                                              [&](const auto& x) {
+                                                return std::abs(x.stamp_ns - z.stamp_ns) <=
+                                                       kWindowNs;
+                                              }),
+                               pending_optical_x_.end());
     }
   } else {
     pending_wheel_ = z;
@@ -86,19 +91,23 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
 VelocitySelection VelocityInputManager::drain(int64_t now_ns, bool use_kistler, bool use_wheel)
 {
   VelocitySelection selected;
-  if (!use_kistler) pending_optical_x_.clear();
-  if (!use_wheel) pending_wheel_.reset();
+  if (!use_kistler) {
+    pending_optical_x_.clear();
+  }
+  if (!use_wheel) {
+    pending_wheel_.reset();
+  }
   if (pending_wheel_ && now_ns - pending_wheel_->stamp_ns >= kWindowNs) {
     selected.events.emplace_back(*pending_wheel_);
     last_wheel_selected_ns_ = pending_wheel_->stamp_ns;
     pending_wheel_.reset();
   }
-  while (!pending_optical_x_.empty() &&
-         now_ns - pending_optical_x_.front().stamp_ns >= kWindowNs) {
+  while (!pending_optical_x_.empty() && now_ns - pending_optical_x_.front().stamp_ns >= kWindowNs) {
     auto x = pending_optical_x_.front();
     pending_optical_x_.pop_front();
-    if (last_wheel_selected_ns_ &&
-        std::abs(x.stamp_ns - last_wheel_selected_ns_) <= kWindowNs) continue;
+    if (last_wheel_selected_ns_ && std::abs(x.stamp_ns - last_wheel_selected_ns_) <= kWindowNs) {
+      continue;
+    }
     selected.events.emplace_back(x);
   }
   return selected;

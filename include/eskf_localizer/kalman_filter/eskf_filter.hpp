@@ -78,6 +78,6 @@ struct UpdateResult
  * @param o Residual, Jacobian, covariance and optional NIS limit.
  * @return Acceptance flag, diagnostic reason and normalized innovation squared.
  */
-UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o,
-                          uint16_t research_zero_gain_rows = 0);
+UpdateResult
+josephUpdate(Estimate& e, const LinearizedObservation& o, uint16_t research_zero_gain_rows = 0);
 } // namespace eskf_localizer

@@ -26,21 +26,36 @@ class VelocityInputManager
 public:
   static constexpr int64_t kWindowNs = 100000000LL;
   static constexpr double kKistlerLowSpeedMps = 1.0;
+
   /// Research option: a checked, actually fused Kistler sample may supply vx below 1 m/s.
-  void setReliabilityFirstLowSpeed(bool enabled) { reliability_first_low_speed_ = enabled; }
+  void setReliabilityFirstLowSpeed(bool enabled)
+  {
+    reliability_first_low_speed_ = enabled;
+  }
 
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
   VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
   /** @param kistler_x_fused A Kistler vx was actually fused within the window,
    *         not merely that the adapter marked its status healthy. */
-  VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
-                                bool kistler_x_fused, bool native_wheel);
+  VelocitySelection
+  ingestWheel(const WheelVelocityMeasurement& sample, bool kistler_x_fused, bool native_wheel);
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
-  int64_t lastKistlerStamp() const { return last_kistler_ns_; }
-  int64_t lastWheelStamp() const { return last_wheel_ns_; }
-  double lastWheelSpeed() const { return last_wheel_speed_m_s_; }
+  int64_t lastKistlerStamp() const
+  {
+    return last_kistler_ns_;
+  }
+
+  int64_t lastWheelStamp() const
+  {
+    return last_wheel_ns_;
+  }
+
+  double lastWheelSpeed() const
+  {
+    return last_wheel_speed_m_s_;
+  }
 
 private:
   bool reliability_first_low_speed_ = false;

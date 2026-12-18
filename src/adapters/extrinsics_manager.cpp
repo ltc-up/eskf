@@ -64,8 +64,8 @@ const Extrinsic& ExtrinsicsManager::get(const std::string& frame)
   e.source = "YAML";
   // A ROS-time timeout never expires before /clock starts. Poll with a wall
   // deadline so sim-time launches can finish node construction before replay.
-  const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::duration<double>(kTfLookupTimeoutSeconds);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::duration<double>(kTfLookupTimeoutSeconds);
   while (std::chrono::steady_clock::now() < deadline) {
     try {
       const auto tf = buffer_.lookupTransform("base_link", frame, tf2::TimePointZero);

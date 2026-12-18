@@ -45,7 +45,9 @@ InitializationManager::InitTiming
 InitializationManager::resolveTiming(const std::vector<ImuSample>& imu_history) const
 {
   InitTiming t;
-  if (!pose_ready_ || !imu_ready_) return t;
+  if (!pose_ready_ || !imu_ready_) {
+    return t;
+  }
   t.decided = true;
   t.state_stamp_ns = imu_stamp_ns_;
   // A zero Header means "current pose"; there is no source time to age against.
@@ -101,7 +103,8 @@ InitializationManager::resolveTiming(const std::vector<ImuSample>& imu_history) 
  * @param position_offset_map Bounded-alignment displacement, metres.
  * @return Initial map-frame state with the frozen initial covariance.
  */
-Estimate InitializationManager::initial(const Eigen::Vector3d& lever, int64_t state_stamp_ns,
+Estimate InitializationManager::initial(const Eigen::Vector3d& lever,
+                                        int64_t state_stamp_ns,
                                         const Eigen::Vector3d& v_map,
                                         const Eigen::Vector3d& position_offset_map) const
 {

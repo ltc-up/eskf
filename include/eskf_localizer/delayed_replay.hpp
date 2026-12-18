@@ -28,10 +28,19 @@ using EventData = std::variant<ImuSample,
 
 struct SensorEvent
 {
-  enum class RobustMode { None, FarReference, RawGateConservative };
+  enum class RobustMode
+  {
+    None,
+    FarReference,
+    RawGateConservative
+  };
   SensorEvent() = default;
+
   SensorEvent(int64_t stamp, uint64_t event_id, EventData payload)
-      : stamp_ns(stamp), id(event_id), data(std::move(payload)) {}
+      : stamp_ns(stamp), id(event_id), data(std::move(payload))
+  {
+  }
+
   /// Sensor Header time (nanoseconds) used for sorting; never callback arrival time.
   int64_t stamp_ns = 0;
   /// Producer-local event identity; a header/source pair also guards duplicates.
@@ -124,14 +133,16 @@ public:
                 const Eigen::Vector3d& optical_in_imu,
                 const Eigen::Matrix3d& R_imu_optical);
   /** @brief Insert once, reorder and replay; `reason` explains rejection/defer. */
-  ReplayResult ingest(const SensorEvent& event,
-                      ObservationUpdateTrace* update_trace = nullptr);
+  ReplayResult ingest(const SensorEvent& event, ObservationUpdateTrace* update_trace = nullptr);
 
   /** @brief Return the newest state after all committed events. */
   Estimate current() const;
 
   /** ID of the newest event represented by current(), or zero at the base. */
-  uint64_t currentEventId() const { return events_.empty() ? 0 : events_.back().id; }
+  uint64_t currentEventId() const
+  {
+    return events_.empty() ? 0 : events_.back().id;
+  }
 
   /** @brief Return the IMU sample committed with the newest retained snapshot. */
   ImuSample currentImu() const;
@@ -147,31 +158,42 @@ public:
    */
   bool at(int64_t stamp_ns, Estimate& out) const;
   /** Output-only query: include every already committed event at this Header time. */
-  bool atAfterEvents(int64_t stamp_ns, Estimate& out,
-                     ImuSample* held_out = nullptr) const;
+  bool atAfterEvents(int64_t stamp_ns, Estimate& out, ImuSample* held_out = nullptr) const;
 
   /** @brief Drop replay events and replace the current checkpoint. */
   void reset(const Estimate& initial, const ImuSample& held);
 
   // Set once before inserting events. Changing policy inside history is forbidden.
-  void configureLidar(const LidarObservationManager::Config& config) {
-    if (!events_.empty()) throw std::logic_error("lidar policy requires empty replay epoch");
+  void configureLidar(const LidarObservationManager::Config& config)
+  {
+    if (!events_.empty()) {
+      throw std::logic_error("lidar policy requires empty replay epoch");
+    }
     lidar_manager_ = LidarObservationManager(config);
   }
-  LidarObservationManager::State lidarState() const {
+
+  LidarObservationManager::State lidarState() const
+  {
     return snapshots_.empty() ? base_.lidar_state : snapshots_.back().lidar_state;
   }
-  LidarObservationManager::Phase lidarPhaseAt(int64_t now_ns) const {
+
+  LidarObservationManager::Phase lidarPhaseAt(int64_t now_ns) const
+  {
     return lidar_manager_.phaseAt(lidarState(), now_ns);
   }
+
   /** @brief Set retained replay horizon in nanoseconds. */
   void setHorizon(int64_t ns)
   {
     horizon_ns_ = ns;
   }
+
   /** Research-only Kistler Kalman-gain row mask, set before any events. */
-  void setResearchKistlerGainZeroRows(uint16_t rows) {
-    if (!events_.empty()) throw std::logic_error("Kistler gain policy requires empty replay epoch");
+  void setResearchKistlerGainZeroRows(uint16_t rows)
+  {
+    if (!events_.empty()) {
+      throw std::logic_error("Kistler gain policy requires empty replay epoch");
+    }
     research_kistler_gain_zero_rows_ = rows;
   }
 
@@ -184,7 +206,9 @@ private:
     LidarObservationManager::State lidar_state;
   };
 
-  bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
+  bool step(Snapshot& s,
+            const SensorEvent& event,
+            std::string& reason,
             UpdateResult* update = nullptr,
             ObservationUpdateTrace* update_trace = nullptr) const;
   int priority(const EventData& data) const;

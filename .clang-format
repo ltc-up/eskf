@@ -36,3 +36,6 @@ IncludeCategories:
     Priority: 2
   - Regex: '.*'
     Priority: 3
+
+# Keep ROS diagnostic strings intact during mechanical formatting.
+BreakStringLiterals: false

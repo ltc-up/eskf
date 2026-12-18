@@ -43,8 +43,10 @@ public:
   LinearizedObservation linearize(const EskfState& x, const LidarPoseMeasurement& z) const;
 
   /** @brief Apply fixed physical translation/rotation bounds before NIS update. */
-  bool physicalGate(const EskfState& x, const LidarPoseMeasurement& z,
-                    const Eigen::MatrixXd& projection = Eigen::Matrix<double, 6, 6>::Identity()) const;
+  bool
+  physicalGate(const EskfState& x,
+               const LidarPoseMeasurement& z,
+               const Eigen::MatrixXd& projection = Eigen::Matrix<double, 6, 6>::Identity()) const;
 
 private:
   Eigen::Vector3d lever_;

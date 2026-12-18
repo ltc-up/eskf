@@ -53,8 +53,11 @@ bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamp
     z.stamp_ns = stampNs(m.header.stamp);
     z.frame_id = m.header.frame_id;
     Eigen::Matrix<double, 6, 6> raw;
-    for (int r = 0; r < 6; ++r)
-      for (int c = 0; c < 6; ++c) raw(r,c) = m.pose.covariance[r*6+c];
+    for (int r = 0; r < 6; ++r) {
+      for (int c = 0; c < 6; ++c) {
+        raw(r, c) = m.pose.covariance[r * 6 + c];
+      }
+    }
     z.input_covariance = raw; // provenance only, never used as observation R
     z.p_base =
         Eigen::Vector3d(m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.position.z);
