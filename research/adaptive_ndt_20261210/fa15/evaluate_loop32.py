@@ -32,11 +32,20 @@ posu = raw['gps1__posu']
 horizontal = np.linalg.norm(posu[:, :2], axis=1)
 g0 = course & valid & (raw['gps1__fix'] == 8) & (raw['gps1__numsats'] >= 12)
 g0 &= (horizontal <= .5) & (posu[:, 2] <= 1) & (raw['gps1__velu'] <= 1)
-g1 = g0 & (horizontal <= .15) & (posu[:, 2] <= .5)
-g1 &= np.r_[False, g0[:-1] & (np.diff(time) <= .3)] & np.r_[g0[1:] & (np.diff(time) <= .3), False]
 rot = Rotation.from_quat(np.column_stack([reference[k] for k in ('base_qx','base_qy','base_qz','base_qw')]))
 ant = np.column_stack([reference[k] for k in ('ant1_enu_x','ant1_enu_y','ant1_enu_z')])
 truth = (ant - rot.apply([3.247, 0, .583]))[:, :2]
+# GPS-only consistency check. Check raw antenna displacement against
+# GPS Doppler velocity on adjacent otherwise qualified epochs.
+vel = raw['gps1__velned'][:, [1, 0]]
+gps_dt = np.diff(time)
+displacement_error = np.linalg.norm(
+    np.diff(ant[:, :2], axis=0) - .5 * (vel[1:] + vel[:-1]) * gps_dt[:, None], axis=1)
+jump = g0[:-1] & g0[1:] & (gps_dt <= .3) & (displacement_error > 2.)
+g0 &= ~(np.r_[False, jump] | np.r_[jump, False])
+g1 = g0 & (horizontal <= .15) & (posu[:, 2] <= .5)
+g1 &= np.r_[False, g1[:-1] & (gps_dt <= .3)] & np.r_[g1[1:] & (gps_dt <= .3), False]
+
 heading = rot.apply([1,0,0])[:, :2]
 heading /= np.linalg.norm(heading, axis=1)[:,None]
 
@@ -103,7 +112,7 @@ rate=np.full_like(time,np.nan)
 rate[1:]=np.divide(np.diff(yaw),dt,out=np.full_like(dt,np.nan),where=(dt>.1)&(dt<.3))
 fast=speed>=25
 result={'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
-        'raw_reference_alignment':int(valid.sum()), 'ndt_profile_rows':len(profile_rows),
+        'raw_reference_alignment':int(valid.sum()), 'gps_jump_pairs_excluded':int(jump.sum()), 'ndt_profile_rows':len(profile_rows),
         'ndt_matching_ms':metrics(np.array([row[1] for row in profile_rows])),
         'ndt_queue_drop_max':max(row[2] for row in profile_rows),
         'lidar_events':len(lidar_events),
@@ -113,7 +122,12 @@ result={'gps_raw_epochs':len(time),'course_raw_epochs':int(course.sum()),
         'track_rows':{'ESKF':len(eskf),'NDT':len(ndt),'production_EKF':len(ekf)}}
 for name,quality in [('G0',g0),('G1',g1)]:
     pair = quality & tracks['ESKF'][1] & tracks['production_EKF'][1]
-    result[name]={'qualified':int(quality.sum()), 'paired':int((quality&common).sum()),
+    continuous = np.diff(np.r_[False,quality,False].astype(int))
+    starts = np.flatnonzero(continuous==1)
+    ends = np.flatnonzero(continuous==-1)-1
+    lengths = [float(time[end]-time[start]) for start,end in zip(starts,ends)]
+    result[name]={'qualified':int(quality.sum()), 'coverage_seconds':sum(lengths),
+                  'longest_continuous_seconds':max(lengths,default=0.), 'paired':int((quality&common).sum()),
                   'eskf_ekf_common': {'n':int(pair.sum())}}
     if pair.any():
         for label in ('ESKF','production_EKF'):
