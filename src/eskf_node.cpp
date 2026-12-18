@@ -126,8 +126,6 @@ void EskfNode::declareParameters()
   declare_parameter("topics.steering", std::string("/vehicle/eav26_bsu/psa_status"));
   declare_parameter("topics.gnss", std::string("/vectornav/raw/gps"));
   declare_parameter("lidar.mode", std::string("legacy_fixed"));
-  declare_parameter("lidar.atomic_input", false);
-  declare_parameter("lidar.atomic_topic", std::string("/localization/lidar_match"));
   declare_parameter("lidar.diagnostics", false);
   declare_parameter("lidar.position_variance_m2", std::vector<double>{.25,.25,.25});
   declare_parameter("lidar.attitude_stddev_deg", std::vector<double>{1.,1.,1.});
@@ -722,16 +720,7 @@ void EskfNode::createSubscriptions()
         }
       },
       imu_options);
-  if (get_parameter("lidar.atomic_input").as_bool()) {
-    lidar_match_sub_ = create_subscription<msg::LidarMatch>(
-        get_parameter("lidar.atomic_topic").as_string(),10,
-        [this](msg::LidarMatch::SharedPtr x) {
-          enqueueInput([this,x] {
-            auto pose=std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(x->pose);
-            onLidar(pose,x.get());
-          },false,"LIDAR");
-        });
-  } else lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+  lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       get_parameter("topics.lidar_pose").as_string(), 10,
       [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
         enqueueInput([this, x] { onLidar(x); }, false, "LIDAR");
@@ -2021,8 +2010,7 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
 }
 
 /** @brief Convert and enqueue a map/base LiDAR pose using its scan Header time. */
-void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m,
-                       const msg::LidarMatch* match)
+void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m)
 {
   if (!estimator_->modes().use_lidar_pose) {
     return;
@@ -2044,19 +2032,16 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     diagnostic_msgs::msg::DiagnosticArray array; array.header=m->header;
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name="eskf_localizer/lidar_observation"; status.level=1; status.message=rejection;
-    status.hardware_id=match ? match->backend : "unknown";
+    status.hardware_id="unknown";
     const auto put=[&](const std::string& key,const std::string& value) {
       diagnostic_msgs::msg::KeyValue kv; kv.key=key; kv.value=value; status.values.push_back(kv);
     };
-    put("observation_id",std::to_string(match ? match->observation_id :
-        static_cast<uint64_t>(stampNs(m->header.stamp))));
+    put("observation_id",std::to_string(static_cast<uint64_t>(stampNs(m->header.stamp))));
     put("event_id",std::to_string(input_id)); put("quality","INVALID");
     put("quality_reason",rejection); put("dimension","0");
     put("header_ns",std::to_string(stampNs(m->header.stamp)));
-    put("matcher_valid",match ? (match->matcher_valid ? "true":"false") : "missing");
-    put("converged",match ? (match->converged ? "true":"false") : "missing");
-    put("fitness",match && match->fitness_available ? std::to_string(match->fitness) : "missing");
-    put("match_score",match && match->score_available ? std::to_string(match->score) : "missing");
+    put("matcher_valid","missing"); put("converged","missing");
+    put("fitness","missing"); put("match_score","missing");
     std::ostringstream raw; raw<<std::setprecision(17);
     for(double v:m->pose.covariance) raw<<v<<' ';
     put("input_covariance",raw.str());
@@ -2081,7 +2066,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   }
   LidarPoseMeasurement z;
   std::string reason;
-  if (!(match ? lidar_adapter_.convert(*match,z,reason,lidar_preserve_invalid_) : lidar_adapter_.convert(*m,z,reason))) {
+  if (!lidar_adapter_.convert(*m,z,reason)) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), reason);
     if (shadow_estimator_) {
       reserve_shadow_id();
@@ -2119,7 +2104,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
               z.p_base.x(),
               z.p_base.y(),
               z.p_base.z());
-  z.observation_id = match ? match->observation_id : static_cast<uint64_t>(z.stamp_ns);
+  z.observation_id = static_cast<uint64_t>(z.stamp_ns);
   if (static_lidar_ablation_ != "off" && z.stamp_ns >= static_lidar_start_ns_ &&
       z.stamp_ns < static_lidar_end_ns_) {
     if (static_lidar_ablation_ == "attitude_only") {

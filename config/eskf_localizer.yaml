@@ -11,8 +11,6 @@
       formal_100hz: true
     lidar:
       mode: legacy_fixed
-      atomic_input: false
-      atomic_topic: /localization/lidar_match
       diagnostics: false
       position_variance_m2: [0.25, 0.25, 0.25]
       attitude_stddev_deg: [1.0, 1.0, 1.0]

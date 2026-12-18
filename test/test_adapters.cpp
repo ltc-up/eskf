@@ -118,45 +118,6 @@ TEST(Adapters, LidarRejectedSentinel)
   EXPECT_EQ(out.stamp_ns, 1000000000LL);
 }
 
-TEST(Adapters, LidarSentinelSubstitutionPolicy)
-{
-  geometry_msgs::msg::PoseWithCovarianceStamped m;
-  m.header.frame_id = "map";
-  m.header.stamp.sec = 2;
-  m.pose.pose.orientation.w = 1.;
-  for (int i = 0; i < 6; ++i) m.pose.covariance[i * 7] = .25;
-  LidarPoseMeasurement z;
-  std::string reason;
-
-  LidarPoseAdapter reject;  // default policy rejects the sentinel
-  m.pose.covariance[0] = 100.;
-  EXPECT_FALSE(reject.convert(m, z, reason));
-
-  LidarPoseAdapter substitute(LidarPoseAdapter::SentinelPolicy::SubstituteCalibratedR);
-  ASSERT_TRUE(substitute.convert(m, z, reason));
-  EXPECT_EQ(reason, "VALID_SENTINEL_SUBSTITUTED");
-  EXPECT_TRUE(z.covariance_sentinel);
-  EXPECT_DOUBLE_EQ(z.p_base.squaredNorm(), 0.);
-
-  // Angle-block sentinel is substituted the same way.
-  m.pose.covariance[0] = .25;
-  m.pose.covariance[3 * 7] = 50.;
-  ASSERT_TRUE(substitute.convert(m, z, reason));
-  EXPECT_TRUE(z.covariance_sentinel);
-
-  // Non-finite and non-positive diagonals are still rejected.
-  m.pose.covariance[3 * 7] = 0.;
-  EXPECT_FALSE(substitute.convert(m, z, reason));
-  m.pose.covariance[3 * 7] = std::numeric_limits<double>::quiet_NaN();
-  EXPECT_FALSE(substitute.convert(m, z, reason));
-
-  // The Reject policy never flags a substitution on valid covariance.
-  m.pose.covariance[3 * 7] = .25;
-  ASSERT_TRUE(reject.convert(m, z, reason));
-  EXPECT_FALSE(z.covariance_sentinel);
-  EXPECT_EQ(reason, "VALID");
-}
-
 TEST(Adapters, ImuPrimaryBackupRecoveryAndMissingSources)
 {
   ImuInputManager::Config config;
@@ -363,36 +324,4 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
   EXPECT_TRUE(valid.measurement.status_good);
   EXPECT_EQ(valid.measurement.stamp_ns, 10020000000LL);
   EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "DUPLICATE_OR_OUT_OF_ORDER");
-}
-
-TEST(Adapters, AtomicLidarPreservesHeaderAndExplicitMissingQuality)
-{
-  LidarPoseAdapter adapter;
-  eskf_localizer::msg::LidarMatch m;
-  m.pose.header.frame_id="map"; m.pose.header.stamp.sec=7;
-  m.pose.header.stamp.nanosec=123; m.pose.pose.pose.orientation.w=1.;
-  for (int i=0;i<6;++i) m.pose.pose.covariance[i*7]=.25;
-  m.pose.pose.covariance[1]=.02;
-  m.backend="cuda_ndt"; m.observation_id=42; m.matcher_valid=true;
-  m.converged=true; m.fitness=0.; // flag false: this zero is NOT a good score
-  LidarPoseMeasurement z; std::string reason;
-  ASSERT_TRUE(adapter.convert(m,z,reason));
-  EXPECT_EQ(z.stamp_ns,7000000123LL); EXPECT_EQ(z.observation_id,42u);
-  EXPECT_FALSE(z.fitness.has_value()); EXPECT_TRUE(z.matcher_valid.value());
-  ASSERT_TRUE(z.input_covariance.has_value()); EXPECT_DOUBLE_EQ((*z.input_covariance)(0,1),.02);
-  m.backend="gicp_mse"; m.fitness_available=true; m.fitness=2.;
-  ASSERT_TRUE(adapter.convert(m,z,reason)); EXPECT_EQ(z.backend,"gicp_mse"); EXPECT_DOUBLE_EQ(*z.fitness,2.);
-  m.fitness_available=false; ASSERT_TRUE(adapter.convert(m,z,reason)); EXPECT_FALSE(z.fitness.has_value());
-}
-
-TEST(Adapters, AtomicInvalidMatchReachesModernLifecycleButLegacyStillRejects)
-{
-  LidarPoseAdapter adapter; eskf_localizer::msg::LidarMatch m;
-  m.pose.header.frame_id="map"; m.pose.header.stamp.sec=1;
-  m.pose.pose.pose.orientation.w=1.; m.matcher_valid=false;
-  for(int i=0;i<6;++i) m.pose.pose.covariance[i*7]=i<3 ? 100. : 50.;
-  LidarPoseMeasurement z; std::string reason;
-  EXPECT_FALSE(adapter.convert(m,z,reason));
-  ASSERT_TRUE(adapter.convert(m,z,reason,true));
-  ASSERT_TRUE(z.matcher_valid.has_value()); EXPECT_FALSE(*z.matcher_valid);
 }

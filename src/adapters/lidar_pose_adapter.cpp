@@ -17,9 +17,9 @@ constexpr double kMaximumAngleCovarianceSentinel = 50.0;
  * @param z Receives base_link position/orientation and the original Header stamp.
  * @return False on invalid frame, stamp, covariance diagonal or quaternion.
  */
-bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceStamped& m,
+bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamped& m,
                                LidarPoseMeasurement& z,
-                               std::string& reason, bool check_sentinel) const
+                               std::string& reason) const
 {
   if (m.header.frame_id != "map") {
     reason = "FRAME_ID_NOT_MAP";
@@ -29,8 +29,7 @@ bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceS
     reason = "INVALID_HEADER_STAMP";
     return false;
   }
-  bool residual_sentinel = false;
-  for (int i = 0; check_sentinel && i < 6; ++i) {
+  for (int i = 0; i < 6; ++i) {
     const double c = m.pose.covariance[i * 7];
     const double invalid_sentinel =
         i < 3 ? kMaximumPositionCovarianceSentinel : kMaximumAngleCovarianceSentinel;
@@ -42,12 +41,6 @@ bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceS
       return false;
     }
     if (c >= invalid_sentinel) {
-      // C1 may substitute the calibrated observation R for the sentinel
-      // threshold only. Non-finite/non-positive entries were rejected above.
-      if (sentinel_policy_ == SentinelPolicy::SubstituteCalibratedR) {
-        residual_sentinel = true;
-        continue;
-      }
       std::ostringstream message;
       message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c
               << " sentinel=" << invalid_sentinel;
@@ -71,26 +64,11 @@ bool LidarPoseAdapter::convertPose(const geometry_msgs::msg::PoseWithCovarianceS
       reason = "NONFINITE_POSITION";
       return false;
     }
-    z.covariance_sentinel = residual_sentinel;
-    reason = residual_sentinel ? "VALID_SENTINEL_SUBSTITUTED" : "VALID";
+    reason = "VALID";
     return true;
   } catch (const std::invalid_argument&) {
     reason = "INVALID_QUATERNION";
     return false;
   }
-}
-bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamped& m,
-    LidarPoseMeasurement& z, std::string& reason) const {
-  return convertPose(m,z,reason,true);
-}
-bool LidarPoseAdapter::convert(const msg::LidarMatch& m, LidarPoseMeasurement& z,
-                               std::string& reason, bool preserve_invalid_match) const {
-  if (!convertPose(m.pose,z,reason,!(preserve_invalid_match && !m.matcher_valid))) return false;
-  z.observation_id=m.observation_id; z.backend=m.backend;
-  z.matcher_valid=m.matcher_valid; z.converged=m.converged;
-  if(m.fitness_available) z.fitness=m.fitness;
-  if(m.score_available) z.match_score=m.score;
-  if(m.correspondences_available) z.correspondences=m.correspondences;
-  return true;
 }
 } // namespace eskf_localizer

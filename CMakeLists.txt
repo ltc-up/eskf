@@ -9,7 +9,7 @@ find_package(rosidl_default_generators REQUIRED)
 foreach(dep rclcpp std_srvs std_msgs sensor_msgs geometry_msgs nav_msgs diagnostic_msgs tf2 tf2_ros vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs builtin_interfaces)
   find_package(${dep} REQUIRED)
 endforeach()
-rosidl_generate_interfaces(${PROJECT_NAME} "msg/LidarMatch.idl" "srv/SetSensorModes.idl" "srv/GetHistoricalPose.idl"
+rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.idl" "srv/GetHistoricalPose.idl"
   "srv/Relocalize.idl"
   DEPENDENCIES builtin_interfaces geometry_msgs)
 add_library(eskf_core

@@ -18,7 +18,6 @@
 #include <unordered_map>
 
 #include <Eigen/Core>
-#include "eskf_localizer/msg/lidar_match.hpp"
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <eav25_bsu_msgs/msg/kistler.hpp>
 #include <eav25_bsu_msgs/msg/kistler_status.hpp>
@@ -83,10 +82,8 @@ private:
   void enqueueImu(const ImuSample& sample, bool is_bosch);
   void enqueueInput(std::function<void()> process, bool is_imu, const char* source);
   void processQueuedInputs();
-  void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message,
-               const msg::LidarMatch* match = nullptr);
+  void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
   bool lidar_preserve_invalid_ = false;
-  rclcpp::Subscription<msg::LidarMatch>::SharedPtr lidar_match_sub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr lidar_observation_pub_;
   void onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr message);
   void onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr message);
