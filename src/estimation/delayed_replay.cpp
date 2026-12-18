@@ -388,7 +388,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   if (seen_.count(e.id)) {
     return {false, "DUPLICATE", 0, {}};
   }
-  // Callback-generated IDs differ for retransmissions. Sensor identity is the
+  // Callback-generated IDs alone cannot detect retransmissions. Sensor identity is the
   // Header stamp and observation channel; Kistler x/y split is intentional.
   for (const auto& prior : events_) {
     if (prior.stamp_ns != e.stamp_ns || prior.data.index() != e.data.index()) {

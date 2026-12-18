@@ -15,7 +15,6 @@ using std::placeholders::_1;
 
 namespace {
 
-/// Maximum lead an observation may wait for matching IMU coverage before retry.
 /// Existing fixed ENU origin used by the VectorNav position adapter, degrees/metres.
 constexpr double kGnssOriginLatitudeDeg = 24.4710399;
 constexpr double kGnssOriginLongitudeDeg = 54.605548;
@@ -597,6 +596,7 @@ void EskfNode::enqueueInput(std::function<void()> process, bool is_imu, const ch
   if (source != nullptr && shadow_estimator_) {
     shadow_estimator_->recordReceived(source, received);
   }
+  // A callback queued before a pose reset belongs to the previous estimator epoch.
   const uint64_t epoch = input_epoch_.load(std::memory_order_acquire);
   {
     std::lock_guard<std::mutex> lock(imu_queue_mutex_);
@@ -645,6 +645,7 @@ void EskfNode::processQueuedInputs()
     if (queued.epoch != input_epoch_.load(std::memory_order_acquire)) {
       continue;
     }
+    // Run callbacks without the queue lock: sensor handlers acquire the estimator lock.
     try {
       queued.process();
     } catch (const std::exception& error) {

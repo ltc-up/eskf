@@ -620,6 +620,8 @@ void StateEstimator::invalidateWheelVelocity()
 /** @brief Repair health counts and fusion cache after late replay flips decisions. */
 void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revised)
 {
+  // Replay decisions are authoritative: revise the existing cache/health entry,
+  // rather than treating a changed result as a second sensor observation.
   bool velocity_touched = false;
   bool lateral_touched = false;
   bool lidar_touched = false;

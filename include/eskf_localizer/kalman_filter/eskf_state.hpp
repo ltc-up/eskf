@@ -14,8 +14,10 @@ using Matrix12 = Eigen::Matrix<double, 12, 12>;
 /**
  * @brief Nominal state for the 15D right-error ESKF.
  *
- * `p`, `v`, and `R` describe the IMU origin and body attitude in the ENU map
- * frame. `bg` and `ba` are constant body-frame gyro and specific-force biases.
+ * Position and velocity refer to the Bosch IMU origin, expressed in map ENU.
+ * The filter body axes align with base_link; IMU adapters rotate sensor axes
+ * before propagation. R maps those body axes to map, and the biases use
+ * those same body axes.
  * The tangent error order is `[dp, dv, dtheta, dbg, dba]`; `dtheta` is a right
  * perturbation of `R`.
  */

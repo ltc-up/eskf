@@ -127,6 +127,8 @@ private:
   void publishStatus();
 
   // Callback synchronization and event identity.
+  // Protects the estimator plus publication/epoch state. If both locks are needed,
+  // take this one before the input queue lock. Never execute queued work under the latter.
   std::mutex mutex_;
 
   struct QueuedInput

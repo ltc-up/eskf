@@ -120,6 +120,7 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       }
     }
   }
+  // Enabling the optional trace writes in the compute path; keep it off for latency baselines.
   if (event_trace_file_ && completed.has_trace_before &&
       (event_trace_start_ns_ == 0 || event.stamp_ns >= event_trace_start_ns_) &&
       (event_trace_end_ns_ == 0 || event.stamp_ns <= event_trace_end_ns_)) {
