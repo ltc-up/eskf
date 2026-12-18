@@ -4,6 +4,12 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA14：Loop44/Loop32 实车精度证据审计（2026-12-18）
+
+FA14 复用 Loop44 run_17 的约 99.8 Hz ESKF `seed_trace`、18,278 个 LiDAR 事件以及原始 VectorNav GPS1；没有启动新回放。Loop44 GPS1 的高质量筛选子集为 4,217/4,589 点，但 Header 是接收时刻，fix=8 的厂商/项目语义及有效测量历元未独立标定。把当前 ESKF 内部 IMU 状态按配置杆臂转换到 GPS1 天线后，固定 0 ms 的 GNSS 相对 XY RMSE/P95 为 2.448/4.250 m；沿用历史、未经标定的 −75 ms 假设则为 0.583/1.030 m。历史生产 EKF 在相同 GPS 筛选口径下分别为 2.752/4.824 m 与 0.510/0.808 m，时间假设会翻转方案排序；这不是绝对精度排名。1/2/5/10 s 相对位移误差也对时移敏感，详细数值见 [FA14 报告增补](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md#fa14-实车地图溯源与定位精度证据-2026-12-18)。当前 ESKF 与 NDT 的 18,278 个同 Header base_link 位置分离 RMSE 为 0.721 m（P50/P95 0.423/1.406 m），只表示闭环内部差异；事件未保存完整 NDT 四元数，不能给 NDT 绝对位置/航向精度。
+
+用户确认 Map 1224 来自 Loop32_fix_tf_sensors。现存 FAST-LIO 配置/launch 支持“已 deskew 点云 + IMU 的 FAST-LIO 建图、PGO 节点未启用”的解释，但没有原始生成运行的 commit、配置哈希及轨迹/地图哈希闭环，因此精确建图构建仍未证实。Map 0105 的来源也未闭合；其与 Map 1224 文件哈希不同，二者共享 XY 区域且约有 28.49 m 原生 Z datum 差，不证明直接派生关系。Loop32 的同源性排除了把其 LIO/建图轨迹当作独立留出精度证据；原始 GPS 仍可能是独立传感器参考，但必须先确认建图初始先验、地图到 ENU 的固定变换、GPS 测量历元及 fix=8 质量语义。Loop44 GPS/INS 派生参考、生产 EKF、NDT 和自身建图轨迹也都不是独立真值。结论：目前没有可申报的实车绝对 XY/Yaw 精度，NDT 绝对匹配精度未确认；研究 ESKF 可进入非生产工程影子运行，但不能据此替代生产 EKF。没有发现需要修改定位算法的独立证据，也没有开展新回放。
+
 ## FA13-C 最终状态：SIM-1 与 Loop44（2026-12-18）
 
 SIM-1 Map-B run_08 完整播放并完成单次诊断：Match XY RMSE 9.87 cm，scan-time ESKF prior→posterior 9.43→9.08 cm，Yaw 0.0988→0.0927°；高速弯横向 P95 18.10 cm。延迟重传播缺陷和 IMU/Kistler 因果贡献仍未能隔离；Yaw 降 R 仅有单步冻结反事实，segment 242 有回退，三个后端改动均不晋级。
