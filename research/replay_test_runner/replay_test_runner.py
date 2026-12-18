@@ -78,6 +78,22 @@ def topic_pub_burst_count(index: int, delivery_index: int, batch_size: int) -> i
     return min(batch_size, max(0, delivery_index - index))
 
 
+def checked_player_start_offset_ns(config: dict[str, Any], bag: Path) -> int:
+    """Pin a SQLite player seek to the audited record-window boundary."""
+    offset_ns = int(config.get("player_start_offset_ns", 0))
+    if offset_ns < 0:
+        raise RuntimeError("player_start_offset_ns must be nonnegative")
+    if offset_ns:
+        import sqlite3
+        if config.get("storage_id") != "sqlite3" or bag.suffix != ".db3":
+            raise RuntimeError("player start offset currently requires a SQLite db3 bag")
+        with sqlite3.connect(f"file:{bag}?mode=ro", uri=True) as db:
+            bag_start_ns = int(db.execute("SELECT MIN(timestamp) FROM messages").fetchone()[0])
+        if bag_start_ns + offset_ns != int(config["record_window_start_ns"]):
+            raise RuntimeError("player start offset does not equal audited record-window start")
+    return offset_ns
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -210,6 +226,7 @@ def _read_bag(config: dict[str, Any]) -> dict[str, Any]:
     bag = Path(config["bag_path"]).resolve()
     if not bag.exists():
         raise RuntimeError(f"bag does not exist: {bag}")
+    checked_player_start_offset_ns(config, bag)
     topics = list(config["topics"])
     init_topic = config["initialization"]["topic"]
     clock_topic = config.get("clock_topic", "/clock")
@@ -1899,6 +1916,9 @@ def _run_once(config: dict[str, Any], output: Path, run_index: int,
                           "--wait-for-all-acked",
                           str(config.get("wait_for_all_acked_ms", 1000)),
                           "--qos-profile-overrides-path", str(qos_override)]
+        offset_ns = checked_player_start_offset_ns(config, Path(audit["bag_path"]))
+        if offset_ns:
+            player_command.extend(["--start-offset", format(offset_ns / 1e9, ".9f")])
         if config["runtime_contract"].get("clock_source", "recorded") == "rosbag_player":
             player_command.extend(["--clock", str(config.get("clock_publish_hz", 200))])
         player_command.extend(["--topics", *config["topics"]])

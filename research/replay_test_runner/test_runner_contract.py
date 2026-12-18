@@ -379,6 +379,22 @@ class RuntimeQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive"):
             runner.topic_pub_burst_count(0, 150, 0)
 
+    def test_player_start_offset_is_pinned_to_sqlite_record_boundary(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            bag = Path(directory) / "input.db3"
+            with sqlite3.connect(bag) as db:
+                db.execute("CREATE TABLE messages(timestamp INTEGER)")
+                db.executemany("INSERT INTO messages VALUES (?)", [(100,), (200,)])
+            config = {"storage_id": "sqlite3", "player_start_offset_ns": 50,
+                      "record_window_start_ns": 150}
+            self.assertEqual(runner.checked_player_start_offset_ns(config, bag), 50)
+            config["record_window_start_ns"] = 151
+            with self.assertRaisesRegex(RuntimeError, "record-window start"):
+                runner.checked_player_start_offset_ns(config, bag)
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {
