@@ -111,6 +111,18 @@ def sensor_count_mismatches(expected: dict[str, int], actual: dict[str, int],
     return result
 
 
+def parse_native_init_event(line: str) -> dict[str, Any] | None:
+    match = re.search(r"ESKF_INITIALIZED pose_header_ns=(\d+) state_stamp_ns=(\d+) "
+                      r"pose_age_ms=([0-9.eE+-]+) repropagated=(\d+) aligned=(\d+) "
+                      r"seed=([^ ]+) seed_vx=([0-9.eE+-]+)", line)
+    if match is None:
+        return None
+    return {"pose_header_ns": int(match.group(1)), "state_stamp_ns": int(match.group(2)),
+            "pose_age_ms": float(match.group(3)), "repropagated": bool(int(match.group(4))),
+            "aligned": bool(int(match.group(5))), "seed": match.group(6),
+            "seed_vx": float(match.group(7))}
+
+
 def qos_label(value: Any, category: str) -> str:
     labels = {
         "reliability": {1: "RELIABLE", 2: "BEST_EFFORT"},
@@ -1268,31 +1280,23 @@ class ReplayCoordinator:
         def initialized() -> bool:
             return self.diag.get("eskf_localizer/state", {}).get("initialized") == "true"
         self.spin_until(initialized, timeout, "native initialization diagnostic")
-        if self.init_header is None:
-            pattern = re.compile(r"ESKF_INITIALIZED pose_header_ns=(\d+) state_stamp_ns=(\d+) "
-                                 r"pose_age_ms=([0-9.eE+-]+) repropagated=(\d+) aligned=(\d+) "
-                                 r"seed=([^ ]+) seed_vx=([0-9.eE+-]+)")
-            def native_line():
-                if not self.event_log.exists(): return None
-                for line in self.event_log.read_text(errors="replace").splitlines():
-                    match = pattern.search(line)
-                    if match:
-                        self.native_init_details = {
-                            "pose_header_ns": int(match.group(1)), "state_stamp_ns": int(match.group(2)),
-                            "pose_age_ms": float(match.group(3)), "repropagated": bool(int(match.group(4))),
-                            "aligned": bool(int(match.group(5))), "seed": match.group(6),
-                            "seed_vx": float(match.group(7))}
-                        self.init_header = self.native_init_details["pose_header_ns"]
-                        return line.strip()
+        def native_line() -> str | None:
+            if not self.event_log.exists():
                 return None
-            self.spin_until(lambda: native_line() is not None, timeout, "native ESKF_INITIALIZED event")
-            self.native_init_log = native_line()
-            return self.native_init_log
-        pattern = re.compile(rf"ESKF_INITIALIZED pose_header_ns={self.init_header}(?:\s|$)")
-        self.spin_until(lambda: self.event_log.exists() and pattern.search(self.event_log.read_text(errors="replace")),
-                        timeout, "native ESKF_INITIALIZED event")
-        return next(line.strip() for line in self.event_log.read_text(errors="replace").splitlines()
-                    if f"ESKF_INITIALIZED pose_header_ns={self.init_header}" in line)
+            for line in self.event_log.read_text(errors="replace").splitlines():
+                details = parse_native_init_event(line)
+                if details is None or (self.init_header is not None and
+                                       details["pose_header_ns"] != self.init_header):
+                    continue
+                self.native_init_details = details
+                self.init_header = details["pose_header_ns"]
+                return line.strip()
+            return None
+        self.spin_until(lambda: native_line() is not None, timeout, "native ESKF_INITIALIZED event")
+        self.native_init_log = native_line()
+        if self.native_init_log is None or self.native_init_details is None:
+            raise RuntimeError("native ESKF_INITIALIZED details disappeared from event log")
+        return self.native_init_log
 
     def _publish_external_initial_pose(self) -> dict[str, Any]:
         gate = self.config["native_initialization"]

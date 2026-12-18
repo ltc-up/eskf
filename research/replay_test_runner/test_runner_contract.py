@@ -411,6 +411,17 @@ class RuntimeQualificationTests(unittest.TestCase):
         self.assertEqual(len(runner.sensor_count_mismatches(expected,
             {"/sensor/kistler/measurement": 628}, mapping)), 1)
 
+    def test_preselected_topic_pub_header_still_parses_native_init_details(self):
+        line = ("[INFO] ESKF_INITIALIZED pose_header_ns=1763205421888543566 "
+                "state_stamp_ns=1763205421889053000 pose_age_ms=0.5 repropagated=0 "
+                "aligned=0 seed=wheel seed_vx=0.00")
+        details = runner.parse_native_init_event(line)
+        self.assertEqual(details["pose_header_ns"], 1763205421888543566)
+        self.assertEqual(details["state_stamp_ns"], 1763205421889053000)
+        self.assertEqual(details["seed"], "wheel")
+        self.assertEqual(details["seed_vx"], 0.0)
+        self.assertIsNone(runner.parse_native_init_event("ESKF_INITIALIZED"))
+
     def test_native_subscriptions_use_pinned_internal_types_not_bag_topics(self):
         coordinator = runner.ReplayCoordinator.__new__(runner.ReplayCoordinator)
         coordinator.config = {
