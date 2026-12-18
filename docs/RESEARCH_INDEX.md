@@ -4,6 +4,12 @@ FA7 replays exact E1 Seed/Prior/Match/GT chains, performs same-pose NDT/UDF/G1-B
 
 # Localization Research Index
 
+## FA15：Loop32 + Map 1224 实车回放
+
+运行记录位于外置 `experiments/fa15_loop32_map1224_2026-12-18/manual_01/`。通过现有 REPLAY 九宫格启动，ROS Domain 221，当前研究 ESKF 可执行文件来自提交 `452e5ec` 的研究 overlay。Map 1224 加载 55,645,991 点。Loop32 原包的前轴相对 base_link 为 1.606 m，实际 Bosch 杆臂为 −0.044/0.172/0.0403 m，GPS1 按本次指定的 3.247/0/0.583 m 处理。Wheel 关闭。
+
+第一次手动发布初值进入历史重传播分支并因缺少速度种子被拒。重试使用相同包内位姿和原始 Header，在静止段对应的仿真时间发布，ESKF 原生初始化成功。原包 Kistler 状态码 1 持续至约 +36.2 s，状态变为 0 后 ESKF 激活并进入 TRACKING。运行目录保留各终端启动命令、日志、三类内部状态和事件记录、完整 NDT 消息及逐帧 profiling。精度口径为赛道区间内 GPS1 原始历元、固定 −75 ms、共同 GPS 样本及 base_link；结果以回放结束后生成的 `gps_metrics.json` 和实际末端覆盖为准。
+
 ## FA14：Loop44/Loop32 实车精度证据审计（2026-12-18）
 
 FA14 复用 Loop44 run_17 的约 99.8 Hz ESKF `seed_trace`、18,278 个 LiDAR 事件以及原始 VectorNav GPS1；没有启动新回放。Loop44 GPS1 的高质量筛选子集为 4,217/4,589 点，但 Header 是接收时刻，fix=8 的厂商/项目语义及有效测量历元未独立标定。把当前 ESKF 内部 IMU 状态按配置杆臂转换到 GPS1 天线后，固定 0 ms 的 GNSS 相对 XY RMSE/P95 为 2.448/4.250 m；沿用历史、未经标定的 −75 ms 假设则为 0.583/1.030 m。历史生产 EKF 在相同 GPS 筛选口径下分别为 2.752/4.824 m 与 0.510/0.808 m，时间假设会翻转方案排序；这不是绝对精度排名。1/2/5/10 s 相对位移误差也对时移敏感，详细数值见 [FA14 报告增补](adaptive_ndt_20261210/FA13_MAPB_RESIDUAL_AUDIT.md#fa14-实车地图溯源与定位精度证据-2026-12-18)。当前 ESKF 与 NDT 的 18,278 个同 Header base_link 位置分离 RMSE 为 0.721 m（P50/P95 0.423/1.406 m），只表示闭环内部差异；事件未保存完整 NDT 四元数，不能给 NDT 绝对位置/航向精度。
