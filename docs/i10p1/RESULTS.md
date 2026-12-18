@@ -26,7 +26,7 @@
 
 ## 对八项问题的回答
 
-1. **历史small_gicp延迟与可复用代码**：旧G2统计P99约47ms、max117ms，不能承诺50ms预算；源KDTree/KNN协方差、每轮对应与残差、目标ROI重建和线程调度均可能贡献。`ndt_test aa50e354`已有目标/source缓存、OMP和有界TBB、刚体/有限性检查、阶段diagnostics，本轮直接复用。旧Python实验、额外谱修正和未标定位姿R不直接搬入。
+1. **历史small_gicp延迟与可复用代码**：旧G2统计P99约47ms、max117ms，不能承诺50ms预算；源KDTree/KNN协方差、每轮对应与残差、目标ROI重建和线程调度均可能贡献。原版 `aa50e354`（[I10 保留的适配器](../../experimental/lidar/ndt_test/src/gicp_registration.cpp)，[来源说明](../../experimental/lidar/ndt_test/ORIGIN.md)）已有目标/source缓存、OMP和有界TBB、刚体/有限性检查、阶段diagnostics，本轮直接复用。旧Python实验、额外谱修正和未标定位姿R不直接搬入。
 2. **FAR与small_gicp区别**：G1是CPU KD最近点、KNN20、右SE3(rotation,translation)及原生LM；FAR是GPU哈希体素27邻域局部搜索、CUDA_GICP_EXT 10邻居/40点每体素、左SE3(translation,rotation)、原生CAUCHY与GN、GPU归约+CPU小矩阵解。两者SVD协方差谱有共同来源但邻域、稀疏/无协方差处理和目标不同，未宣称数学等价。FastVGICPCuda目标是Gaussian体素、多体素关联及sqrt(n)权重，另有区别。
 3. **FAR移植范围**：已编译运行原生CUDA GICP、cuCollections VoxelHashMap、点normal/cov、GPU对应与归约、原生求解，并仅作接口/生命周期修复。固定目标按ROI代际一次add、GPU驻留复用，不调用update_points或插入扫描；源frame_map仍按原算法每帧更新。因此合成层面确实是固定先验目标适配。未实现完整全球GPU地图、异步ROI预取、长期CUDA压力验证或FAR整套后端。
 4. **坏Seed保护与诊断**：原历史Header ESKF Seed、刚体/数值/支持检查、明确失败退出、迭代/原生目标/支持/Seed差值和原有后端原始保护；不把收敛/低目标当正确。没有新增多Seed搜索、自动重定位或全局分支认证。正常/扰动/历史漂移Seed的真实帧测试接口已保留，尚未开展。
@@ -38,7 +38,7 @@
 | 机制 | 当前状态 |
 |---|---|
 | G0 CUDA-NDT / I9 ESKF A | 数学/默认配置保留，单测回归通过；本轮不重跑Loop8 |
-| G1 small_gicp OMP/TBB / 静态目标缓存 | 直接复用ndt_test，合成/编译/桥接验证 |
+| G1 small_gicp OMP/TBB / 静态目标缓存 | 直接复用原版适配器的 [I10 副本](../../experimental/lidar/ndt_test/src/gicp_registration.cpp)，合成/编译/桥接验证 |
 | G2 FAR CUDA固定ROI / 原子输出 | 移植并合成验证，未真实地图验证 |
 | G3平面查询/残差/J/信息/MAP迭代/版本化去重与路由receipt | 独立原型已验证，默认没有在线调用路径 |
 | G3在线历史事件/DelayedReplay点云载荷 | 设计完成，未实现 |

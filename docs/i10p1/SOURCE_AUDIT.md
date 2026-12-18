@@ -6,7 +6,7 @@
 
 | 实际参考 | commit | 许可证 | 适配边界 |
 |---|---|---|---|
-| auto-eagle `ndt_test` | `aa50e35467f89b4963f882d1f5abaace46d0ce70` | 项目原有许可 | 直接复用 GicpRegistration；不切分支、不整分支合并 |
+| auto-eagle 旧 `ndt_test`（本地标签 `archive/ndt_test-2026-12-18`） | `aa50e35467f89b4963f882d1f5abaace46d0ce70` | 项目原有许可 | [I10 保留的 GicpRegistration 源码](../../experimental/lidar/ndt_test/src/gicp_registration.cpp)；[提取与差异记录](../../experimental/lidar/ndt_test/ORIGIN.md) |
 | [small_gicp](https://github.com/koide3/small_gicp/tree/fa0cfc983417c044b6036f71dfa448038bb9c820) | `fa0cfc983417c044b6036f71dfa448038bb9c820` | MIT | 原生 GICPFactor、LM、协方差和OMP/TBB |
 | [FAR-LIO](https://github.com/TUMFTM/FAR-LIO/tree/ef20510316ad1f8dbf2e428e4a193f700493eccd) | `ef20510316ad1f8dbf2e428e4a193f700493eccd` | Apache-2.0 | 仅 CUDA GICP/Map/Utils；不移植EKF/周期融合/地图更新 |
 | [FAST_LIO](https://github.com/hku-mars/FAST_LIO/tree/7cc4175de6f8ba2edf34bab02a42195b141027e9) | `7cc4175de6f8ba2edf34bab02a42195b141027e9` | GPL-2.0 | 源码/论文研究；G3独立推导，不复制其实现/IKFoM |
@@ -17,7 +17,7 @@
 
 ## 历史实现与证据
 
-1. `ndt_test:src/a2rl_localization/lidar_ndt/src/gicp_registration.cpp` 的 `Impl::alignLocked/buildTree/estimateCovariances/solve` 已包含不可变目标所有权、pointer/version/ROI generation缓存、源缓存、OMP及TBB task_arena、刚体Seed/点数/非有限检查。`ndt_process.cpp` 已有选择器与shadow编排。G1直接提取该类到 `experimental/lidar/ndt_test` 并编译；没有再写另一个求解器。新增仅原生Hessian诊断导出、统一Header元数据和资源接口。ROS路径直接传原有PCL shared_ptr，避免测试用Eigen适配的来回转换。原生small_gicp仍是原数学目标；不启用旧small_vgicp/FAST_VGICP候选、不搬shadow并行帧。
+1. 原版 `aa50e354:src/a2rl_localization/lidar_ndt/src/gicp_registration.cpp`（[I10 现有副本](../../experimental/lidar/ndt_test/src/gicp_registration.cpp)） 的 `Impl::alignLocked/buildTree/estimateCovariances/solve` 已包含不可变目标所有权、pointer/version/ROI generation缓存、源缓存、OMP及TBB task_arena、刚体Seed/点数/非有限检查。`ndt_process.cpp` 已有选择器与shadow编排。G1直接提取该类到 `experimental/lidar/ndt_test` 并编译；没有再写另一个求解器。新增仅原生Hessian诊断导出、统一Header元数据和资源接口。ROS路径直接传原有PCL shared_ptr，避免测试用Eigen适配的来回转换。原生small_gicp仍是原数学目标；不启用旧small_vgicp/FAST_VGICP候选、不搬shadow并行帧。
 2. G2历史目录 `/media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_gicp15d_pipeline/g2_closed_loop/` 的lap_g0_summary记录1468帧、1401次延迟15D更新、67次无收敛，wall P50/P95/P99/max 20.123/30.356/47.047/117.293ms。它明确标记actual_small_gicp=true、actual_CUDA=false（仅Deskew用CUDA），不是本轮G2 CUDA候选。旧工程R被标UNQUALIFIED，不搬它的R或“已验证实时”结论。
 3. `audits/i6_8_small_gicp_8threads/scripts/small_threads.cpp` 实际分别计时目标tree/cov、源tree/cov和align；TBB arena控制线程数，缓存map_id目标。长尾可能来自源每帧KD树/KNN协方差、反复对应查询/迭代、ROI目标重建及调度竞争；只看align均值不能定位原因。该脚本和ndt_test适配可复用；本轮未重跑旧数据或认定最优线程数。
 4. `/media/ltc/新加卷/autoeagle/eskf_data/archive/legacy_research/phases/phase_bg_far_lio/c4/reports_final/FINAL_CONCLUSION.md` 和 `LOOP44_1013_FAILURE_RECONSTRUCTION.md` 记录正确/错误分支切换、地图支撑及重复观测收缩问题；这属于历史报告证据，不把历史标签当独立真值，也不移植同物理观测重复融合。
