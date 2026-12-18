@@ -15,8 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME} "msg/LidarMatch.idl" "srv/SetSensorMo
 add_library(eskf_core
   src/kalman_filter/eskf_state.cpp src/kalman_filter/imu_propagation.cpp src/kalman_filter/covariance.cpp src/kalman_filter/eskf_filter.cpp src/delayed_replay.cpp
   src/measurements/lidar_pose.cpp src/measurements/gnss_position.cpp src/measurements/optical_velocity.cpp src/measurements/wheel_velocity.cpp
-  src/manager/lidar_observation_manager.cpp src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp src/output_predictor.cpp
-  src/sim8_credibility_supervisor.cpp)
+  src/manager/lidar_observation_manager.cpp src/manager/imu_input_manager.cpp src/manager/velocity_input_manager.cpp src/manager/initialization_manager.cpp src/manager/sensor_mode_manager.cpp src/manager/state_machine.cpp src/state_estimator.cpp src/output_predictor.cpp)
 target_include_directories(eskf_core PUBLIC include)
 target_link_libraries(eskf_core Eigen3::Eigen)
 add_library(eskf_ros
@@ -41,14 +40,6 @@ if(BUILD_TESTING)
   target_link_libraries(test_lidar_manager eskf_core Eigen3::Eigen)
   ament_add_gtest(test_core test/test_core.cpp)
   target_link_libraries(test_core eskf_core Eigen3::Eigen)
-  ament_add_gtest(test_sim8_supervisor test/test_sim8_supervisor.cpp)
-  target_link_libraries(test_sim8_supervisor eskf_core Eigen3::Eigen)
-  ament_add_gtest(test_sim8_c1 test/test_sim8_c1.cpp)
-  target_link_libraries(test_sim8_c1 eskf_core Eigen3::Eigen)
-  ament_add_gtest(test_sim8_c2 test/test_sim8_c2.cpp)
-  target_link_libraries(test_sim8_c2 eskf_core Eigen3::Eigen)
-  ament_add_gtest(test_sim8_fixed test/test_sim8_fixed.cpp)
-  target_link_libraries(test_sim8_fixed eskf_core Eigen3::Eigen)
   ament_add_gtest(test_adapters test/test_adapters.cpp)
   target_link_libraries(test_adapters eskf_ros Eigen3::Eigen)
   ament_target_dependencies(test_adapters sensor_msgs geometry_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs)

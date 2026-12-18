@@ -17,7 +17,6 @@
 #include "eskf_localizer/manager/lidar_observation_manager.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
-#include "eskf_localizer/sim8_credibility_supervisor.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -176,28 +175,6 @@ public:
     research_kistler_gain_zero_rows_ = rows;
   }
 
-  /** @brief Read-only SIM-8 credibility supervisor (C0: disabled and inert). */
-  const Sim8CredibilitySupervisor& sim8() const { return sim8_; }
-  /** @brief Mutable SIM-8 configuration entry, set once before any events. */
-  Sim8CredibilitySupervisor::Config& sim8Config() { return sim8_.config(); }
-  /** @brief Newest committed supervisor state (same convention as lidarState()). */
-  Sim8CredibilitySupervisor::State sim8State() const {
-    return snapshots_.empty() ? base_.sim8_state : snapshots_.back().sim8_state;
-  }
-  /** @brief Supervisor state after a retained event, for the canonical trace. */
-  Sim8CredibilitySupervisor::State sim8StateAtEvent(uint64_t id) const {
-    for (size_t i = 0; i < events_.size() && i < snapshots_.size(); ++i)
-      if (events_[i].id == id) return snapshots_[i].sim8_state;
-    return sim8State();
-  }
-  /// Optical (Kistler) velocity veto from the committed snapshot; V1/C2 populate it.
-  bool sim8OpticalVeto() const { return sim8_.opticalVeto(sim8State()); }
-  /// Any active velocity-source veto from the committed snapshot.
-  bool sim8Veto() const {
-    const auto s = sim8State();
-    return sim8_.opticalVeto(s) || sim8_.wheelVeto(s);
-  }
-
 private:
   /// Nominal estimate and held IMU value immediately before retained events.
   struct Snapshot
@@ -205,7 +182,6 @@ private:
     Estimate estimate;
     ImuSample held;
     LidarObservationManager::State lidar_state;
-    Sim8CredibilitySupervisor::State sim8_state;
   };
 
   bool step(Snapshot& s, const SensorEvent& event, std::string& reason,
@@ -221,16 +197,11 @@ private:
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
   uint16_t research_kistler_gain_zero_rows_ = 0;
-  /// IMU origin in base_link, used to express supervisor pose-ring positions in
-  /// the same base frame as the raw NDT pose.
-  Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   LidarPoseObservation lidar_;
   LidarObservationManager lidar_manager_;
   GnssPositionObservation gnss_;
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;
-  /// SIM-8 credibility supervisor; default-constructed disabled in C0.
-  Sim8CredibilitySupervisor sim8_;
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
 };

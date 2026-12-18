@@ -363,40 +363,7 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 StateEstimator::VelocityReports StateEstimator::processOptical(
     const OpticalVelocityMeasurement& sample)
 {
-  if (replay_.sim8().enabled()) {
-    // Raw SIM-8 tap: fused normal dispatch still runs below; the shadow event
-    // only advances the supervisor window and never fuses or re-seeds. Convert
-    // the sensor-plane measurement to base_link velocity using the same frozen
-    // extrinsics and angular lever-arm model as the observation equation.
-    // The shadow reference is causal: a later-arriving/future IMU sample must
-    // not be used to explain an earlier Kistler Header. If the latest selected
-    // IMU is ahead of this sample, abstain; the supervisor may still use Wheel.
-    const bool causal_imu = have_imu_ && last_imu_.stamp_ns <= sample.stamp_ns;
-    const int64_t imu_age = causal_imu ? sample.stamp_ns - last_imu_.stamp_ns :
-        std::numeric_limits<int64_t>::max();
-    if (causal_imu && imu_age <= 20'000'000LL) {
-      OpticalVelocityMeasurement shadow = sample;
-      const Eigen::Vector3d omega = last_imu_.omega - replay_.current().x.bg;
-      const Eigen::Vector3d sensor_velocity = R_imu_optical_ *
-          Eigen::Vector3d(sample.xy.x(), sample.xy.y(), 0.0);
-      const Eigen::Vector3d imu_velocity = sensor_velocity - omega.cross(optical_in_imu_);
-      const Eigen::Vector3d base_velocity = imu_velocity - omega.cross(imu_in_base_);
-      shadow.xy = base_velocity.head<2>();
-      shadow.supervisor_only = true;
-      submit({shadow.stamp_ns, nextEventId(), shadow}, "KISTLER_SHADOW");
-    }
-  }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
-  if (replay_.sim8().enabled() && replay_.sim8().config().velocity.fallback &&
-      replay_.sim8OpticalVeto()) {
-    // OPTICAL_FAULT fallback (§6.3): Kistler x is not submitted while vetoed;
-    // the shadow tap above keeps detection alive and Wheel becomes the source.
-    // Drop the pre-veto deferred queue so stale low-speed Kistler x cannot be
-    // replayed into the filter after the veto clears.
-    velocity_input_.drain(sample.stamp_ns, false, false);
-    VelocityReports reports;
-    return reports;
-  }
   VelocityReports reports;
   const auto selected = velocity_input_.ingestOptical(sample);
   updateStationaryEvidence();
@@ -408,19 +375,9 @@ StateEstimator::VelocityReports StateEstimator::processOptical(
 StateEstimator::VelocityReports StateEstimator::processWheel(
     const WheelVelocityMeasurement& sample, bool native_wheel)
 {
-  if (replay_.sim8().enabled()) {
-    // Submit before the Kistler suppression early return so a suppressed Wheel
-    // sample still feeds the supervisor window and never fuses.
-    WheelVelocityMeasurement shadow = sample;
-    shadow.supervisor_only = true;
-    submit({shadow.stamp_ns, nextEventId(), shadow}, "WHEEL_SHADOW");
-  }
   if (replay_.current().x.stamp_ns == 0) recordSeedCandidate(sample);
   // Suppression follows the velocity observation that the filter actually
   // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.
-  const bool optical_veto = replay_.sim8().enabled() &&
-      replay_.sim8().config().velocity.fallback && replay_.sim8OpticalVeto();
-  velocity_input_.setOpticalVeto(optical_veto);
   const bool kistler_x_fused = fusion_.have_velocity && !fusion_.velocity_from_wheel &&
       fusion_.velocity_stamp_ns > 0 &&
       std::abs(sample.stamp_ns - fusion_.velocity_stamp_ns) <=
@@ -694,7 +651,6 @@ void StateEstimator::complete(Submission& report, const SensorEvent& event,
 {
   if (!result.revised_decisions.empty()) reconcileRevisions(result.revised_decisions);
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
-  completed.sim8_state = replay_.sim8StateAtEvent(event.id);
   if (header_update && header_update->available) completed.header_update = *header_update;
   if (frontier_before) {
     completed.has_trace_before = true;

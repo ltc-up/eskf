@@ -11,7 +11,6 @@
 
 #include "eskf_localizer/eskf_node.hpp"
 #include "eskf_localizer/adapters/sensor_adapter.hpp"
-#include "eskf_localizer/sim8_credibility_supervisor.hpp"
 
 namespace eskf_localizer {
 using std::placeholders::_1;
@@ -165,52 +164,6 @@ void EskfNode::declareParameters()
   declare_parameter("lidar.monitor_action", std::string("downweight"));
   declare_parameter("lidar.monitor_normal_scale",
                     std::vector<double>{0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870});
-  // SIM-8 credibility supervisor (default disabled; §10.1 parameter contract).
-  declare_parameter("sim8.enable", false);
-  declare_parameter("sim8.diagnostics_only", false);
-  declare_parameter("sim8.covariance_repair", false);
-  declare_parameter("sim8.sentinel_policy", std::string("reject"));
-  declare_parameter("sim8.sentinel_substitute", false);
-  declare_parameter("sim8.soft_nis", 6.0);
-  declare_parameter("sim8.residual_gate", true);
-  declare_parameter("sim8.residual_gate_m", 0.50);
-  declare_parameter("sim8.residual_gate_ratio", 0.50);
-  declare_parameter("sim8.residual_gate_tol_m", 0.50);
-  declare_parameter("sim8.residual_gate_jump_m", 0.50);
-  declare_parameter("sim8.residual_gate_hold_max_s", 2.0);
-  declare_parameter("sim8.motion.enable", false);
-  declare_parameter("sim8.motion.k_sigma", 4.0);
-  declare_parameter("sim8.motion.wheel_sigma_scale", 1.5);
-  declare_parameter("sim8.motion.sigma_floor_m", 0.0);
-  declare_parameter("sim8.motion.max_dt_s", 0.35);
-  declare_parameter("sim8.motion.window_s", 0.5);
-  declare_parameter("sim8.motion.window_tol_m", 0.40);
-  declare_parameter("sim8.motion.persistence_n", 2);
-  declare_parameter("sim8.motion.persistence_m", 3);
-  declare_parameter("sim8.velocity.window_s", 0.5);
-  declare_parameter("sim8.velocity.disagree_mps", 0.60);
-  declare_parameter("sim8.velocity.severe_disagree_mps", 2.5);
-  declare_parameter("sim8.velocity.zero_eps_mps", 0.05);
-  declare_parameter("sim8.velocity.zero_other_mps", 0.5);
-  declare_parameter("sim8.velocity.zero_dwell_s", 0.5);
-  declare_parameter("sim8.velocity.fallback", false);
-  declare_parameter("sim8.recovery.enable", false);
-  declare_parameter("sim8.recovery.min_dp_m", 0.40);
-  declare_parameter("sim8.recovery.max_dp_m", 2.0);
-  declare_parameter("sim8.recovery.attribution_cos", 0.80);
-  declare_parameter("sim8.recovery.orth_tol_m", 0.50);
-  declare_parameter("sim8.recovery.magnitude_tol_m", 0.50);
-  declare_parameter("sim8.recovery.lateral_tol_m", 0.30);
-  declare_parameter("sim8.recovery.longitudinal_ratio", 0.80);
-  declare_parameter("sim8.recovery.cap_rate_mps", 3.0);
-  declare_parameter("sim8.recovery.cap_max_m", 0.30);
-  declare_parameter("sim8.recovery.beta_max_m2", 4.0);
-  declare_parameter("sim8.recovery.corr_max_m", 2.0);
-  declare_parameter("sim8.recovery.max_recovery_s", 1.0);
-  declare_parameter("sim8.recovery.suppress_s", 0.5);
-  declare_parameter("sim8.recovery.suppress_max_s", 2.0);
-  declare_parameter("sim8.recovery.confirm_frames", 2);
-  declare_parameter("sim8.recovery.yaw_enable", false);
   declare_parameter("research.sim7_quality_reject.enabled", false);
   declare_parameter("research.sim7_quality_reject.start_s", 0.);
   declare_parameter("research.sim7_quality_reject.end_s", 0.);
@@ -405,71 +358,6 @@ void EskfNode::configureCore()
     lc.monitor.normal_scale[i]=normal_scale[i];
   }
   estimator_->configureLidar(lc);
-  Sim8CredibilitySupervisor::Config sc;
-  sc.enable = get_parameter("sim8.enable").as_bool();
-  sc.diagnostics_only = get_parameter("sim8.diagnostics_only").as_bool();
-  sc.covariance_repair = get_parameter("sim8.covariance_repair").as_bool();
-  sc.sentinel_policy = get_parameter("sim8.sentinel_policy").as_string();
-  sc.sentinel_substitute = get_parameter("sim8.sentinel_substitute").as_bool();
-  sc.soft_nis = get_parameter("sim8.soft_nis").as_double();
-  sc.residual_gate = get_parameter("sim8.residual_gate").as_bool();
-  sc.residual_gate_m = get_parameter("sim8.residual_gate_m").as_double();
-  sc.residual_gate_ratio = get_parameter("sim8.residual_gate_ratio").as_double();
-  sc.residual_gate_tol_m = get_parameter("sim8.residual_gate_tol_m").as_double();
-  sc.residual_gate_jump_m = get_parameter("sim8.residual_gate_jump_m").as_double();
-  sc.residual_gate_hold_max_s = get_parameter("sim8.residual_gate_hold_max_s").as_double();
-  sc.motion.enable = get_parameter("sim8.motion.enable").as_bool();
-  sc.motion.k_sigma = get_parameter("sim8.motion.k_sigma").as_double();
-  sc.motion.wheel_sigma_scale = get_parameter("sim8.motion.wheel_sigma_scale").as_double();
-  sc.motion.sigma_floor_m = get_parameter("sim8.motion.sigma_floor_m").as_double();
-  sc.motion.max_dt_s = get_parameter("sim8.motion.max_dt_s").as_double();
-  sc.motion.window_s = get_parameter("sim8.motion.window_s").as_double();
-  sc.motion.window_tol_m = get_parameter("sim8.motion.window_tol_m").as_double();
-  sc.motion.persistence_n =
-      static_cast<unsigned>(get_parameter("sim8.motion.persistence_n").as_int());
-  sc.motion.persistence_m =
-      static_cast<unsigned>(get_parameter("sim8.motion.persistence_m").as_int());
-  sc.velocity.window_s = get_parameter("sim8.velocity.window_s").as_double();
-  sc.velocity.disagree_mps = get_parameter("sim8.velocity.disagree_mps").as_double();
-  sc.velocity.severe_disagree_mps = get_parameter("sim8.velocity.severe_disagree_mps").as_double();
-  sc.velocity.zero_eps_mps = get_parameter("sim8.velocity.zero_eps_mps").as_double();
-  sc.velocity.zero_other_mps = get_parameter("sim8.velocity.zero_other_mps").as_double();
-  sc.velocity.zero_dwell_s = get_parameter("sim8.velocity.zero_dwell_s").as_double();
-  sc.velocity.fallback = get_parameter("sim8.velocity.fallback").as_bool();
-  sc.recovery.enable = get_parameter("sim8.recovery.enable").as_bool();
-  sc.recovery.min_dp_m = get_parameter("sim8.recovery.min_dp_m").as_double();
-  sc.recovery.max_dp_m = get_parameter("sim8.recovery.max_dp_m").as_double();
-  sc.recovery.attribution_cos = get_parameter("sim8.recovery.attribution_cos").as_double();
-  sc.recovery.orth_tol_m = get_parameter("sim8.recovery.orth_tol_m").as_double();
-  sc.recovery.magnitude_tol_m = get_parameter("sim8.recovery.magnitude_tol_m").as_double();
-  sc.recovery.lateral_tol_m = get_parameter("sim8.recovery.lateral_tol_m").as_double();
-  sc.recovery.longitudinal_ratio = get_parameter("sim8.recovery.longitudinal_ratio").as_double();
-  sc.recovery.cap_rate_mps = get_parameter("sim8.recovery.cap_rate_mps").as_double();
-  sc.recovery.cap_max_m = get_parameter("sim8.recovery.cap_max_m").as_double();
-  sc.recovery.beta_max_m2 = get_parameter("sim8.recovery.beta_max_m2").as_double();
-  sc.recovery.corr_max_m = get_parameter("sim8.recovery.corr_max_m").as_double();
-  sc.recovery.max_recovery_s = get_parameter("sim8.recovery.max_recovery_s").as_double();
-  sc.recovery.suppress_s = get_parameter("sim8.recovery.suppress_s").as_double();
-  sc.recovery.suppress_max_s = get_parameter("sim8.recovery.suppress_max_s").as_double();
-  sc.recovery.confirm_frames =
-      static_cast<unsigned>(get_parameter("sim8.recovery.confirm_frames").as_int());
-  sc.recovery.yaw_enable = get_parameter("sim8.recovery.yaw_enable").as_bool();
-  sc.validate();
-  if (sc.enable && lc.mode == LidarObservationManager::Mode::LegacyFixed) {
-    throw std::invalid_argument("SIM8_REQUIRES_MANAGED_LIDAR_MODE");
-  }
-  // SIM-7 mechanism injection and SIM-8 share the managed rejection path and
-  // must never be enabled together.
-  if (sc.enable && lc.sim7_quality_reject.enable) {
-    throw std::invalid_argument("SIM8_CONFLICTS_SIM7_QUALITY_REJECT");
-  }
-  // Sentinel substitution is enabled only when the policy and the explicit
-  // substitution switch agree; any other combination keeps the baseline reject.
-  lidar_adapter_.setSentinelPolicy(
-      (sc.sentinel_policy == "substitute_calibrated_r" && sc.sentinel_substitute)
-          ? LidarPoseAdapter::SentinelPolicy::SubstituteCalibratedR
-          : LidarPoseAdapter::SentinelPolicy::Reject);
-  estimator_->sim8Config() = sc;
   lidar_preserve_invalid_=lc.mode!=LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
     lidar_observation_pub_=create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
@@ -516,15 +404,7 @@ void EskfNode::configureCore()
         << "innovation0,innovation1,innovation2,innovation3,innovation4,innovation5,"
         << "R0,R1,R2,R3,R4,R5,m0,m1,m2,m3,m4,m5,m6,m7,revised,"
         << "event_id,observation_id,measurement_fused,measurement_reason,revised_decisions,"
-        << "monitor_statistic,monitor_faulted,"
-        << "sim8_phase,sim8_epoch,rho_l,rho_p,motion_x,motion_y,motion_yaw,"
-        << "motion_win_long_k,motion_win_long_w,motion_win_long_cons,"
-        << "match_kistler,match_wheel,trust_source,vel_mu_x,"
-        << "d_p_window_x,d_p_window_y,d_p_init_x,d_p_init_y,d_p_rem_x,d_p_rem_y,"
-        << "d_p_cand_x,d_p_cand_y,d_p_cand_valid,r_x,r_y,r_yaw,"
-        << "base_nis,raw_model_nis,beta,beta_sign_ok,c_actual,c_max,corr_total,"
-        << "veto_source,suppress_wheel,suppress_until_ns,would_be_veto,"
-        << "sentinel_substituted,fitness_bypassed,shadow,action,sim8_reason\n";
+        << "monitor_statistic,monitor_faulted\n";
     estimator_->setEventTraceEnabled(true);
   }
   const auto gain_path = get_parameter("research.kistler_gain_path").as_string();
@@ -613,7 +493,6 @@ void EskfNode::configureCore()
         (shadow_gain_mode_ & 1 ? attitude_rows : 0) |
         (shadow_gain_mode_ & 2 ? bias_rows : 0));
     shadow_estimator_->setResearchVelocityMode(static_cast<uint8_t>(shadow_velocity_mode));
-    shadow_estimator_->sim8Config() = sc;
     shadow_estimator_->setReliabilityFirstLowSpeed(
         get_parameter("kistler.reliability_first_low_speed").as_bool());
     if (!shadow_estimator_->setModes(m, why))
@@ -1398,33 +1277,7 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
     }
     event_trace_file_ << ',' << update.monitor_statistic << ','
         << (update.monitor_faulted ? 1 : 0);
-    const auto& s8 = completed.sim8_state;
-    bool shadow = false;
-    if (const auto* o = std::get_if<OpticalVelocityMeasurement>(&event.data))
-      shadow = o->supervisor_only;
-    else if (const auto* w = std::get_if<WheelVelocityMeasurement>(&event.data))
-      shadow = w->supervisor_only;
-    event_trace_file_ << ',' << static_cast<int>(s8.phase) << ',' << s8.epoch
-        << ',' << static_cast<int>(s8.rho_l) << ',' << static_cast<int>(s8.rho_p)
-        << ',' << s8.window_dpl[0] << ',' << s8.window_dpl[1] << ',' << s8.window_yaw
-        << ',' << s8.window_k << ',' << s8.window_w << ',' << s8.window_cons
-        << ',' << (s8.match_kistler ? 1 : 0) << ',' << (s8.match_wheel ? 1 : 0)
-        << ',' << static_cast<int>(s8.trust_source) << ',' << s8.vel_mu_x
-        << ',' << s8.d_P_window[0] << ',' << s8.d_P_window[1]
-        << ',' << s8.d_P_init[0] << ',' << s8.d_P_init[1]
-        << ',' << s8.d_P_rem[0] << ',' << s8.d_P_rem[1]
-        << ',' << s8.d_P_candidate[0] << ',' << s8.d_P_candidate[1]
-        << ',' << (s8.d_P_candidate_valid ? 1 : 0)
-        << ',' << s8.frame_r_x << ',' << s8.frame_r_y << ',' << s8.frame_r_yaw
-        << ',' << s8.frame_base_nis << ',' << update.raw_model_nis
-        << ',' << s8.last_beta << ',' << (s8.last_beta_sign_ok ? 1 : 0)
-        << ',' << s8.last_c_actual << ',' << s8.last_c_max << ',' << s8.corr_total
-        << ',' << static_cast<int>(s8.veto_source) << ',' << (s8.suppress_wheel ? 1 : 0)
-        << ',' << s8.suppress_until_ns << ',' << (s8.would_be_veto ? 1 : 0)
-        << ',' << (s8.frame_reject_sentinel_unverified ? 1 : 0)
-        << ',' << (s8.frame_bypass_monitor ? 1 : 0) << ',' << (shadow ? 1 : 0)
-        << ',' << static_cast<int>(s8.last_action) << ',' << s8.reject_reason.data()
-        << '\n';
+    event_trace_file_ << '\n';
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
