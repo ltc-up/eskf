@@ -56,6 +56,7 @@ def main():
         message.header.stamp.sec = ns // 1_000_000_000
         message.header.stamp.nanosec = ns % 1_000_000_000
     velocity_origin = None
+    imu_headers = []
     def maintain_live_inputs(duration_s, imu_enabled=True, vectornav_enabled=True,
                              velocity_enabled=True, lidar_enabled=True):
         nonlocal velocity_origin
@@ -71,6 +72,7 @@ def main():
                 stamp(imu, ns)
                 imu.linear_acceleration.z = 9.80665
                 imu_pub.publish(imu)
+                imu_headers.append(ns)
             if vectornav_enabled:
                 vn = ImuGroup()
                 vn.header.frame_id = 'vectornav'
@@ -175,7 +177,8 @@ def main():
         assert prediction_poses, 'initialized ESKF prediction should be visible before activation'
         assert state_messages[-1].data == 'INITIALIZED', state_messages[-1].data
         request = GetHistoricalPose.Request()
-        query_ns = time.time_ns() - 50_000_000
+        assert len(imu_headers) >= 12
+        query_ns = imu_headers[-12]
         request.stamp.sec = query_ns // 1_000_000_000
         request.stamp.nanosec = query_ns % 1_000_000_000
         future = history_client.call_async(request)
@@ -223,10 +226,13 @@ def main():
         receive_lidar = latest['eskf_localizer/receive/LIDAR']
         assert receive_lidar.message == 'RECEIVING', receive_lidar.message
         maintain_live_inputs(0.45, velocity_enabled=False)
-        assert state_messages[-1].data in ('DEGRADED', 'LOST'), (
-            'velocity outage must be visible in health state')
+        latest = {s.name: s for array in diagnostics for s in array.status}
+        assert latest['eskf_localizer/receive/KISTLER'].message == 'RECEIVE_TIMEOUT'
+        assert latest['eskf_localizer/receive/WHEEL'].message == 'RECEIVE_TIMEOUT'
         maintain_live_inputs(0.8)
-        assert state_messages[-1].data == 'TRACKING', 'health did not recover after velocity restore'
+        latest = {s.name: s for array in diagnostics for s in array.status}
+        assert latest['eskf_localizer/receive/KISTLER'].message == 'RECEIVING'
+        assert state_messages[-1].data == 'TRACKING', 'position tracking did not survive velocity dropout'
         print(f'SMOKE_OK odometry_count={len(poses)} prediction_count={len(prediction_poses)} '
               f'history=true mode_switch=true first_position_timeout_recovery=true '
               f'invalid_frame=true receive_timeout_recovery=true '
