@@ -168,11 +168,20 @@ void EskfNode::configureCore()
   bosch_adapter_ = std::make_unique<ImuAdapter>(imu.rotation());
   vectornav_adapter_ = std::make_unique<ImuAdapter>(vn.rotation());
   ImuInputManager::Config imu_config;
-  imu_config.bosch_timeout_ns =
-      static_cast<int64_t>(get_parameter("imu.bosch_timeout_ms").as_double() * 1e6);
-  imu_config.pair_window_ns =
-      static_cast<int64_t>(get_parameter("imu.pair_window_ms").as_double() * 1e6);
-  imu_config.calibration_min_pairs = get_parameter("imu.calibration_min_pairs").as_int();
+  const auto interval_ns = [this](const char* name) {
+    const double ns = get_parameter(name).as_double() * 1e6;
+    if (!std::isfinite(ns) || ns < 1. || ns >= static_cast<double>(INT64_MAX)) {
+      throw std::invalid_argument(std::string("invalid IMU interval: ") + name);
+    }
+    return static_cast<int64_t>(ns);
+  };
+  imu_config.bosch_timeout_ns = interval_ns("imu.bosch_timeout_ms");
+  imu_config.pair_window_ns = interval_ns("imu.pair_window_ms");
+  const auto pairs = get_parameter("imu.calibration_min_pairs").as_int();
+  if (pairs < 1 || pairs > std::numeric_limits<int>::max()) {
+    throw std::invalid_argument("invalid imu.calibration_min_pairs");
+  }
+  imu_config.calibration_min_pairs = static_cast<int>(pairs);
   imu_config.vectornav_fallback = get_parameter("use_vectornav_fallback").as_bool();
   imu_config.bosch_fir = get_parameter("imu.bosch_fir").as_double_array();
   imu_config.vectornav_fir = get_parameter("imu.vectornav_fir").as_double_array();

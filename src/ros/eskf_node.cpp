@@ -22,8 +22,6 @@ constexpr double kGnssOriginAltitudeM = 0.0;
 /// global_init publishes the pose only after BBS/NDT succeeds, with Header=publish time.
 /// Five seconds allows callback/compute scheduling while rejecting an old transient-local latch.
 constexpr int64_t kGlobalInitPoseFreshnessNs = 5000000000LL;
-/// Bounded receive-to-filter FIFO for all sensor and initialization events.
-
 constexpr size_t kMaxInputsPerTick = 16;
 constexpr auto kComputeTickBudget = std::chrono::milliseconds(3);
 
@@ -358,9 +356,6 @@ void EskfNode::createServices()
  */
 void EskfNode::tryInitialize()
 {
-  if (!estimator_->haveImu()) {
-    return;
-  }
   estimator_->initializeIfReady();
   if (shadow_estimator_) {
     shadow_estimator_->initializeIfReady();
@@ -891,6 +886,7 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
                   static_cast<long>(pose_stamp_ns));
       return;
     }
+    const auto serial = estimator_->initializationReport().serial;
     estimator_->acceptInitialPose(
         Eigen::Vector3d(m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
         Q.toRotationMatrix(),
@@ -914,7 +910,7 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
                 m->pose.pose.position.y,
                 m->pose.pose.position.z);
     tryInitialize();
-    if (!estimator_->initialized() && estimator_->initializationReport().rejection.empty()) {
+    if (!estimator_->initialized() && serial == estimator_->initializationReport().serial) {
       RCLCPP_INFO(get_logger(), "INITIALIZATION_WAITING_FOR_IMU");
     }
   } catch (const std::invalid_argument& error) {

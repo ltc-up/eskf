@@ -46,13 +46,15 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
   if (rejection) {
     rejection->clear();
   }
-  if (expireInitialPose(SteadyClock::now())) {
+  const auto now = SteadyClock::now();
+  if (expireInitialPose(now)) {
     if (rejection) {
       *rejection = init_report_.rejection;
     }
     return false;
   }
-  if (!init_.ready() || initialized()) {
+  if (!init_.ready() || initialized() ||
+      now - last_selected_imu_steady_ > std::chrono::milliseconds(100)) {
     return false;
   }
   const auto timing = init_.resolveTiming(imu_history_);

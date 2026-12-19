@@ -1,3 +1,6 @@
+#include "eskf_localizer/ros/eskf_node.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
+
 #include <gtest/gtest.h>
 #include <csignal>
 #include <cstdlib>
@@ -412,9 +415,6 @@ TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
 }
 
 } // namespace
-
-#include "eskf_localizer/ros/eskf_node.hpp"
-#include "eskf_localizer/adapters/message_utils.hpp"
 
 namespace eskf_localizer {
 

@@ -1451,3 +1451,19 @@ TEST(Initialization, PoseBeforeImuExpiresAndRewindClearsIdentity)
   imu.force.z() = 9.80665;
   EXPECT_TRUE(estimator.processSelectedImu(imu).initialized_now);
 }
+
+TEST(Initialization, StaleImuCannotAnchorManualPose)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  StateEstimator estimator({}, {}, zero, zero, zero, identity);
+  ImuSample imu;
+  imu.stamp_ns = 1000000000;
+  imu.force.z() = 9.80665;
+  estimator.processSelectedImu(imu, StateEstimator::SteadyClock::now() - std::chrono::seconds(1));
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 0));
+  EXPECT_FALSE(estimator.initializeIfReady());
+  imu.stamp_ns += 5000000;
+  ASSERT_TRUE(estimator.processSelectedImu(imu).initialized_now);
+  EXPECT_EQ(estimator.current().x.stamp_ns, imu.stamp_ns);
+}
