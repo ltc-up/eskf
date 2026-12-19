@@ -74,6 +74,7 @@ public:
   ~EskfNode() override;
 
 private:
+  friend class InputQueueTest;
   // Construction phases keep parameter declaration, core wiring and ROS endpoints separate.
   void declareParameters();
   void configureCore();
@@ -270,6 +271,9 @@ private:
   rclcpp::Service<eskf_localizer::srv::GetHistoricalPose>::SharedPtr history_service_;
   rclcpp::Service<eskf_localizer::srv::Relocalize>::SharedPtr relocalize_service_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_cb_;
+
+  rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr parameter_post_cb_;
+  bool simulation_time_ = false;
 
   // Public diagnostic outputs and periodic state report.
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;

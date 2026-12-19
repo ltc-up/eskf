@@ -412,3 +412,66 @@ TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
 }
 
 } // namespace
+
+#include "eskf_localizer/ros/eskf_node.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
+
+namespace eskf_localizer {
+
+TEST(MessageTime, MalformedTimeCannotAliasManualZero)
+{
+  builtin_interfaces::msg::Time stamp;
+  EXPECT_EQ(stampNs(stamp), 0);
+  stamp.nanosec = 1000000000;
+  EXPECT_LT(stampNs(stamp), 0);
+  stamp.sec = -1;
+  EXPECT_LT(stampNs(stamp), 0);
+}
+
+class InputQueueTest : public ::testing::Test
+{
+protected:
+  void exercise(EskfNode& node)
+  {
+    const auto epoch = node.input_epoch_.load();
+    int called = 0;
+    auto callback = [&called] { ++called; };
+    for (size_t i = 0; i < 2048; ++i) {
+      node.enqueueInput(epoch, callback, true, nullptr);
+    }
+    EXPECT_EQ(node.imu_queue_dropped_window_, 2u);
+    for (int i = 0; i < 3; ++i) {
+      node.enqueueInput(epoch, callback, false, nullptr, true);
+    }
+    EXPECT_EQ(node.imu_queue_.size(), 2048u);
+    EXPECT_EQ(node.input_queue_dropped_window_, 3u);
+    // A receive callback can finish conversion after the epoch changed.
+    ++node.input_epoch_;
+    node.enqueueInput(epoch, callback, true, nullptr);
+    EXPECT_EQ(node.input_queue_dropped_window_, 4u);
+    while (!node.imu_queue_.empty()) {
+      node.processQueuedInputs();
+    }
+    EXPECT_EQ(called, 0);
+    node.enqueueInput(epoch + 1, callback, true, nullptr);
+    node.processQueuedInputs();
+    EXPECT_EQ(called, 1);
+    const auto result = node.set_parameters_atomically(
+        {rclcpp::Parameter("use_legacy_wheel_twist", true), rclcpp::Parameter("use_gnss", 3)});
+    EXPECT_FALSE(result.successful);
+    EXPECT_FALSE(node.use_legacy_wheel_twist_.load());
+    EXPECT_EQ(node.estimator_->modes().use_gnss, 0);
+  }
+};
+
+TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
+{
+  rclcpp::init(0, nullptr);
+  {
+    EskfNode node;
+    exercise(node);
+  }
+  rclcpp::shutdown();
+}
+
+} // namespace eskf_localizer

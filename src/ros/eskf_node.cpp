@@ -290,23 +290,18 @@ void EskfNode::createServices()
         const auto old_modes = m;
         m.use_lidar_pose = req->use_lidar_pose;
         m.use_gnss = req->use_gnss;
-        res->success = estimator_->setModes(m, res->message);
-        if (res->success && shadow_estimator_) {
-          std::string shadow_reason;
-          if (!shadow_estimator_->setModes(m, shadow_reason)) {
-            ++shadow_mismatch_count_;
-            if (shadow_first_mismatch_.empty()) {
-              shadow_first_mismatch_ = "SERVICE_MODE_SET:" + shadow_reason;
-            }
-          }
-        }
+        // Use the same transaction as parameter clients. Never acquire the
+        // ROS parameter lock while holding the estimator lock.
+        const auto result = set_parameters_atomically(
+            {rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
+             rclcpp::Parameter("use_gnss", m.use_gnss)});
+        res->success = result.successful;
+        res->message = result.successful ? "ACCEPT" : result.reason;
         {
           std::lock_guard<std::mutex> l(mutex_);
           res->current_state = trackingStateName(trackingState(now().nanoseconds()));
         }
         if (res->success) {
-          set_parameters({rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
-                          rclcpp::Parameter("use_gnss", m.use_gnss)});
           if (old_modes.use_lidar_pose != m.use_lidar_pose || old_modes.use_gnss != m.use_gnss) {
             RCLCPP_INFO(get_logger(),
                         "ESKF fusion mode LiDAR=%s GNSS=%d",
@@ -507,7 +502,7 @@ void EskfNode::onRelocalize(const std::shared_ptr<eskf_localizer::srv::Relocaliz
 int64_t EskfNode::activeElapsedNs(int64_t now_ns,
                                   std::chrono::steady_clock::time_point steady_now) const
 {
-  if (get_parameter("use_sim_time").as_bool() && active_since_ros_ns_ > 0) {
+  if (simulation_time_ && active_since_ros_ns_ > 0) {
     return std::max<int64_t>(0, now_ns - active_since_ros_ns_);
   }
   if (active_since_steady_.time_since_epoch().count() > 0) {
@@ -530,7 +525,7 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
 bool EskfNode::updateSimulationClockState(int64_t now_ns,
                                           std::chrono::steady_clock::time_point steady_now)
 {
-  return estimator_->observeClock(now_ns, get_parameter("use_sim_time").as_bool(), steady_now);
+  return estimator_->observeClock(now_ns, simulation_time_, steady_now);
 }
 
 /**

@@ -378,7 +378,11 @@ void EskfNode::configureCore()
   }
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();
-  m.use_gnss = get_parameter("use_gnss").as_int();
+  const auto gnss_mode = get_parameter("use_gnss").as_int();
+  if (gnss_mode < 0 || gnss_mode > 2) {
+    throw std::invalid_argument("use_gnss must be 0, 1 or 2");
+  }
+  m.use_gnss = static_cast<int>(gnss_mode);
   m.use_kistler = get_parameter("use_kistler").as_bool();
   m.use_wheel_fallback = get_parameter("use_wheel_fallback").as_bool();
   use_legacy_wheel_twist_.store(get_parameter("use_legacy_wheel_twist").as_bool());
@@ -475,8 +479,7 @@ void EskfNode::configureCore()
 /** @brief Install atomic runtime mode validation for ROS parameter updates. */
 void EskfNode::registerParameterCallback()
 {
-  // Parameter callbacks validate source-mode changes before publishing them
-  // to the thread-safe mode manager.
+  simulation_time_ = get_parameter("use_sim_time").as_bool();
   parameter_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& p) {
     for (const auto& x : p) {
       if (x.get_name().rfind("gnss.auto_region.", 0) == 0) {
@@ -491,7 +494,20 @@ void EskfNode::registerParameterCallback()
         rejected.reason = "lidar policy is immutable; restart into a new replay epoch";
         return rejected;
       }
+      if (x.get_name() == "use_gnss" && (x.as_int() < 0 || x.as_int() > 2)) {
+        rcl_interfaces::msg::SetParametersResult rejected;
+        rejected.successful = false;
+        rejected.reason = "use_gnss must be 0, 1 or 2";
+        return rejected;
+      }
     }
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+    return result;
+  });
+  // No source switch is visible until all validators have accepted the batch.
+  parameter_post_cb_ = add_post_set_parameters_callback([this](const auto& p) {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto m = estimator_->modes();
     for (const auto& x : p) {
       if (x.get_name() == "use_lidar_pose") {
@@ -504,12 +520,13 @@ void EskfNode::registerParameterCallback()
         m.use_wheel_fallback = x.as_bool();
       } else if (x.get_name() == "use_legacy_wheel_twist") {
         use_legacy_wheel_twist_.store(x.as_bool());
+      } else if (x.get_name() == "use_sim_time") {
+        simulation_time_ = x.as_bool();
       }
     }
     std::string reason;
-    rcl_interfaces::msg::SetParametersResult result;
-    result.successful = estimator_->setModes(m, reason);
-    if (result.successful && shadow_estimator_) {
+    estimator_->setModes(m, reason);
+    if (shadow_estimator_) {
       std::string shadow_reason;
       if (!shadow_estimator_->setModes(m, shadow_reason)) {
         ++shadow_mismatch_count_;
@@ -518,8 +535,6 @@ void EskfNode::registerParameterCallback()
         }
       }
     }
-    result.reason = reason;
-    return result;
   });
 }
 

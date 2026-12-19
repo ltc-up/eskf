@@ -235,8 +235,21 @@ def main():
         response = call(executor, node, node.get_clock().now().nanoseconds, True)
         assert not response.success and response.reason == "MOTION_DETECTED", response
 
+        # Stopping again must not validate the scan taken during motion.
+        run_for(executor, 0.15)
         node.wheel_speed_mps = 0.0
         run_for(executor, 0.25)
+        response = call(executor, node, node.get_clock().now().nanoseconds, True)
+        assert not response.success and response.reason == "NOT_STATIONARY_FROM_SCAN_TO_COMMIT", response
+
+        # The legacy interface has no scan/result identity. Even when stopped,
+        # an over-age scan cannot authorize a fresh result.
+        slow_scan = node.get_clock().now().nanoseconds
+        run_for(executor, 5.1)
+        publish_scan_result(node, slow_scan)
+        run_for(executor, 0.05)
+        response = call(executor, node, node.get_clock().now().nanoseconds, True)
+        assert not response.success and response.reason == "NO_NEW_GLOBAL_INIT_SCAN_RESULT", response
         scan_stamp = node.get_clock().now().nanoseconds
         publish_scan_result(node, scan_stamp)
         run_for(executor, 0.05)
