@@ -4,7 +4,7 @@ project(eskf_localizer LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-add_compile_options(-Wall -Wextra -Wpedantic)
+
 
 find_package(ament_cmake_auto REQUIRED)
 find_package(Eigen3 REQUIRED)
@@ -60,6 +60,9 @@ rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typ
 target_link_libraries(eskf_ros "${cpp_typesupport_target}")
 ament_auto_add_executable(eskf_node src/main.cpp)
 target_link_libraries(eskf_node eskf_ros)
+foreach(target eskf_core eskf_ros eskf_node)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+endforeach()
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_lidar_manager test/test_lidar_manager.cpp)
