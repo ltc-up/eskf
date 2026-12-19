@@ -124,7 +124,9 @@ private:
   TrackingState trackingState(int64_t now_ns) const;
   int64_t activeElapsedNs(int64_t now_ns, std::chrono::steady_clock::time_point steady_now) const;
   bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
-  void publishStatus();
+  void runStatusTick();
+  void recordResearchEvent(const StateEstimator::CompletedEvent& completed);
+  void recordResearchState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
 
   // Callback synchronization and event identity.
   // Protects the estimator plus publication/epoch state. If both locks are needed,

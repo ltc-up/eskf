@@ -1,5 +1,5 @@
 #include "eskf_localizer/adapters/imu_adapter.hpp"
-#include "eskf_localizer/adapters/sensor_adapter.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
 
 namespace eskf_localizer {
 

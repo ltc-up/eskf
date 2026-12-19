@@ -84,6 +84,18 @@ bash "$W" verify
 bash "$W" exec ros2 launch eskf_localizer eskf_localizer.launch.py --show-args
 ```
 
+构建遵循 auto-eagle 的 ROS Jazzy、`package.xml`、`ament_cmake_auto` 约定。
+单包验证使用 ROS 和消息依赖的前缀，不 source `auto-eagle/install`。
+手写头和两个 C++ 静态库只供包内使用，安装面只保留节点、生成的 ROS 接口、
+配置、launch 和原理图。上层已经运行 AHRS 时，launch 用 `start_ahrs:=false`，
+避免重复启动 AHRS；默认行为不变。
+
+运行状态从 `/eskf_state` 和 `diagnostics` 读取。初值来自 `/initialpose3d`；
+`trigger_node` 仅请求启停定位结果发布，不触发搜索，也不会停止内部滤波。
+`set_sensor_modes` 切换观测源，`get_historical_pose` 按时间查询历史位姿，
+`relocalize` 是有静止验证的显式复位。先初始化、后激活发布，两者不能互相替代。
+实车保留健康诊断，研究 CSV/影子对比默认关闭，开启时只指向新的实验输出路径。
+
 通用 launch 在 `launch/`。装车或回放前核对实际包前缀、加载库、TF/杆臂、话题类型
 与 QoS、ROS 时钟、初始化和激活。YAML 中已有车辆 TF 回退，不得未经验证用于其他车辆
 或仿真。现有 C++ 用例覆盖初始化、回放、观测和适配器；`test/smoke_*.py` 是隔离

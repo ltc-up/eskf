@@ -1,10 +1,11 @@
-"""Start the production AHRS and the independent 15D ESKF process."""
+"""Start the independent ESKF process and optionally the production AHRS."""
 
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -28,6 +29,7 @@ def _start_nodes(context):
 
     return [
         Node(
+            condition=IfCondition(LaunchConfiguration("start_ahrs")),
             package="a2rl_ahrs",
             executable="ahrs_node",
             name="a2rl_ahrs",
@@ -77,6 +79,11 @@ def generate_launch_description():
                 "log_level",
                 default_value="info",
                 description="ROS log level for AHRS and ESKF",
+            ),
+            DeclareLaunchArgument(
+                "start_ahrs",
+                default_value="true",
+                description="Disable when AHRS is supplied by the surrounding stack",
             ),
             DeclareLaunchArgument(
                 "cpu_affinity",

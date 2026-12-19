@@ -1,7 +1,7 @@
 #include <cmath>
 
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
-#include "eskf_localizer/adapters/sensor_adapter.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
 
 namespace eskf_localizer {
 

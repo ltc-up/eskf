@@ -13,7 +13,7 @@ void EskfNode::createPublishers()
   diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
   diagnostics_ = std::make_unique<Diagnostics>(get_logger(), state_pub_, diag_pub_);
   status_timer_ =
-      create_wall_timer(std::chrono::milliseconds(100), std::bind(&EskfNode::publishStatus, this));
+      create_wall_timer(std::chrono::milliseconds(100), std::bind(&EskfNode::runStatusTick, this));
 }
 
 /** Generate candidate slots from committed IMU Header time; no wall-clock prediction. */
@@ -218,6 +218,71 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
       publish_stream(stream);
     }
   }
+}
+
+/** @brief Advance lifecycle state independently of whether diagnostics are published. */
+void EskfNode::runStatusTick()
+{
+  DiagnosticsInput report;
+  const auto stamp = now();
+  const int64_t now_ns = stamp.nanoseconds();
+  const auto steady_now = std::chrono::steady_clock::now();
+  report.stamp = stamp;
+  report.now_ns = now_ns;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    logInitializationReport();
+    if (activation_requested_) {
+      tryActivate();
+    }
+    const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
+    const auto active_elapsed = activeElapsedNs(now_ns, steady_now);
+    report.health = estimator_->status(now_ns,
+                                       steady_now,
+                                       active_,
+                                       active_elapsed,
+                                       sim_paused,
+                                       use_legacy_wheel_twist_.load(),
+                                       planner_traj_,
+                                       planner_s_,
+                                       activation_requested_,
+                                       activation_wait_reason_);
+    recordResearchState(now_ns, steady_now);
+    report.lidar_policy_phase =
+        lidar_preserve_invalid_
+            ? LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns))
+            : "LEGACY";
+    report.lidar_recovery_requested = estimator_->lidarObservationState().recovery_requested;
+    report.summary_ready = last_diagnostics_summary_.time_since_epoch().count() == 0 ||
+                           steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);
+    if (report.summary_ready) {
+      last_diagnostics_summary_ = steady_now;
+      report.lidar_fused = std::exchange(lidar_fused_window_, 0);
+      report.lidar_rejected = std::exchange(lidar_rejected_window_, 0);
+      report.lidar_deferred = std::exchange(lidar_deferred_window_, 0);
+      report.lidar_reject_reasons.swap(lidar_reject_reasons_window_);
+      report.lidar_covariance_stamp_ns = estimator_->fusion().lidar_stamp_ns;
+      report.lidar_covariance = {estimator_->fusion().lidar_covariance.x(),
+                                 estimator_->fusion().lidar_covariance.y(),
+                                 estimator_->fusion().lidar_covariance.z()};
+      report.lidar_nis = estimator_->fusion().lidar_nis;
+      report.replay_max_ms = std::exchange(max_replay_elapsed_ms_window_, 0.0);
+      std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
+      report.imu_received = std::exchange(imu_receive_count_window_, 0);
+      report.imu_dropped = std::exchange(imu_queue_dropped_window_, 0);
+      report.input_dropped = std::exchange(input_queue_dropped_window_, 0);
+      report.queue_max_depth = std::exchange(max_imu_queue_depth_window_, imu_queue_.size());
+      report.receive_gap_ms = std::exchange(max_imu_receive_gap_ms_window_, 0.0);
+      report.queue_wait_ms = std::exchange(max_imu_queue_wait_ms_window_, 0.0);
+      report.input_wait_ms = std::exchange(max_input_queue_wait_ms_window_, 0.0);
+      if (!imu_queue_.empty()) {
+        report.oldest_input_ms =
+            std::chrono::duration<double, std::milli>(steady_now - imu_queue_.front().received)
+                .count();
+      }
+    }
+  }
+  diagnostics_->publish(report);
 }
 
 } // namespace eskf_localizer

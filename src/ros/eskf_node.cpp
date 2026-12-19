@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "eskf_localizer/ros/eskf_node.hpp"
-#include "eskf_localizer/adapters/sensor_adapter.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
 
 namespace eskf_localizer {
 using std::placeholders::_1;
@@ -752,7 +752,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         // Internal state is available to the NDT seed consumer independently of
         // the formal-publication gate.
         output_->publishSeed(current, step.selected);
-        if (seed_trace_file_) {
+        if (seed_trace_file_.is_open() && seed_trace_file_) {
           const auto wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                    std::chrono::system_clock::now().time_since_epoch())
                                    .count();

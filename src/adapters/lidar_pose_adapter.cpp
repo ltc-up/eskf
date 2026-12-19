@@ -1,5 +1,5 @@
 #include "eskf_localizer/adapters/lidar_pose_adapter.hpp"
-#include "eskf_localizer/adapters/sensor_adapter.hpp"
+#include "eskf_localizer/adapters/message_utils.hpp"
 
 #include <cmath>
 #include <sstream>
