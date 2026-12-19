@@ -1,4 +1,6 @@
+#include "nominal_validity.hpp"
 #include <cmath>
+#include <limits>
 
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 
@@ -32,6 +34,18 @@ bool propagate(Estimate& e,
   }
   if (!s.omega.allFinite() || !s.force.allFinite()) {
     return fail("IMU_NONFINITE");
+  }
+
+  if (!validNominal(e.x)) {
+    return fail("INVALID_NOMINAL");
+  }
+  const double interval_ns = dt * 1e9;
+  if (interval_ns >= static_cast<double>(std::numeric_limits<int64_t>::max())) {
+    return fail("IMU_INTERVAL");
+  }
+  const auto step_ns = static_cast<int64_t>(std::llround(interval_ns));
+  if (e.x.stamp_ns > std::numeric_limits<int64_t>::max() - step_ns) {
+    return fail("IMU_INTERVAL");
   }
 
   // Midpoint rotation evaluates body specific force at the interval centre,
@@ -80,12 +94,18 @@ bool propagate(Estimate& e,
   }
 
   // Advance the nominal IMU-origin state, then propagate and symmetrize P.
-  e.x.p += e.x.v * dt + 0.5 * acceleration_map * dt * dt;
-  e.x.v += acceleration_map * dt;
-  e.x.R = Eigen::Quaterniond(e.x.R * rotation_increment).normalized().toRotationMatrix();
-  e.x.stamp_ns += static_cast<int64_t>(std::llround(dt * 1e9));
-  e.P = (m.F * e.P * m.F.transpose() + m.G * m.Q * m.G.transpose()).eval();
-  e.P = (0.5 * (e.P + e.P.transpose())).eval();
+  Estimate next;
+  next.x = e.x;
+  next.x.p += next.x.v * dt + 0.5 * acceleration_map * dt * dt;
+  next.x.v += acceleration_map * dt;
+  next.x.R = Eigen::Quaterniond(next.x.R * rotation_increment).normalized().toRotationMatrix();
+  next.x.stamp_ns += step_ns;
+  next.P = (m.F * e.P * m.F.transpose() + m.G * m.Q * m.G.transpose()).eval();
+  next.P = (0.5 * (next.P + next.P.transpose())).eval();
+  if (!validNominal(next.x) || !next.P.allFinite()) {
+    return fail("INVALID_PROPAGATION");
+  }
+  e = next;
   if (out) {
     *out = m;
   }

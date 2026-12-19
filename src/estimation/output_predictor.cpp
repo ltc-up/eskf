@@ -1,3 +1,4 @@
+#include "../kalman_filter/nominal_validity.hpp"
 #include "eskf_localizer/estimation/output_predictor.hpp"
 
 #include <algorithm>
@@ -93,7 +94,7 @@ bool applyFeedback(Estimate& output,
   }
   output.x.bg = posterior.x.bg;
   output.x.ba = posterior.x.ba;
-  return true;
+  return validNominal(output.x) && attitude_error.allFinite() && attitude_error_rate.allFinite();
 }
 } // namespace
 
@@ -101,15 +102,17 @@ void OutputPredictor::reset(const Estimate& posterior, const ImuSample& imu)
 {
   history_.clear();
   error_ = {};
-  if (posterior.x.stamp_ns > 0 && imu.stamp_ns >= posterior.x.stamp_ns) {
+  if (posterior.x.stamp_ns > 0 && imu.stamp_ns >= posterior.x.stamp_ns &&
+      validNominal(posterior.x) && posterior.P.allFinite() && imu.omega.allFinite() &&
+      imu.force.allFinite()) {
     history_.push_back({posterior, imu, Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()});
   }
 }
 
 bool OutputPredictor::advance(const ImuSample& imu, const Estimate& posterior)
 {
-  if (posterior.x.stamp_ns != imu.stamp_ns || !posterior.x.p.allFinite() ||
-      !posterior.x.v.allFinite() || !posterior.x.R.allFinite()) {
+  if (posterior.x.stamp_ns != imu.stamp_ns || !validNominal(posterior.x) ||
+      !posterior.P.allFinite() || !imu.omega.allFinite() || !imu.force.allFinite()) {
     return false;
   }
   if (history_.empty()) {
@@ -153,7 +156,8 @@ bool OutputPredictor::correctedAt(int64_t stamp_ns,
                                   Estimate& output,
                                   ImuSample& held)
 {
-  if (aligned_posterior.x.stamp_ns != stamp_ns || history_.size() < 2 ||
+  if (!validNominal(aligned_posterior.x) ||
+      aligned_posterior.x.stamp_ns != stamp_ns || history_.size() < 2 ||
       stamp_ns < history_.front().estimate.x.stamp_ns ||
       stamp_ns > history_.back().estimate.x.stamp_ns) {
     return false;

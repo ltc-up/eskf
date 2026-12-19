@@ -376,6 +376,11 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   if (update_trace) {
     *update_trace = ObservationUpdateTrace{};
   }
+  if (const auto* imu = std::get_if<ImuSample>(&e.data)) {
+    if (!imu->omega.allFinite() || !imu->force.allFinite()) {
+      return {false, "IMU_NONFINITE", 0, {}};
+    }
+  }
   if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {
     if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed &&
         z->stamp_ns != e.stamp_ns) {

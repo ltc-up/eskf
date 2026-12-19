@@ -1,3 +1,4 @@
+#include "../kalman_filter/nominal_validity.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
 
 #include <algorithm>
@@ -1098,11 +1099,8 @@ StateEstimator::activationDecision(int64_t now_ns,
   const bool time_fresh =
       estimate.x.stamp_ns > 0 && std::abs(now_ns - estimate.x.stamp_ns) <= 100000000LL;
   const bool filter_finite =
-      time_fresh && estimate.x.p.allFinite() && estimate.x.v.allFinite() &&
-      estimate.x.R.allFinite() && estimate.x.bg.allFinite() && estimate.x.ba.allFinite() &&
-      estimate.P.allFinite() && estimate.P.diagonal().minCoeff() >= 0.0 &&
-      (estimate.x.R.transpose() * estimate.x.R - Eigen::Matrix3d::Identity()).norm() < 1e-3 &&
-      std::abs(estimate.x.R.determinant() - 1.0) < 1e-3;
+      time_fresh && validNominal(estimate.x) && estimate.P.allFinite() &&
+      estimate.P.diagonal().minCoeff() >= 0.0;
   return health_.activation(
       {state,
        now_ns,

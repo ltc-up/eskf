@@ -1,3 +1,4 @@
+#include "nominal_validity.hpp"
 #include <Eigen/Cholesky>
 
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
@@ -25,6 +26,7 @@ josephUpdate(Estimate& e, const LinearizedObservation& o, uint16_t research_zero
   UpdateResult out;
   const auto n = o.residual.size();
   if (n < 1 || o.H.rows() != n || o.H.cols() != 15 || o.R.rows() != n || o.R.cols() != n ||
+      !validNominal(e.x) || !std::isfinite(o.nis_limit) ||
       !o.residual.allFinite() || !o.H.allFinite() || !o.R.allFinite() ||
       (o.R - o.R.transpose()).cwiseAbs().maxCoeff() > 1e-8 || !validCovariance(e.P)) {
     out.reason = "INVALID_INPUT";
@@ -46,12 +48,20 @@ josephUpdate(Estimate& e, const LinearizedObservation& o, uint16_t research_zero
   out.projected_state_covariance = o.H * e.P * o.H.transpose();
   const Eigen::MatrixXd S = out.projected_state_covariance + o.R;
   out.innovation_covariance = S;
+  if (!S.allFinite()) {
+    out.reason = "INVALID_S";
+    return out;
+  }
   Eigen::LDLT<Eigen::MatrixXd> ldlt(S);
   if (ldlt.info() != Eigen::Success || (ldlt.vectorD().array() <= 0).any()) {
     out.reason = "INVALID_S";
     return out;
   }
   out.nis = o.residual.dot(ldlt.solve(o.residual));
+  if (!std::isfinite(out.nis) || out.nis < 0.) {
+    out.reason = "INVALID_NIS";
+    return out;
+  }
   if (o.nis_limit > 0. && out.nis > o.nis_limit) {
     out.reason = "NIS_GATE";
     return out;
@@ -95,7 +105,13 @@ josephUpdate(Estimate& e, const LinearizedObservation& o, uint16_t research_zero
   out.position_correction = error_correction.head<3>();
   out.body_position_correction = e.x.R.transpose() * out.position_correction;
   out.observation_dimension = static_cast<int>(n);
-  inject(e.x, error_correction);
+  EskfState corrected = e.x;
+  inject(corrected, error_correction);
+  if (!validNominal(corrected)) {
+    out.reason = "INVALID_NOMINAL";
+    return out;
+  }
+  e.x = corrected;
   e.P = posterior;
   out.accepted = true;
   out.reason = "ACCEPT";

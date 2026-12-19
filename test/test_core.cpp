@@ -1,3 +1,5 @@
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "eskf_localizer/kalman_filter/covariance.hpp"
@@ -1355,4 +1357,53 @@ TEST(Health, VelocityUpdatesCannotMaskLidarLoss)
   h.record("WHEEL_VX", true, 5000000000LL, "ACCEPT");
   EXPECT_EQ(h.state(4200000000LL, true, true, false), TrackingState::TRACKING);
   EXPECT_EQ(h.state(5000000001LL, true, true, false), TrackingState::DEGRADED);
+}
+
+TEST(FilterSafety, OverflowDoesNotCommitPropagationOrUpdate)
+{
+  Estimate e;
+  e.x.p.x() = e.x.v.x() = std::numeric_limits<double>::max();
+  const Estimate prior = e;
+  EXPECT_FALSE(propagate(e, ImuSample{}, .01, ImuNoise{}));
+  EXPECT_EQ(e.x.stamp_ns, prior.x.stamp_ns);
+  EXPECT_EQ(e.x.p, prior.x.p);
+  EXPECT_EQ(e.P, prior.P);
+
+  LinearizedObservation o;
+  o.residual = Eigen::VectorXd::Constant(1, 1e200);
+  o.R = Eigen::MatrixXd::Identity(1, 1);
+  o.H = Eigen::MatrixXd::Zero(1, 15);
+  o.H(0, 0) = 1.;
+  EXPECT_EQ(josephUpdate(e, o).reason, "INVALID_NIS");
+  EXPECT_EQ(e.P, prior.P);
+}
+
+TEST(FilterSafety, InvalidInputsCannotPoisonHeldSampleOrPredictor)
+{
+  Estimate e;
+  ImuSample imu;
+  e.x.stamp_ns = imu.stamp_ns = 1000000000LL;
+  DelayedReplay replay(e,
+                       imu,
+                       ImuNoise{},
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Vector3d::Zero(),
+                       Eigen::Matrix3d::Identity());
+  OutputPredictor predictor(ImuNoise{});
+  predictor.reset(e, imu);
+  imu.stamp_ns += 10000000;
+  e.x.stamp_ns = imu.stamp_ns;
+  imu.omega.x() = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(replay.ingest({imu.stamp_ns, 1, imu}).accepted);
+  EXPECT_FALSE(predictor.advance(imu, e));
+  imu.omega.setZero();
+  EXPECT_TRUE(replay.ingest({imu.stamp_ns, 1, imu}).accepted);
+  e.x.ba.y() = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(predictor.advance(imu, e));
+  e.x.ba.setZero();
+  e.x.R(2, 2) = -1.;
+  EXPECT_FALSE(predictor.advance(imu, e));
+  e.x.R.setIdentity();
+  EXPECT_TRUE(predictor.advance(imu, e));
 }
