@@ -113,6 +113,17 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   overall.message = state_text;
   overall.level = h.overall_level;
   value(overall,
+        "odometry_age_s",
+        input.odometry_ns > 0 ? std::to_string((input.now_ns - input.odometry_ns) * 1e-9)
+                              : "unpublished");
+  value(overall,
+        "clock",
+        input.now_ns <= 0 ? "NOT_READY" : (h.simulation_clock_paused ? "PAUSED" : "RUNNING"));
+  value(overall, "clock_rewinds", std::to_string(input.rewinds));
+  value(overall, "input_dropped_total", std::to_string(input.dropped_total));
+  value(overall, "use_lidar_pose", input.lidar_enabled ? "true" : "false");
+  value(overall, "use_gnss", std::to_string(input.gnss_mode));
+  value(overall,
         "last_imu_age_s",
         h.committed_imu_ns > 0 ? std::to_string((input.now_ns - h.committed_imu_ns) * 1e-9)
                                : "unreceived");

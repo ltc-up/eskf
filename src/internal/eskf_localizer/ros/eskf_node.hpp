@@ -161,6 +161,8 @@ private:
   uint64_t imu_receive_count_window_ = 0;
   uint64_t imu_queue_dropped_window_ = 0;
   uint64_t input_queue_dropped_window_ = 0;
+  uint64_t input_queue_dropped_total_ = 0;
+  uint64_t clock_rewinds_ = 0;
   size_t max_imu_queue_depth_window_ = 0;
   double max_imu_receive_gap_ms_window_ = 0.0;
   double max_imu_queue_wait_ms_window_ = 0.0;

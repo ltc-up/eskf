@@ -611,6 +611,7 @@ void EskfNode::enqueueInput(
     std::lock_guard<std::mutex> lock(imu_queue_mutex_);
     if (epoch != input_epoch_.load(std::memory_order_acquire)) {
       ++input_queue_dropped_window_;
+      ++input_queue_dropped_total_;
       return;
     }
     if (is_imu && last_imu_receive_entry_) {
@@ -628,6 +629,7 @@ void EskfNode::enqueueInput(
         RCLCPP_ERROR(get_logger(), "INITIALIZATION_QUEUE_FULL retry global initialization");
       }
       ++input_queue_dropped_window_;
+      ++input_queue_dropped_total_;
       if (is_imu) {
         ++imu_queue_dropped_window_;
       }
@@ -648,6 +650,7 @@ void EskfNode::processQueuedInputs()
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (rewind) {
+      ++clock_rewinds_;
       {
         std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
         ++input_epoch_;

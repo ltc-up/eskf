@@ -19,6 +19,11 @@ struct DiagnosticsInput
   StateMachine::StatusSnapshot health;
   builtin_interfaces::msg::Time stamp;
   int64_t now_ns = 0;
+  int64_t odometry_ns = 0;
+  uint64_t dropped_total = 0;
+  uint64_t rewinds = 0;
+  bool lidar_enabled = false;
+  int gnss_mode = 0;
   std::string lidar_policy_phase;
   bool lidar_recovery_requested = false;
   uint64_t lidar_fused = 0;

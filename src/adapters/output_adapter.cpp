@@ -173,6 +173,7 @@ void OutputAdapter::publishOdometry(
   prediction_pose_->publish(prediction);
   if (publishing_enabled_.load()) {
     odom_->publish(m);
+    last_odometry_ns_ = e.x.stamp_ns;
   }
 }
 

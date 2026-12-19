@@ -247,6 +247,15 @@ void EskfNode::runStatusTick()
                                        planner_s_,
                                        activation_requested_,
                                        activation_wait_reason_);
+    const auto modes = estimator_->modes();
+    report.lidar_enabled = modes.use_lidar_pose;
+    report.gnss_mode = modes.use_gnss;
+    report.odometry_ns = output_->lastOdometryStamp();
+    report.rewinds = clock_rewinds_;
+    {
+      std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
+      report.dropped_total = input_queue_dropped_total_;
+    }
     recordResearchState(now_ns, steady_now);
     report.lidar_policy_phase =
         lidar_preserve_invalid_

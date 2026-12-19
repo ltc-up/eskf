@@ -234,6 +234,18 @@ def main():
         latest = {s.name: s for array in diagnostics for s in array.status}
         assert latest['eskf_localizer/receive/KISTLER'].message == 'RECEIVING'
         assert state_messages[-1].data == 'TRACKING', 'position tracking did not survive velocity dropout'
+        fields = {v.key: v.value for v in latest['eskf_localizer/state'].values}
+        assert fields['clock'] == 'RUNNING' and fields['use_gnss'] == '1', fields
+        assert fields['input_dropped_total'] == '0' and math.isfinite(float(fields['odometry_age_s']))
+        for command in (cancelled, cancelled, enabled, enabled):
+            future = trigger_client.call_async(command)
+            rclpy.spin_until_future_complete(node, future, timeout_sec=3)
+            assert future.done() and future.result().success
+            maintain_live_inputs(0.1)
+            count = len(poses)
+            maintain_live_inputs(0.12)
+            assert (len(poses) > count) == command.data
+        assert state_messages[-1].data == 'TRACKING'
         print(f'SMOKE_OK odometry_count={len(poses)} prediction_count={len(prediction_poses)} '
               f'history=true mode_switch=true first_position_timeout_recovery=true '
               f'invalid_frame=true receive_timeout_recovery=true '

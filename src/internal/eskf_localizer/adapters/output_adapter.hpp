@@ -42,6 +42,12 @@ public:
     publishing_enabled_.store(enabled);
   }
 
+  /// Read under the same node mutex as publishEstimate. Excludes seed and prediction.
+  int64_t lastOdometryStamp() const
+  {
+    return last_odometry_ns_;
+  }
+
   /** @brief Publish the internal initialization seed for NDT cold start.
    *  Deliberately independent of the formal publication gate. */
   void publishSeed(const Estimate& e, const ImuSample& imu);
@@ -60,6 +66,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
   /// IMU origin in base_link axes, metres, for reference-point conversion.
   Eigen::Vector3d lever_;
+  int64_t last_odometry_ns_ = 0;
   std::atomic_bool publishing_enabled_{false};
   void publishOdometry(const Estimate& e,
                        const ImuSample& imu,
