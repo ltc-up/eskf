@@ -399,13 +399,13 @@ TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
       {
         std::signal(SIGXFSZ, SIG_IGN);
         struct rlimit limit {};
-        limit.rlim_cur = limit.rlim_max = 1;
+        limit.rlim_cur = limit.rlim_max = 4096;
         if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
           std::_Exit(2);
         }
         TraceFile file;
         file.open((dir / "events").string());
-        file << "row\n";
+        file << std::string(8192, 'x');
         std::_Exit(file.close() ? 1 : 0);
       },
       ::testing::ExitedWithCode(0), "Trace write failed");
