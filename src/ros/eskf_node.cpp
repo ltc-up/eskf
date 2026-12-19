@@ -89,7 +89,8 @@ void EskfNode::createSubscriptions()
           enqueueImu(bosch_adapter_->bosch(*x), true, epoch);
         } else {
           const auto stamp = stampNs(x->header.stamp);
-          enqueueInput(epoch,
+          enqueueInput(
+              epoch,
               [this, stamp] {
                 std::lock_guard<std::mutex> lock(mutex_);
                 estimator_->record("IMU_BOSCH", false, stamp, "FRAME_INVALID");
@@ -116,7 +117,8 @@ void EskfNode::createSubscriptions()
           enqueueImu(vectornav_adapter_->vectorNav(*x), false, epoch);
         } else {
           const auto stamp = stampNs(x->header.stamp);
-          enqueueInput(epoch,
+          enqueueInput(
+              epoch,
               [this, stamp] {
                 std::lock_guard<std::mutex> lock(mutex_);
                 estimator_->record("IMU_VECTORNAV", false, stamp, "FRAME_INVALID");
@@ -155,7 +157,8 @@ void EskfNode::createSubscriptions()
       rclcpp::SensorDataQoS(),
       [this](eav25_bsu_msgs::msg::KistlerStatus::SharedPtr x) {
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch,
+        enqueueInput(
+            epoch,
             [this, x] {
               std::lock_guard<std::mutex> l(mutex_);
               velocity_adapter_.setStatus(stampNs(x->header.stamp), x->stst);
@@ -189,7 +192,8 @@ void EskfNode::createSubscriptions()
       10,
       [this](eav26_bsu_msgs::msg::PsaStatus::SharedPtr x) {
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch,
+        enqueueInput(
+            epoch,
             [this, x] {
               std::lock_guard<std::mutex> l(mutex_);
               steering_rad_ = x->actual_pos_rad;
@@ -205,7 +209,8 @@ void EskfNode::createSubscriptions()
         if (x->data.size() < 4) {
           return;
         }
-        enqueueInput(epoch,
+        enqueueInput(
+            epoch,
             [this, x] {
               std::lock_guard<std::mutex> l(mutex_);
               planner_traj_ = x->data[1];
@@ -290,9 +295,9 @@ void EskfNode::createServices()
         m.use_gnss = req->use_gnss;
         // Use the same transaction as parameter clients. Never acquire the
         // ROS parameter lock while holding the estimator lock.
-        const auto result = set_parameters_atomically(
-            {rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
-             rclcpp::Parameter("use_gnss", m.use_gnss)});
+        const auto result =
+            set_parameters_atomically({rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
+                                       rclcpp::Parameter("use_gnss", m.use_gnss)});
         res->success = result.successful;
         res->message = result.successful ? "ACCEPT" : result.reason;
         {
@@ -591,11 +596,8 @@ void EskfNode::enqueueImu(const ImuSample& sample, bool is_bosch, uint64_t epoch
 }
 
 /** @brief Keep ROS reception short; the compute timer is the sole sensor-event writer. */
-void EskfNode::enqueueInput(uint64_t epoch,
-                            std::function<void()> process,
-                            bool is_imu,
-                            const char* source,
-                            bool control)
+void EskfNode::enqueueInput(
+    uint64_t epoch, std::function<void()> process, bool is_imu, const char* source, bool control)
 {
   const auto received = std::chrono::steady_clock::now();
   if (source != nullptr) {
@@ -851,8 +853,8 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
     const bool manual_current = pose_stamp_ns == 0;
     if (!std::isfinite(m->pose.pose.position.x) || !std::isfinite(m->pose.pose.position.y) ||
         !std::isfinite(m->pose.pose.position.z) ||
-        (!manual_current &&
-         (pose_stamp_ns < 0 || pose_stamp_ns > now_ns || now_ns - pose_stamp_ns > kGlobalInitPoseFreshnessNs))) {
+        (!manual_current && (pose_stamp_ns < 0 || pose_stamp_ns > now_ns ||
+                             now_ns - pose_stamp_ns > kGlobalInitPoseFreshnessNs))) {
       RCLCPP_WARN(get_logger(), "INITIAL_POSE_IGNORED reason=INVALID_POSITION_OR_STAMP");
       return;
     }
@@ -890,13 +892,15 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
     estimator_->acceptInitialPose(
         Eigen::Vector3d(m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
         Q.toRotationMatrix(),
-        pose_stamp_ns, event_received_);
+        pose_stamp_ns,
+        event_received_);
     if (shadow_estimator_) {
       const bool accepted = shadow_estimator_->acceptInitialPose(
           Eigen::Vector3d(
               m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
           Q.toRotationMatrix(),
-          pose_stamp_ns, event_received_);
+          pose_stamp_ns,
+          event_received_);
       compareShadowState("INITIAL_POSE",
                          static_cast<uint64_t>(pose_stamp_ns),
                          accepted,

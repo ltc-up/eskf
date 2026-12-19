@@ -14,10 +14,18 @@ namespace eskf_localizer {
 
 // Keep the descriptor returned by O_EXCL for the entire run. Reopening by
 // path would let a concurrent rename redirect writes to a different file.
-class TraceFile final : public std::ostream {
+class TraceFile final : public std::ostream
+{
 public:
-  TraceFile() : std::ostream(nullptr) { rdbuf(&buffer_); }
-  ~TraceFile() override { close(); }
+  TraceFile() : std::ostream(nullptr)
+  {
+    rdbuf(&buffer_);
+  }
+
+  ~TraceFile() override
+  {
+    close();
+  }
 
   void open(const std::string& path)
   {
@@ -27,7 +35,10 @@ public:
     buffer_.open(path);
   }
 
-  bool is_open() const { return buffer_.fd >= 0; }
+  bool is_open() const
+  {
+    return buffer_.fd >= 0;
+  }
 
   // Startup only. During estimation, drain only when the buffer fills.
   void checkHeader()
@@ -55,7 +66,8 @@ public:
   }
 
 private:
-  struct Buffer final : std::streambuf {
+  struct Buffer final : std::streambuf
+  {
     int fd = -1;
     bool failed = false;
     std::string path;

@@ -40,15 +40,18 @@ void LidarObservationManager::Config::validate() const
       !(monitor.release_ratio > 0. && monitor.release_ratio < 1.) || monitor.release_frames == 0 ||
       monitor.max_isolation_frames == 0 || !positive(monitor.action_scale) ||
       monitor.action_scale < 1. ||
-      (std::any_of(monitor.normal_scale.begin(),
-                   monitor.normal_scale.end(),
-                   [](double s) { return !positive(s); })) ||
-      (std::any_of(monitor.delta_threshold.begin(),
-                   monitor.delta_threshold.end(),
-                   [](double s) { return !positive(s); })) ||
-      (std::any_of(monitor.level_threshold.begin(), monitor.level_threshold.end(), [](double s) {
-        return !positive(s);
-      }))) {
+      (std::any_of(
+          monitor.normal_scale.begin(),
+          monitor.normal_scale.end(),
+          [](double s) { return !positive(s); })) ||
+      (std::any_of(
+          monitor.delta_threshold.begin(),
+          monitor.delta_threshold.end(),
+          [](double s) { return !positive(s); })) ||
+      (std::any_of(
+          monitor.level_threshold.begin(),
+          monitor.level_threshold.end(),
+          [](double s) { return !positive(s); }))) {
     throw std::invalid_argument("invalid lidar observation configuration");
   }
 }

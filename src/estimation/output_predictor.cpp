@@ -156,9 +156,8 @@ bool OutputPredictor::correctedAt(int64_t stamp_ns,
                                   Estimate& output,
                                   ImuSample& held)
 {
-  if (!validNominal(aligned_posterior.x) ||
-      aligned_posterior.x.stamp_ns != stamp_ns || history_.size() < 2 ||
-      stamp_ns < history_.front().estimate.x.stamp_ns ||
+  if (!validNominal(aligned_posterior.x) || aligned_posterior.x.stamp_ns != stamp_ns ||
+      history_.size() < 2 || stamp_ns < history_.front().estimate.x.stamp_ns ||
       stamp_ns > history_.back().estimate.x.stamp_ns) {
     return false;
   }

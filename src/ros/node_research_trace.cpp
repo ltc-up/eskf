@@ -14,8 +14,12 @@ namespace eskf_localizer {
 EskfNode::~EskfNode()
 {
   bool traces_ok = true;
-  for (auto* file : {&event_trace_file_, &kistler_gain_file_, &lidar_header_yaw_file_,
-                     &seed_trace_file_, &state_trace_file_, &shadow_trace_file_,
+  for (auto* file : {&event_trace_file_,
+                     &kistler_gain_file_,
+                     &lidar_header_yaw_file_,
+                     &seed_trace_file_,
+                     &state_trace_file_,
+                     &shadow_trace_file_,
                      &shadow_event_file_}) {
     traces_ok &= file->close();
   }
@@ -24,7 +28,8 @@ EskfNode::~EskfNode()
     return;
   }
   qualification << "{\n  \"status\": \""
-                << (!traces_ok ? "FAIL" : shadow_expected_divergence_
+                << (!traces_ok ? "FAIL"
+                    : shadow_expected_divergence_
                         ? (shadow_event_mismatch_count_ == 0 && shadow_comparison_count_ > 0
                                ? "DIAGNOSTIC_DIVERGENCE"
                                : "FAIL")
@@ -51,7 +56,8 @@ void EskfNode::recordResearchEvent(const StateEstimator::CompletedEvent& complet
   const auto& event = completed.event;
   const auto& source = completed.source;
   const auto& result = completed.result;
-  if (lidar_header_yaw_file_.is_open() && lidar_header_yaw_file_ && source == "LIDAR" && completed.header_update) {
+  if (lidar_header_yaw_file_.is_open() && lidar_header_yaw_file_ && source == "LIDAR" &&
+      completed.header_update) {
     const auto& trace = *completed.header_update;
     const auto* match = std::get_if<LidarPoseMeasurement>(&event.data);
     const auto yaw_of = [](const Eigen::Matrix3d& R) { return std::atan2(R(1, 0), R(0, 0)); };
@@ -205,9 +211,9 @@ void EskfNode::recordResearchState(int64_t now_ns, std::chrono::steady_clock::ti
       state_trace_file_ << e.x.stamp_ns << ',' << now_ns << ',' << steady_ns << ','
                         << estimator_->currentEventId() << ',' << e.x.p.x() << ',' << e.x.p.y()
                         << ',' << e.x.p.z() << ',' << e.x.v.x() << ',' << e.x.v.y() << ','
-                        << e.x.v.z() << ',' << q.x() << ',' << q.y() << ',' << q.z() << ','
-                        << q.w() << ',' << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z()
-                        << ',' << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z();
+                        << e.x.v.z() << ',' << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w()
+                        << ',' << e.x.bg.x() << ',' << e.x.bg.y() << ',' << e.x.bg.z() << ','
+                        << e.x.ba.x() << ',' << e.x.ba.y() << ',' << e.x.ba.z();
       for (int i = 0; i < 15; ++i) {
         for (int j = 0; j < 15; ++j) {
           state_trace_file_ << ',' << e.P(i, j);

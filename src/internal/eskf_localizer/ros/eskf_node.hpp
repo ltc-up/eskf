@@ -86,8 +86,11 @@ private:
   // Sensor callbacks: validate message contracts and dispatch Header-time samples.
   void onImu(const ImuSample& sample, bool is_bosch);
   void enqueueImu(const ImuSample& sample, bool is_bosch, uint64_t epoch);
-  void enqueueInput(uint64_t epoch, std::function<void()> process, bool is_imu,
-                    const char* source, bool control = false);
+  void enqueueInput(uint64_t epoch,
+                    std::function<void()> process,
+                    bool is_imu,
+                    const char* source,
+                    bool control = false);
   void processQueuedInputs();
   void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
   bool lidar_preserve_invalid_ = false;

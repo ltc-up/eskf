@@ -339,7 +339,8 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
 
 namespace {
 
-class TraceFileTest : public ::testing::Test {
+class TraceFileTest : public ::testing::Test
+{
 protected:
   void SetUp() override
   {
@@ -365,14 +366,19 @@ TEST_F(TraceFileTest, RejectsAliasesAndPreservesContents)
   first.open(path.string());
   first << "original\n";
   first.checkHeader();
-  struct stat info {};
+  struct stat info{};
   ASSERT_EQ(::stat(path.c_str(), &info), 0);
   EXPECT_EQ(info.st_mode & 0077, 0u);
   std::filesystem::create_symlink(path, dir / "soft");
   std::filesystem::create_hard_link(path, dir / "hard");
   std::filesystem::create_symlink(dir / "absent", dir / "dangling");
-  for (const auto& alias : {path, dir / "." / "events", dir / "hard", dir / "soft",
-                            dir / "dangling", dir / "missing" / "events", dir}) {
+  for (const auto& alias : {path,
+                            dir / "." / "events",
+                            dir / "hard",
+                            dir / "soft",
+                            dir / "dangling",
+                            dir / "missing" / "events",
+                            dir}) {
     TraceFile second;
     EXPECT_THROW(second.open(alias.string()), std::system_error);
   }
@@ -401,7 +407,7 @@ TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
   ASSERT_EXIT(
       {
         std::signal(SIGXFSZ, SIG_IGN);
-        struct rlimit limit {};
+        struct rlimit limit{};
         limit.rlim_cur = limit.rlim_max = 4096;
         if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
           std::_Exit(2);
@@ -411,7 +417,8 @@ TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
         file << std::string(8192, 'x');
         std::_Exit(file.close() ? 1 : 0);
       },
-      ::testing::ExitedWithCode(0), "Trace write failed");
+      ::testing::ExitedWithCode(0),
+      "Trace write failed");
 }
 
 } // namespace

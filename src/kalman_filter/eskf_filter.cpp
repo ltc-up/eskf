@@ -26,8 +26,8 @@ josephUpdate(Estimate& e, const LinearizedObservation& o, uint16_t research_zero
   UpdateResult out;
   const auto n = o.residual.size();
   if (n < 1 || o.H.rows() != n || o.H.cols() != 15 || o.R.rows() != n || o.R.cols() != n ||
-      !validNominal(e.x) || !std::isfinite(o.nis_limit) ||
-      !o.residual.allFinite() || !o.H.allFinite() || !o.R.allFinite() ||
+      !validNominal(e.x) || !std::isfinite(o.nis_limit) || !o.residual.allFinite() ||
+      !o.H.allFinite() || !o.R.allFinite() ||
       (o.R - o.R.transpose()).cwiseAbs().maxCoeff() > 1e-8 || !validCovariance(e.P)) {
     out.reason = "INVALID_INPUT";
     return out;

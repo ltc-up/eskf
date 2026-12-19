@@ -994,8 +994,8 @@ bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
     return false;
   }
   // Allow discovery before the first IMU, then use the activation freshness budget.
-  pose_deadline_ = received + (have_imu_ ? std::chrono::milliseconds(100) :
-                                           std::chrono::milliseconds(5000));
+  pose_deadline_ =
+      received + (have_imu_ ? std::chrono::milliseconds(100) : std::chrono::milliseconds(5000));
   init_.setPose(p_base, R, pose_stamp_ns);
   if (pose_stamp_ns > 0) {
     last_relocalized_pose_ns_ = pose_stamp_ns;
@@ -1169,9 +1169,8 @@ StateEstimator::activationDecision(int64_t now_ns,
   const auto estimate = replay_.current();
   const bool time_fresh =
       estimate.x.stamp_ns > 0 && std::abs(now_ns - estimate.x.stamp_ns) <= 100000000LL;
-  const bool filter_finite =
-      time_fresh && validNominal(estimate.x) && estimate.P.allFinite() &&
-      estimate.P.diagonal().minCoeff() >= 0.0;
+  const bool filter_finite = time_fresh && validNominal(estimate.x) && estimate.P.allFinite() &&
+                             estimate.P.diagonal().minCoeff() >= 0.0;
   return health_.activation(
       {state,
        now_ns,
