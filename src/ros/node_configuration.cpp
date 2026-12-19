@@ -77,6 +77,10 @@ void EskfNode::declareParameters()
   declare_parameter("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_parameter("topics.initial_pose", std::string("/initialpose3d"));
   declare_parameter("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
+  declare_parameter("topics.pose", std::string("pose"));
+  declare_parameter("topics.pose_with_covariance", std::string("/localization/pose_with_covariance"));
+  declare_parameter("topics.filtered_twist", std::string("twist"));
+  declare_parameter("topics.filtered_twist_with_covariance", std::string("twist_with_covariance"));
   declare_parameter("topics.odom",
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_parameter("topics.seed_odom", std::string("/localization/eskf/seed_odom"));

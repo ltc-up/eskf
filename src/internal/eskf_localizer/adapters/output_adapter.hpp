@@ -1,6 +1,8 @@
 #pragma once
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -57,6 +59,10 @@ public:
 
 private:
   /// Production-compatible fused state and raw selected-motion publishers.
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_cov_;
+  rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr filtered_twist_;
+  rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr filtered_twist_cov_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr candidate_;

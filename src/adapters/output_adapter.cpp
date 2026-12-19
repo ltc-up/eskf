@@ -27,6 +27,14 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
 {
   odom_ =
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
+  pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
+      n.get_parameter("topics.pose").as_string(), 1);
+  pose_cov_ = n.create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      n.get_parameter("topics.pose_with_covariance").as_string(), 1);
+  filtered_twist_ = n.create_publisher<geometry_msgs::msg::TwistStamped>(
+      n.get_parameter("topics.filtered_twist").as_string(), 1);
+  filtered_twist_cov_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
+      n.get_parameter("topics.filtered_twist_with_covariance").as_string(), 1);
   seed_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.seed_odom").as_string(), 10);
   candidate_ = n.create_publisher<nav_msgs::msg::Odometry>(
@@ -174,6 +182,21 @@ void OutputAdapter::publishOdometry(
   if (publishing_enabled_.load()) {
     odom_->publish(m);
     last_odometry_ns_ = e.x.stamp_ns;
+    pose_->publish(prediction);
+    geometry_msgs::msg::PoseWithCovarianceStamped pose_covariance;
+    pose_covariance.header = m.header;
+    pose_covariance.pose = m.pose;
+    pose_cov_->publish(pose_covariance);
+
+    geometry_msgs::msg::TwistWithCovarianceStamped twist_covariance;
+    twist_covariance.header = m.header;
+    twist_covariance.header.frame_id = m.child_frame_id;
+    twist_covariance.twist = m.twist;
+    filtered_twist_cov_->publish(twist_covariance);
+    geometry_msgs::msg::TwistStamped twist;
+    twist.header = twist_covariance.header;
+    twist.twist = m.twist.twist;
+    filtered_twist_->publish(twist);
   }
 }
 

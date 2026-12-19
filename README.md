@@ -68,13 +68,18 @@ NDT。当前主线用于工程集成与影子运行，不代表已取得实车�
 | Seed | `/localization/eskf/seed_odom`，已提交状态，可在正式发布激活前可用 |
 | 预测位姿 | `/localization/eskf/prediction`，独立于正式发布门，用于观测与接入 |
 | 正式里程计 | `/localization/pose_twist_fusion_filter/kinematic_state`，激活后发布 |
+| 兼容位姿 | `/pose`、`/localization/pose_with_covariance`，与正式里程计同 Header，`map` 下的 `base_link` |
+| 兼容滤波速度 | `/twist`、`/twist_with_covariance`，`base_link` 轴，与正式里程计同 Header |
+| Observer 传感器辅助 | `/localization/acc_lowpass`、`/localization/twist_estimator/twist_from_ins`，保留传感器 Header，不是正式滤波速度 |
 | 健康与诊断 | `/eskf_state` 和节点诊断；区分收到消息、成功融合、能否发布 |
 
 默认 IMU 使用 Bosch，VectorNav 可后备；Kistler/Wheel 依据有效和足够新鲜的速度
 观测仲裁。GNSS 默认关闭；启用 AUTO 时，`gnss.auto_region` 由部署配置提供现有车辆的
 轨迹范围，设 `enabled: false` 即只按 GNSS 健康条件判定，不使用赛道规则。
-连接 Observer 或控制之前，确认同名里程计只有预期发布者。影子接入须独立
-重映射输出，不应抢占生产话题。
+兼容位姿与速度直接使用正式里程计中已转换到 `base_link` 的状态与协方差，不再传播或更新滤波器。
+车辆集成由 Observer 发布动态 `map → base_link`；本包不广播该变换。回放应隔离原包旧定位／动态 TF，
+且 Foxglove Bridge 必须与回放使用同一 ROS 域。连接 Observer 或控制之前，确认正式话题
+只有预期发布者。影子接入须单独重映射所有正式输出，不应抢占生产话题。
 
 ## 5. 构建、检查与 Review
 

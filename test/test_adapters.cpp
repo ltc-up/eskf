@@ -481,4 +481,88 @@ TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
   rclcpp::shutdown();
 }
 
+TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
+{
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  rclcpp::NodeOptions options;
+  options.context(context).use_intra_process_comms(true);
+  auto node = std::make_shared<rclcpp::Node>("formal_output_test", options);
+  const std::pair<const char*, const char*> topics[]{
+      {"odom", "/localization/pose_twist_fusion_filter/kinematic_state"},
+      {"seed_odom", "/localization/eskf/seed_odom"},
+      {"pose", "/pose"},
+      {"pose_with_covariance", "/localization/pose_with_covariance"},
+      {"filtered_twist", "/twist"},
+      {"filtered_twist_with_covariance", "/twist_with_covariance"},
+      {"pose_prediction", "/test_prediction"},
+      {"twist_compat", "/test_raw_twist"},
+      {"acc_compat", "/test_raw_acc"},
+      {"output_candidate", "/test_candidate"},
+  };
+  for (const auto& [key, topic] : topics) {
+    node->declare_parameter(std::string("topics.") + key, std::string(topic));
+  }
+  for (const std::string suffix : {"b0", "b10", "c20_0", "c20_10", "c50_0", "c50_10",
+                                   "c100_0", "c100_10", "c200_0", "c200_10", "d_joint_0"}) {
+    node->declare_parameter("topics.output_candidate_" + suffix, "/test_candidate_" + suffix);
+  }
+  OutputAdapter output(*node, Eigen::Vector3d(2., 0., 0.));
+  nav_msgs::msg::Odometry::ConstSharedPtr odom;
+  nav_msgs::msg::Odometry::ConstSharedPtr seed;
+  geometry_msgs::msg::PoseStamped::ConstSharedPtr pose;
+  geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr cov;
+  geometry_msgs::msg::TwistStamped::ConstSharedPtr twist;
+  geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr twist_cov;
+  auto odom_sub = node->create_subscription<nav_msgs::msg::Odometry>(
+      "/localization/pose_twist_fusion_filter/kinematic_state", 10,
+      [&odom](nav_msgs::msg::Odometry::ConstSharedPtr msg) { odom = msg; });
+  auto seed_sub = node->create_subscription<nav_msgs::msg::Odometry>(
+      "/localization/eskf/seed_odom", 10,
+      [&seed](nav_msgs::msg::Odometry::ConstSharedPtr msg) { seed = msg; });
+  auto pose_sub = node->create_subscription<geometry_msgs::msg::PoseStamped>(
+      "/pose", 1, [&pose](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) { pose = msg; });
+  auto cov_sub = node->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      "/localization/pose_with_covariance", 1,
+      [&cov](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr msg) { cov = msg; });
+  auto twist_sub = node->create_subscription<geometry_msgs::msg::TwistStamped>(
+      "/twist", 1, [&twist](geometry_msgs::msg::TwistStamped::ConstSharedPtr msg) { twist = msg; });
+  auto twist_cov_sub = node->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+      "/twist_with_covariance", 1,
+      [&twist_cov](geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr msg) {
+        twist_cov = msg;
+      });
+
+  rclcpp::ExecutorOptions executor_options;
+  executor_options.context = context;
+  rclcpp::executors::SingleThreadedExecutor executor(executor_options);
+  executor.add_node(node);
+  Estimate estimate;
+  estimate.x.stamp_ns = 1234567890;
+  estimate.x.p.x() = 5.;
+  ImuSample imu;
+  imu.stamp_ns = estimate.x.stamp_ns;
+  output.publishEstimate(estimate, imu);
+  output.publishSeed(estimate, imu);
+  executor.spin_some();
+  ASSERT_TRUE(seed);
+  ASSERT_FALSE(odom || pose || cov || twist || twist_cov);
+
+  output.setPublishingEnabled(true);
+  output.publishEstimate(estimate, imu);
+  executor.spin_some();
+  ASSERT_TRUE(odom && pose && cov && twist && twist_cov);
+  EXPECT_EQ(pose->header, odom->header);
+  EXPECT_EQ(cov->header, odom->header);
+  EXPECT_EQ(twist->header, twist_cov->header);
+  EXPECT_EQ(twist->header.stamp, odom->header.stamp);
+  EXPECT_EQ(twist->header.frame_id, odom->child_frame_id);
+  EXPECT_EQ(pose->pose, odom->pose.pose);
+  EXPECT_EQ(cov->pose, odom->pose);
+  EXPECT_EQ(twist->twist, odom->twist.twist);
+  EXPECT_EQ(twist_cov->twist, odom->twist);
+  EXPECT_DOUBLE_EQ(cov->pose.pose.position.x, 3.);
+  EXPECT_DOUBLE_EQ(cov->pose.covariance[7], 5.);  // 1 m² + lever² × 1 rad².
+}
+
 } // namespace eskf_localizer
