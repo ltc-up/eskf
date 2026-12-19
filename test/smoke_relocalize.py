@@ -1,4 +1,5 @@
 import os
+import tempfile
 import subprocess
 import threading
 import time
@@ -165,7 +166,8 @@ def publish_init_pose(node, stamp_ns, x):
 def main():
     os.environ["ROS_DOMAIN_ID"] = str(DOMAIN)
     os.environ["RMW_IMPLEMENTATION"] = "rmw_cyclonedds_cpp"
-    log = open("/tmp/i5_relocalize_fault_injection_node.log", "w")
+    log = tempfile.NamedTemporaryFile(mode="w", dir=os.environ.get("ROS_LOG_DIR"),
+                                      prefix="relocalize-", suffix=".log", delete=False)
     proc = subprocess.Popen([BINARY, "--ros-args", "-r", "__ns:=/eskf_test",
                             "--params-file", CONFIG, "-p", "use_sim_time:=false",
                             "-p", "use_legacy_wheel_twist:=true"],
@@ -197,7 +199,7 @@ def main():
             raise RuntimeError("filter activation failed before relocalization test")
         if not spin_until(executor, lambda: node.odom_seen, 5.0):
             log.flush()
-            raise RuntimeError("filter did not initialize; see /tmp/i5_relocalize_fault_injection_node.log")
+            raise RuntimeError(f"filter did not initialize; see {log.name}")
 
         duplicate_init = PoseWithCovarianceStamped()
         duplicate_init.header.frame_id = "map"

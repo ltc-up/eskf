@@ -172,7 +172,8 @@ def main():
         invalid_imu.header.frame_id = 'wrong_imu_frame'
         stamp(invalid_imu, time.time_ns())
         imu_pub.publish(invalid_imu)
-        rclpy.spin_once(node, timeout_sec=0.05)
+        # A 50 ms blocking spin here can starve both IMU publishers for a full gap.
+        rclpy.spin_once(node, timeout_sec=0.001)
         assert not poses, 'Odometry appeared before publication activation'
         assert prediction_poses, 'initialized ESKF prediction should be visible before activation'
         assert state_messages[-1].data == 'INITIALIZED', state_messages[-1].data
