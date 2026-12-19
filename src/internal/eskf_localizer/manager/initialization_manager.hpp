@@ -111,18 +111,6 @@ public:
                    const Eigen::Vector3d& v_map,
                    const Eigen::Vector3d& position_offset_map = Eigen::Vector3d::Zero()) const;
 
-  /** @brief Return readiness state: uninitialized, waiting for IMU or initialized. */
-  TrackingState state() const
-  {
-    return state_;
-  }
-
-  /** @brief Set node-owned tracking state after replay starts. */
-  void setState(TrackingState s)
-  {
-    state_ = s;
-  }
-
 private:
   /// Cached map/base pose, position in metres and base-to-map rotation.
   Eigen::Vector3d p_base_ = Eigen::Vector3d::Zero();
@@ -133,6 +121,5 @@ private:
   /// Readiness latches; both are required before constructing the initial state.
   bool pose_ready_ = false;
   bool imu_ready_ = false;
-  TrackingState state_ = TrackingState::UNINITIALIZED;
 };
 } // namespace eskf_localizer

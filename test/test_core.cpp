@@ -1420,6 +1420,7 @@ TEST(Initialization, SingleFuturePoseWaitsForCoverageAndCanBeReplaced)
   ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 1010000000));
   EXPECT_FALSE(estimator.initializeIfReady());
   EXPECT_FALSE(estimator.initialized());
+  EXPECT_EQ(estimator.trackingState(1000000000, false, 0, 0, 0), TrackingState::WAITING_IMU);
   EXPECT_EQ(estimator.initializationReport().serial, 0u);
   EXPECT_FALSE(estimator.acceptInitialPose(zero, identity, 1010000000));
   ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::UnitX(), identity, 1020000000));

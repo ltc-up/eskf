@@ -11,7 +11,6 @@ void InitializationManager::setPose(const Eigen::Vector3d& p, const Eigen::Matri
   R_ = R;
   stamp_ns_ = t;
   pose_ready_ = true;
-  state_ = imu_ready_ ? TrackingState::INITIALIZED : TrackingState::WAITING_IMU;
 }
 
 /** @brief Record first-IMU readiness using the sample's sensor Header timestamp. */
@@ -19,9 +18,6 @@ void InitializationManager::setImu(const ImuSample& imu)
 {
   imu_stamp_ns_ = imu.stamp_ns;
   imu_ready_ = imu.stamp_ns > 0;
-  if (pose_ready_ && imu_ready_) {
-    state_ = TrackingState::INITIALIZED;
-  }
 }
 
 /** @brief Drop a rejected pose so a later global-init result can replace it. */
@@ -29,7 +25,6 @@ void InitializationManager::clearPose()
 {
   pose_ready_ = false;
   stamp_ns_ = 0;
-  state_ = TrackingState::UNINITIALIZED;
 }
 
 /**

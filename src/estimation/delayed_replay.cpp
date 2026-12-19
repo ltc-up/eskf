@@ -12,16 +12,6 @@ namespace {
 constexpr size_t kMaxBufferedEvents = 10000;
 constexpr double kMaxKistlerResidualMps = 5.0;
 
-double horizontalYaw(const Eigen::Matrix3d& R)
-{
-  return std::atan2(R(1, 0), R(0, 0));
-}
-
-double wrapRad(double a)
-{
-  return std::atan2(std::sin(a), std::cos(a));
-}
-
 double directionalDistance(const Eigen::VectorXd& residual,
                            const std::vector<double>& bound_diagonal)
 {

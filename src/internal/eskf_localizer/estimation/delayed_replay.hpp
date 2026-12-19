@@ -85,7 +85,7 @@ struct ReplayResult
   /// Linearized innovation statistics for the inserted event, if it updated.
   UpdateResult update;
   /// Previously committed events whose final replay decision changed.
-  std::vector<ReplayDecision> revised_decisions;
+  std::vector<ReplayDecision> revised_decisions{};
 };
 
 /** Optional exact-time snapshot around the inserted observation's Joseph update.

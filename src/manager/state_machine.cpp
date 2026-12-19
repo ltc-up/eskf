@@ -263,7 +263,7 @@ TrackingState StateMachine::trackingState(const TrackingInputs& input) const
                                  input.active,
                                  input.active_elapsed_ns);
   if (!input.initialized) {
-    return observation;
+    return input.waiting_for_imu ? TrackingState::WAITING_IMU : observation;
   }
 
   constexpr int64_t kImuLostAfterNs = 3000000000LL;

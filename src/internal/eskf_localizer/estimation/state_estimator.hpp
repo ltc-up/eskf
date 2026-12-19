@@ -150,7 +150,7 @@ public:
     Eigen::Vector3d p_before = Eigen::Vector3d::Zero();
     Eigen::Vector3d v_before = Eigen::Vector3d::Zero();
     Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
-    std::optional<ObservationUpdateTrace> header_update;
+    std::optional<ObservationUpdateTrace> header_update{};
   };
 
   struct Submission

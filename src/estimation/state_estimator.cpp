@@ -60,7 +60,6 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
   // Keep the original 5 ms alignment decision and wait for another Header.
   if (timing.pose_age_ns < -InitializationManager::kCurrentPoseToleranceNs &&
       timing.pose_age_ns >= -ImuInputManager::kMaximumImuGapNs) {
-    init_.setState(TrackingState::WAITING_IMU);
     return false;
   }
   if (!timing.decided) {
@@ -107,6 +106,15 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
     position_offset = v_map * age_s;
   }
   Estimate initial = init_.initial(imu_in_base_, timing.state_stamp_ns, v_map, position_offset);
+  if (!validNominal(initial.x)) {
+    init_report_.rejection = "INVALID_INITIAL_STATE";
+    health_.record("INITIALIZATION", false, init_.poseStamp(), init_report_.rejection);
+    init_.clearPose();
+    if (rejection) {
+      *rejection = init_report_.rejection;
+    }
+    return false;
+  }
   if (timing.aligned) {
     const double age_s = static_cast<double>(timing.pose_age_ns) * 1e-9;
     const double sigma_m = 2.0 * age_s;
@@ -132,7 +140,6 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
     replay_.reset(initial, held);
   }
 
-  init_.setState(TrackingState::INITIALIZED);
   health_.record("INITIALIZATION",
                  true,
                  initial.x.stamp_ns,
@@ -623,6 +630,15 @@ void StateEstimator::retryPending(Submission& report)
 
 void StateEstimator::resetFusionCache()
 {
+  // Replay revisions must never resurrect a velocity or LiDAR decision from
+  // the preceding epoch, even if all new measurements have been rejected.
+  decisions_.clear();
+  clearStationaryEvidence();
+  latest_legacy_raw_wheel_ns_ = 0;
+  last_legacy_fused_raw_wheel_ns_ = 0;
+  last_legacy_wheel_output_ns_ = 0;
+  last_legacy_raw_wheel_steady_ = {};
+  legacy_raw_wheel_valid_ = false;
   fusion_ = FusionCache{};
 }
 
@@ -956,7 +972,6 @@ bool StateEstimator::expireInitialPose(SteadyClock::time_point now, bool rewind)
     imu_input_.resetEpoch();
     velocity_input_.reset();
     resetFusionCache();
-    clearStationaryEvidence();
     have_imu_ = false;
     last_imu_ = {};
     last_selected_imu_steady_ = {};
@@ -1044,10 +1059,16 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
     reason = "NOT_STATIONARY_FROM_SCAN_TO_COMMIT";
     return false;
   }
-  init_.setImu(last_imu_);
-  init_.setPose(request.p_base, request.R, request.pose_stamp_ns);
+  auto candidate = init_;
+  candidate.setImu(last_imu_);
+  candidate.setPose(request.p_base, request.R, request.pose_stamp_ns);
   const Estimate estimate =
-      init_.initial(imu_in_base_, last_imu_.stamp_ns, Eigen::Vector3d::Zero());
+      candidate.initial(imu_in_base_, last_imu_.stamp_ns, Eigen::Vector3d::Zero());
+  if (!validNominal(estimate.x)) {
+    reason = "INVALID_RELOCALIZATION_STATE";
+    return false;
+  }
+  init_ = candidate;
   replay_.reset(estimate, last_imu_);
   imu_input_.confirmCommitted(last_imu_.stamp_ns);
   last_relocalized_pose_ns_ = request.pose_stamp_ns;
@@ -1058,7 +1079,6 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
   clearInitializationHistory();
   health_.resetFreshness();
   health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
-  init_.setState(TrackingState::INITIALIZED);
   reason = "RELOCALIZED";
   return true;
 }
@@ -1084,7 +1104,8 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
           active,
           active_elapsed_ns,
           replay_.currentImu().stamp_ns,
-          imu_input_.bothUnavailable(now_ns)};
+          imu_input_.bothUnavailable(now_ns),
+          init_.poseReady() && !initialized()};
 }
 
 TrackingState StateEstimator::trackingState(int64_t now_ns,
