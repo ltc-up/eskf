@@ -19,7 +19,8 @@ NDT。当前主线用于工程集成与影子运行，不代表已取得实车�
 
 按职责查代码：[`ros/eskf_node.cpp`](src/ros/eskf_node.cpp) 是节点入口与消息调度；
 [`node_configuration.cpp`](src/ros/node_configuration.cpp) 管参数和组装，
-[`node_diagnostics.cpp`](src/ros/node_diagnostics.cpp) 管状态、追踪与对照诊断，
+[`node_diagnostics.cpp`](src/ros/node_diagnostics.cpp) 管状态和观测诊断，
+[`node_research_trace.cpp`](src/ros/node_research_trace.cpp) 管研究追踪与 Shadow，
 [`node_output.cpp`](src/ros/node_output.cpp) 管发布调度。滤波所有权没有因为拆文件而改变。
 
 ## 2. 状态、误差和参考点
@@ -30,7 +31,7 @@ NDT。当前主线用于工程集成与影子运行，不代表已取得实车�
 两路原始 IMU 向量先经适配器旋转到与 `base_link` 对齐的滤波体轴；`R` 再将滤波体轴
 旋到 map，两个偏置也表达在滤波体轴。15 维误差排列为
 `[δp, δv, δθ, δb_g, δb_a]`，姿态是右扰动：`R_true = R · Exp(δθ)`。
-请先读 [状态定义](include/eskf_localizer/kalman_filter/eskf_state.hpp)，再看
+请先读 [状态定义](src/internal/eskf_localizer/kalman_filter/eskf_state.hpp)，再看
 [IMU 传播](src/kalman_filter/imu_propagation.cpp)、
 [Joseph 更新及误差复位](src/kalman_filter/eskf_filter.cpp) 和
 [LiDAR 观测](src/measurements/lidar_pose.cpp)。
@@ -78,10 +79,20 @@ NDT。当前主线用于工程集成与影子运行，不代表已取得实车�
 ## 5. 构建、检查与 Review
 
 ```bash
-W='/media/ltc/新加卷/autoeagle/eskf_build/eskf-workspace'
-bash "$W" build
-bash "$W" verify
-bash "$W" exec ros2 launch eskf_localizer eskf_localizer.launch.py --show-args
+# 在本包根目录、未加载其他 overlay 的终端运行
+source /opt/ros/jazzy/setup.bash
+D="$PWD/.local-build"
+M="${AUTO_EAGLE_SRC:?请指定 auto-eagle 的 src 目录}/a2rl_message"
+colcon --log-base "$D/log" build --base-paths "$M" "$PWD" \
+  --packages-select a2rl_bs_msgs eav25_bsu_msgs eav26_bsu_msgs vectornav_msgs eskf_localizer \
+  --build-base "$D/build" --install-base "$D/install" --symlink-install \
+  --cmake-args -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+source "$D/install/local_setup.bash"
+ros2 pkg prefix eskf_localizer
+colcon --log-base "$D/log" test --build-base "$D/build" --install-base "$D/install" \
+  --packages-select eskf_localizer --return-code-on-test-failure
+colcon test-result --test-result-base "$D/build/eskf_localizer"
+ros2 launch eskf_localizer eskf_localizer.launch.py start_ahrs:=false cpu_affinity:=none
 ```
 
 构建遵循 auto-eagle 的 ROS Jazzy、`package.xml`、`ament_cmake_auto` 约定。
@@ -104,3 +115,76 @@ ROS 域的合成输入检查，不是实车精度验收。
 代码遵循仓库的 `.clang-format`；格式、目录移动和行为变更请分提交。说明单位、坐标系、
 时间来源和状态所有权，避免为每行代码重复写注释。原理图使用可编辑 SVG；实验配置、
 轨迹、图表和运行结果仍留研究分支与外置 `eskf_data`。
+
+## 6. 所有权与排查入口
+
+| 层 | 状态所有者 | 调用方向与边界 |
+|---|---|---|
+| ROS | EskfNode | 接收、FIFO、epoch、参数与发布开关。IMU 独立互斥组，计算与重定位共用互斥组，默认执行器两线程 |
+| 适配 | ExtrinsicsManager、各 Adapter | 缓存静态 TF，转换消息及单位。TF 优先，YAML 的 xyz + xyzw 为后备。OutputAdapter 记录实际正式发布 Header |
+| 编排 | StateEstimator | 选择后 IMU、启动历史、待融合事件、决策缓存与静止证据。是否已初始化以 replay 已提交时间为准 |
+| 策略 | InitializationManager、SensorModeManager | 前者持有初值和 IMU 对齐依据，后者管理模式与 GNSS AUTO 区域 |
+| 输入 | ImuInputManager、VelocityInputManager | 双 IMU FIR 与切换、速度观测选择和等待。传感器接收、选中与最终融合是三个不同事件 |
+| 健康 | StateMachine、Diagnostics | 前者按最终接受记录、激活和时钟计算状态，后者发布快照。Research tracing 只在配置路径时写文件 |
+| 历史 | DelayedReplay、LidarObservationManager | 保留按时间排序的事件和检查点，随重放重新判断观测。OutputPredictor 只维护可选输出分支 |
+| 数学 | ImuPropagation、Covariance、EskfFilter、各观测模型 | 在候选状态中传播、线性化、门控及校正。核心不调用 Node、文件系统或 CSV |
+
+锁顺序为节点状态锁再到队列锁。弹出后释放队列锁再执行。1 ms 墙钟定时器每批最多 16 项，每项后检查 3 ms 预算，无法中断单次矩阵重放。2048 项 FIFO 为初值和扫描保留两个位置，不保证过载时的传感器公平性。队列满时看丢弃计数和 `INITIALIZATION_QUEUE_FULL`，排除积压后重新搜索。重定位服务不入 FIFO。
+
+## 7. 初始化、重定位与恢复
+
+```mermaid
+flowchart LR
+  U[UNINITIALIZED] -->|初值| W[WAITING_IMU]
+  W -->|拒绝或超时| U
+  W -->|对齐或重放成功| I[INITIALIZED]
+  I -->|新鲜绝对观测| T[TRACKING]
+  T -->|观测或 IMU 过期| D[DEGRADED]
+  D -->|持续丢失| L[LOST]
+  L -->|恢复有效观测和传播| T
+  T -->|静止重定位成功| I
+  I -.发布请求和健康门.-> P[正式输出]
+  T -.发布请求和健康门.-> P
+```
+
+- 实车 `use_sim_time:=false`。回放使用 `true`，先启动同域 /clock。ROS now 检查发布时间，Header 决定传播，steady 计量排队与等待。调试 CSV 的系统时间只用于追踪。时钟未就绪拒绝初值。仿真时钟停滞 200 ms 后健康判断识别暂停，墙钟超时仍运行。回跳清空输入和冷启动历史，关闭发布。已运行滤波器需重启并重新初始化。
+- `map` 零 Header 表示手动当前位姿，负秒、越界纳秒无效。非零 Header 不能晚于 ROS now 或老于 5 s。上游全局初始化使用**发布时刻**，不是冻结扫描时刻。车辆从冻结扫描、搜索到提交必须保持静止。旧接口无法为冷启动证明这一点，详见[上游契约与兼容方案](media/integration.md)。
+- 初值先到时最多等 5 s，已有 IMU 时最多等 100 ms，分别沿用结果保鲜和激活新鲜度预算。选中 IMU 接收年龄须在 100 ms 内。200 Hz 下 5 ms 是一周期，领先超过 5 ms 且不超过 IMU 可桥接上限 50 ms 时等待后续 Header。更大领先拒绝。更新的非零结果可替换旧结果。等待不占锁睡眠，失败后发新 Header。历史覆盖时需要速度种子和连续 IMU，缺历史时原有 500 ms 有界对齐规则不变。
+- 运行中服务与新初值共用静止门。先检查确认、IMU、速度、运动、结果与扫描时序，成功才重置历史、协方差、速度缓存、预测器及输入代次。失败保留原跟踪。无新扫描先检查调试发布者，旧结果重新搜索，运动后停车也要重新采集。无速度检查 Kistler 状态及轮速来源。IMU 缺口优先由已校准后备桥接，双源失联且历史不可桥接时停车重启，禁止跨缺口强行推进。
+- 正式激活要求 INITIALIZED 或 TRACKING、滤波状态有效、IMU 和已接受速度新鲜。首次位置超时从激活计，位置 1 s 降级、3 s 丢失。状态与发布开关独立，下游须检查状态和 Header 年龄。
+
+## 8. 接口与参数速查
+
+下表 R 为 reliable、B 为 best effort，数字为深度。除 TL 表示 transient local 外均为 volatile。服务使用 ROS 默认可靠服务 QoS。相对名受 namespace 影响。
+
+| 生产者 → 消费者 | 接口与 QoS | 时间、参考点、约束 |
+|---|---|---|
+| Bosch / VectorNav → ESKF | IMU B200 / B100 | 原始 Header，rad/s 与 m/s²，校验设备 frame，旋至车体轴，后备需完成配对 |
+| Kistler / 轮速 → ESKF | measurement、status B5，EAV26 轮速及转向 R10 | 传感器平面 m/s，轮速 rad/s 转纵向 m/s。EAV25 兼容模式需原始轮速 B5 和 twist R10 |
+| VectorNav / 规划 → ESKF | GPS、planner_s R10 | 经纬度转 ENU 天线位置，AUTO 可按轨迹与里程限制 |
+| global_init / 人工 → ESKF | /initialpose3d、/global_init/debug/final_pose R1 TL | map/base_link 初值与扫描时间，分开到达，不能唯一绑定 |
+| NDT → ESKF | /localization/ndt_pose R10 | 扫描 Header，map/base_link，异常对角、姿态、时间或 NIS 可拒绝 |
+| ESKF → 前端、观察器 | Seed R10，prediction B200，正式里程计及兼容运动 R10 | Seed 和预测先于激活可见。正式里程计为 map/base_link，Header 为物理状态时间 |
+| ESKF → 监控 | /eskf_state、diagnostics R10 | 100 ms 墙钟周期。看 state 下 activation、odometry_age_s、clock、clock_rewinds、input_dropped_total，分源看接收超时与最终拒绝原因 |
+| 启动脚本 → trigger_node | std_srvs/SetBool | true 持续请求，未初始化返回 false 但保留请求，已初始化可返回等待。false 取消并关闭正式输出，重复调用幂等 |
+| 运维 → relocalize | eskf_localizer/Relocalize | 显式静止确认与有效新结果，失败根据 reason 排查 |
+| 模式客户端 → set_sensor_modes | eskf_localizer/SetSensorModes | 原子设置 LiDAR 和 GNSS，非法模式拒绝。生产 EKF 的同名服务类型不同 |
+| 查询客户端 → get_historical_pose | eskf_localizer/GetHistoricalPose | 按请求 Header 查历史，超窗或缺口失败，不改变当前状态 |
+
+服务类型在 CLI 中使用 `eskf_localizer/srv/...`。未发现现车脚本已调用 ESKF 专用重定位或历史查询。默认 `output.mode=A`、`formal_100hz=true`，按 Header 的 10 ms 槽调度，不承诺实际频率。LiDAR 用 legacy_fixed。GNSS 0 关闭、1 开、2 AUTO。Kistler 和轮速后备默认启用，legacy twist 默认关闭。调整传感器外参、LiDAR 策略及研究路径应重启。研究模式与生产共享编译目标，空路径默认不开文件、不建 Shadow。独占创建失败时换新路径重启，运行中写失败看 stderr。缓冲写满可能同步阻塞，只在隔离验证时启用。
+
+## 9. 两条源码阅读路线
+
+1. IMU 经 `createSubscriptions → ImuAdapter → enqueueImu → processQueuedInputs → onImu → selectImuSource → processSelectedImu`，首次走初始化，后续走 replay 和 propagate，重试待融合事件，最后由 OutputAdapter 转参考点并发布。
+2. 扫描经前端 Match 保留 Header，进入 `onLidar → LidarPoseAdapter → StateEstimator::submit → DelayedReplay::ingest`。检查点插入、Joseph 更新、重放后修订历史决策和健康缓存。下一个选中 IMU 产生 Seed。现车 lidar_ndt 默认读取正式里程计，接入独立 Seed 须显式配置并核对唯一发布者。
+
+在独立空闲域运行冒烟，避免与车端同域。启动用例自行创建节点，无需另起 launch。
+
+```bash
+export ROS_DOMAIN_ID=167 ESKF_FAULT_TEST_DOMAIN=167 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export ESKF_NODE_BINARY="$(ros2 pkg prefix eskf_localizer)/lib/eskf_localizer/eskf_node"
+export ESKF_CONFIG="$(ros2 pkg prefix eskf_localizer)/share/eskf_localizer/config/eskf_localizer.yaml"
+python3 test/smoke_tf.py
+python3 test/smoke_relocalize.py
+python3 test/smoke_node.py
+```
