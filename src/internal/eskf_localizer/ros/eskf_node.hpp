@@ -50,6 +50,11 @@
 
 namespace eskf_localizer {
 
+constexpr size_t inputLimit(bool control)
+{
+  return control ? 2048 : 2046;
+}
+
 /**
  * @brief ROS 2 boundary for the single 15D ESKF instance.
  *
@@ -79,8 +84,9 @@ private:
 
   // Sensor callbacks: validate message contracts and dispatch Header-time samples.
   void onImu(const ImuSample& sample, bool is_bosch);
-  void enqueueImu(const ImuSample& sample, bool is_bosch);
-  void enqueueInput(std::function<void()> process, bool is_imu, const char* source);
+  void enqueueImu(const ImuSample& sample, bool is_bosch, uint64_t epoch);
+  void enqueueInput(uint64_t epoch, std::function<void()> process, bool is_imu,
+                    const char* source, bool control = false);
   void processQueuedInputs();
   void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
   bool lidar_preserve_invalid_ = false;
@@ -141,6 +147,9 @@ private:
     uint64_t epoch = 0;
   };
 
+  // Only the mutually exclusive compute group reads or writes these timestamps.
+  std::chrono::steady_clock::time_point event_received_{};
+  int64_t last_compute_ros_ns_ = 0;
   std::mutex imu_queue_mutex_;
   std::deque<QueuedInput> imu_queue_;
   std::atomic_uint64_t input_epoch_{0};
