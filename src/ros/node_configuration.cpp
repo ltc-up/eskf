@@ -308,10 +308,7 @@ void EskfNode::configureCore()
   event_trace_start_ns_ = get_parameter("research.event_trace_start_ns").as_int();
   event_trace_end_ns_ = get_parameter("research.event_trace_end_ns").as_int();
   if (!trace_path.empty()) {
-    event_trace_file_.open(trace_path, std::ios::out | std::ios::trunc);
-    if (!event_trace_file_) {
-      throw std::runtime_error("cannot open research.event_trace_path");
-    }
+    event_trace_file_.open(trace_path);
     event_trace_file_
         << "source,event_stamp_ns,frontier_before_ns,frontier_after_ns,frontier_age_ms,accepted,reason,replayed,"
         << "before_x,before_y,before_z,after_x,after_y,after_z,dx,dy,dz,forward,lateral,dyaw,"
@@ -324,29 +321,20 @@ void EskfNode::configureCore()
   }
   const auto gain_path = get_parameter("research.kistler_gain_path").as_string();
   if (!gain_path.empty()) {
-    kistler_gain_file_.open(gain_path, std::ios::out | std::ios::trunc);
-    if (!kistler_gain_file_) {
-      throw std::runtime_error("cannot open research.kistler_gain_path");
-    }
+    kistler_gain_file_.open(gain_path);
     kistler_gain_file_
         << "stamp_ns,axis,accepted,innovation,R,K_px,K_py,K_vx,K_vy,K_yaw,K_bgz,nis\n";
   }
   const auto yaw_path = get_parameter("research.lidar_header_yaw_path").as_string();
   if (!yaw_path.empty()) {
-    lidar_header_yaw_file_.open(yaw_path, std::ios::out | std::ios::trunc);
-    if (!lidar_header_yaw_file_) {
-      throw std::runtime_error("cannot open research.lidar_header_yaw_path");
-    }
+    lidar_header_yaw_file_.open(yaw_path);
     lidar_header_yaw_file_
         << "stamp_ns,observation_id,accepted,prior_yaw_rad,match_yaw_rad,posterior_yaw_rad,prior_bgz,posterior_bgz,innovation_yaw_rad,K_yaw_yaw,R_yaw_rad2,prior_x,prior_y,posterior_x,posterior_y\n";
   }
   const auto state_trace_path = get_parameter("research.state_trace_path").as_string();
   const auto seed_trace_path = get_parameter("research.seed_trace_path").as_string();
   if (!seed_trace_path.empty()) {
-    seed_trace_file_.open(seed_trace_path, std::ios::out | std::ios::trunc);
-    if (!seed_trace_file_) {
-      throw std::runtime_error("cannot open research.seed_trace_path");
-    }
+    seed_trace_file_.open(seed_trace_path);
     seed_trace_file_
         << "sequence,publish_wall_ns,clock_ns,state_header_ns,selected_imu_header_ns,px,py,pz,qx,qy,qz,qw";
     for (int i = 0; i < 15; ++i) {
@@ -357,10 +345,7 @@ void EskfNode::configureCore()
     seed_trace_file_ << '\n';
   }
   if (!state_trace_path.empty()) {
-    state_trace_file_.open(state_trace_path, std::ios::out | std::ios::trunc);
-    if (!state_trace_file_) {
-      throw std::runtime_error("cannot open research.state_trace_path");
-    }
+    state_trace_file_.open(state_trace_path);
     state_trace_file_
         << "state_header_ns,ros_now_ns,steady_time_ns,event_cutoff_id,px,py,pz,vx,vy,vz,qx,qy,qz,qw,bgx,bgy,bgz,bax,bay,baz";
     for (int i = 0; i < 15; ++i) {
@@ -446,10 +431,7 @@ void EskfNode::configureCore()
     }
     shadow_estimator_->setEventTraceEnabled(true);
     estimator_->setEventTraceEnabled(true);
-    shadow_trace_file_.open(shadow_trace_path_, std::ios::out | std::ios::trunc);
-    if (!shadow_trace_file_) {
-      throw std::runtime_error("cannot open research.native_shadow_path");
-    }
+    shadow_trace_file_.open(shadow_trace_path_);
     shadow_trace_file_
         << std::setprecision(17)
         << "source,event_id,accepted,reason,state_stamp_n0,state_stamp_s0,held_imu_n0,held_imu_s0,"
@@ -469,10 +451,8 @@ void EskfNode::configureCore()
     }
     shadow_trace_file_ << '\n';
     const auto event_path = shadow_trace_path_ + ".events.csv";
-    shadow_event_file_.open(event_path, std::ios::out | std::ios::trunc);
-    if (!shadow_event_file_) {
-      throw std::runtime_error("cannot open native shadow event trace: " + event_path);
-    }
+    shadow_event_file_.open(event_path);
+    shadow_qualification_file_.open(shadow_trace_path_ + ".qualification.json");
     shadow_event_file_
         << "source,event_id,header_ns,n0_accepted,s0_accepted,n0_reason,s0_reason,"
         << "n0_nis,s0_nis,n0_innovation,s0_innovation,n0_H,s0_H,n0_R,s0_R,n0_S,s0_S,"
@@ -483,6 +463,13 @@ void EskfNode::configureCore()
         << "n0_frontier_before_ns,s0_frontier_before_ns,n0_frontier_after_ns,s0_frontier_after_ns,"
         << "n0_frontier_before,s0_frontier_before,n0_frontier_after,s0_frontier_after\n";
   }
+  event_trace_file_.checkHeader();
+  kistler_gain_file_.checkHeader();
+  lidar_header_yaw_file_.checkHeader();
+  seed_trace_file_.checkHeader();
+  state_trace_file_.checkHeader();
+  shadow_trace_file_.checkHeader();
+  shadow_event_file_.checkHeader();
 }
 
 /** @brief Install atomic runtime mode validation for ROS parameter updates. */

@@ -13,22 +13,18 @@ namespace eskf_localizer {
 
 EskfNode::~EskfNode()
 {
-  if (shadow_trace_file_.is_open() && shadow_trace_file_) {
-    shadow_trace_file_.flush();
+  bool traces_ok = true;
+  for (auto* file : {&event_trace_file_, &kistler_gain_file_, &lidar_header_yaw_file_,
+                     &seed_trace_file_, &state_trace_file_, &shadow_trace_file_,
+                     &shadow_event_file_}) {
+    traces_ok &= file->close();
   }
-  if (shadow_event_file_.is_open() && shadow_event_file_) {
-    shadow_event_file_.flush();
-  }
-  if (shadow_trace_path_.empty()) {
-    return;
-  }
-  std::ofstream qualification(shadow_trace_path_ + ".qualification.json",
-                              std::ios::out | std::ios::trunc);
-  if (!qualification) {
+  auto& qualification = shadow_qualification_file_;
+  if (!qualification.is_open()) {
     return;
   }
   qualification << "{\n  \"status\": \""
-                << (shadow_expected_divergence_
+                << (!traces_ok ? "FAIL" : shadow_expected_divergence_
                         ? (shadow_event_mismatch_count_ == 0 && shadow_comparison_count_ > 0
                                ? "DIAGNOSTIC_DIVERGENCE"
                                : "FAIL")
@@ -218,7 +214,6 @@ void EskfNode::recordResearchState(int64_t now_ns, std::chrono::steady_clock::ti
         }
       }
       state_trace_file_ << '\n';
-      state_trace_file_.flush();
     }
   }
 }
@@ -456,7 +451,7 @@ void EskfNode::compareShadowSubmissions(const std::string& source,
       const bool trace_event_in_window =
           (shadow_event_trace_start_ns_ == 0 || a.event.stamp_ns >= shadow_event_trace_start_ns_) &&
           (shadow_event_trace_end_ns_ == 0 || a.event.stamp_ns <= shadow_event_trace_end_ns_);
-      if (trace_event_in_window) {
+      if (trace_event_in_window && shadow_event_file_) {
         shadow_event_file_ << std::setprecision(17) << a.source << ',' << a.event.id << ','
                            << a.event.stamp_ns << ',' << (au.accepted ? 1 : 0) << ','
                            << (bu.accepted ? 1 : 0) << ',' << au.reason << ',' << bu.reason << ','

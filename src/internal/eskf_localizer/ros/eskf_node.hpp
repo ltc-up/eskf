@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <fstream>
+#include "eskf_localizer/ros/trace_file.hpp"
 #include <limits>
 #include <map>
 #include <memory>
@@ -190,8 +190,9 @@ private:
   std::unique_ptr<StateEstimator> estimator_;
   /// Opt-in identical estimator, fed the same post-adapter inputs in callback order.
   std::unique_ptr<StateEstimator> shadow_estimator_;
-  std::ofstream shadow_trace_file_;
-  std::ofstream shadow_event_file_;
+  TraceFile shadow_trace_file_;
+  TraceFile shadow_event_file_;
+  TraceFile shadow_qualification_file_;
   std::string shadow_trace_path_;
   uint64_t shadow_comparison_count_ = 0;
   uint64_t shadow_mismatch_count_ = 0;
@@ -216,14 +217,14 @@ private:
   int64_t last_candidate_imu_ns_ = 0;
   /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
   int64_t last_candidate_pose_epoch_ns_ = 0;
-  std::ofstream event_trace_file_;
-  std::ofstream kistler_gain_file_;
-  std::ofstream lidar_header_yaw_file_;
+  TraceFile event_trace_file_;
+  TraceFile kistler_gain_file_;
+  TraceFile lidar_header_yaw_file_;
   int64_t event_trace_start_ns_ = 0;
   int64_t event_trace_end_ns_ = 0;
   /// I10-P3 research-only full-state snapshot trace; empty disables it.
-  std::ofstream state_trace_file_;
-  std::ofstream seed_trace_file_;
+  TraceFile state_trace_file_;
+  TraceFile seed_trace_file_;
   std::uint64_t seed_trace_sequence_ = 0;
   int64_t last_state_trace_ns_ = 0;
   int64_t last_state_trace_header_ns_ = 0;

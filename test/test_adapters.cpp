@@ -1,4 +1,12 @@
 #include <gtest/gtest.h>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sys/resource.h>
+#include <sys/stat.h>
+
+#include "eskf_localizer/ros/trace_file.hpp"
 
 #include <limits>
 #include <string>
@@ -325,3 +333,82 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
   EXPECT_EQ(valid.measurement.stamp_ns, 10020000000LL);
   EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "DUPLICATE_OR_OUT_OF_ORDER");
 }
+
+namespace {
+
+class TraceFileTest : public ::testing::Test {
+protected:
+  void SetUp() override
+  {
+    char pattern[] = "/tmp/eskf-trace-XXXXXX";
+    ASSERT_NE(::mkdtemp(pattern), nullptr);
+    dir = pattern;
+  }
+
+  void TearDown() override
+  {
+    if (!dir.empty()) {
+      std::filesystem::remove_all(dir);
+    }
+  }
+
+  std::filesystem::path dir;
+};
+
+TEST_F(TraceFileTest, RejectsAliasesAndPreservesContents)
+{
+  const auto path = dir / "events";
+  TraceFile first;
+  first.open(path.string());
+  first << "original\n";
+  first.checkHeader();
+  struct stat info {};
+  ASSERT_EQ(::stat(path.c_str(), &info), 0);
+  EXPECT_EQ(info.st_mode & 0077, 0u);
+  std::filesystem::create_symlink(path, dir / "soft");
+  std::filesystem::create_hard_link(path, dir / "hard");
+  std::filesystem::create_symlink(dir / "absent", dir / "dangling");
+  for (const auto& alias : {path, dir / "." / "events", dir / "hard", dir / "soft",
+                            dir / "dangling", dir / "missing" / "events", dir}) {
+    TraceFile second;
+    EXPECT_THROW(second.open(alias.string()), std::system_error);
+  }
+  EXPECT_FALSE(std::filesystem::exists(dir / "absent"));
+  EXPECT_TRUE(first.close());
+  std::ifstream input(path);
+  std::string line;
+  std::getline(input, line);
+  EXPECT_EQ(line, "original");
+}
+
+TEST_F(TraceFileTest, RejectsUnwritableDirectory)
+{
+  if (::geteuid() == 0) {
+    GTEST_SKIP() << "root bypasses directory permissions";
+  }
+  ASSERT_EQ(::chmod(dir.c_str(), 0500), 0);
+  TraceFile file;
+  EXPECT_THROW(file.open((dir / "events").string()), std::system_error);
+  EXPECT_EQ(::chmod(dir.c_str(), 0700), 0);
+}
+
+TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
+{
+  // Restrict the child only. A short write followed by EFBIG models a full disk.
+  ASSERT_EXIT(
+      {
+        std::signal(SIGXFSZ, SIG_IGN);
+        struct rlimit limit {};
+        limit.rlim_cur = limit.rlim_max = 1;
+        if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
+          std::_Exit(2);
+        }
+        TraceFile file;
+        file.open((dir / "events").string());
+        file << "row\n";
+        std::_Exit(file.close() ? 1 : 0);
+      },
+      ::testing::ExitedWithCode(0), "Trace write failed");
+}
+
+} // namespace
