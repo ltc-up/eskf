@@ -5,7 +5,6 @@
 
 namespace eskf_localizer {
 namespace {
-constexpr int64_t kMaximumImuGapNs = 50000000LL;
 constexpr int64_t kVectorNavBufferHorizonNs = 500000000LL;
 constexpr double kMaximumPairedGyroDifferenceRadS = 0.5;
 constexpr double kMaximumPairedForceDifferenceMps2 = 5.0;

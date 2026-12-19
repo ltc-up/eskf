@@ -39,6 +39,7 @@ struct ImuSelection
 class ImuInputManager
 {
 public:
+  static constexpr int64_t kMaximumImuGapNs = 50000000LL;
   /** @brief Source timeouts/overlap in ns and per-source FIR coefficients. */
   struct Config
   {
@@ -67,6 +68,11 @@ public:
 
   /** @brief Advance the selected frontier only after Replay commits this IMU. */
   void confirmCommitted(int64_t stamp_ns);
+
+  void resetEpoch()
+  {
+    *this = ImuInputManager(config_);
+  }
 
   ImuSource source() const
   {

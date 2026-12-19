@@ -1407,3 +1407,46 @@ TEST(FilterSafety, InvalidInputsCannotPoisonHeldSampleOrPredictor)
   e.x.R.setIdentity();
   EXPECT_TRUE(predictor.advance(imu, e));
 }
+
+TEST(Initialization, SingleFuturePoseWaitsForCoverageAndCanBeReplaced)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  StateEstimator estimator({}, {}, zero, zero, zero, identity);
+  ImuSample imu;
+  imu.stamp_ns = 1000000000;
+  imu.force.z() = 9.80665;
+  estimator.processSelectedImu(imu);
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 1010000000));
+  EXPECT_FALSE(estimator.initializeIfReady());
+  EXPECT_FALSE(estimator.initialized());
+  EXPECT_EQ(estimator.initializationReport().serial, 0u);
+  EXPECT_FALSE(estimator.acceptInitialPose(zero, identity, 1010000000));
+  ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::UnitX(), identity, 1020000000));
+  imu.stamp_ns += 10000000;
+  EXPECT_FALSE(estimator.processSelectedImu(imu).initialized_now);
+  imu.stamp_ns += 10000000;
+  EXPECT_TRUE(estimator.processSelectedImu(imu).initialized_now);
+  EXPECT_DOUBLE_EQ(estimator.current().x.p.x(), 1.);
+  EXPECT_FALSE(estimator.initializeIfReady());
+  EXPECT_EQ(estimator.initializationReport().serial, 1u);
+}
+
+TEST(Initialization, PoseBeforeImuExpiresAndRewindClearsIdentity)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  StateEstimator estimator({}, {}, zero, zero, zero, identity);
+  const auto now = StateEstimator::SteadyClock::now();
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 2000000000, now));
+  EXPECT_TRUE(estimator.expireInitialPose(now + std::chrono::seconds(5)));
+  EXPECT_EQ(estimator.initializationReport().rejection, "INITIALIZATION_IMU_TIMEOUT");
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 2100000000));
+  EXPECT_TRUE(estimator.expireInitialPose(now, true));
+  EXPECT_EQ(estimator.initializationReport().rejection, "INITIALIZATION_CLOCK_REWIND");
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 1000000000));
+  ImuSample imu;
+  imu.stamp_ns = 1000000000;
+  imu.force.z() = 9.80665;
+  EXPECT_TRUE(estimator.processSelectedImu(imu).initialized_now);
+}

@@ -88,7 +88,7 @@ public:
 
   bool initialized() const
   {
-    return init_.ready();
+    return replay_.current().x.stamp_ns > 0;
   }
 
   SensorModes modes() const
@@ -220,8 +220,12 @@ public:
     return last_relocalized_pose_ns_;
   }
 
-  bool
-  acceptInitialPose(const Eigen::Vector3d& p_base, const Eigen::Matrix3d& R, int64_t pose_stamp_ns);
+  using SteadyClock = std::chrono::steady_clock;
+  bool acceptInitialPose(const Eigen::Vector3d& p_base,
+                         const Eigen::Matrix3d& R,
+                         int64_t pose_stamp_ns,
+                         SteadyClock::time_point received = SteadyClock::now());
+  bool expireInitialPose(SteadyClock::time_point now, bool rewind = false);
 
   struct RelocalizationRequest
   {
@@ -344,6 +348,7 @@ private:
   ImuInputManager imu_input_;
   VelocityInputManager velocity_input_;
   InitializationManager init_;
+  SteadyClock::time_point pose_deadline_{};
   SensorModeManager modes_;
   StateMachine health_;
   FusionCache fusion_;

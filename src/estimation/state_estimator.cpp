@@ -46,10 +46,23 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
   if (rejection) {
     rejection->clear();
   }
-  if (!init_.ready() || replay_.current().x.stamp_ns != 0) {
+  if (expireInitialPose(SteadyClock::now())) {
+    if (rejection) {
+      *rejection = init_report_.rejection;
+    }
+    return false;
+  }
+  if (!init_.ready() || initialized()) {
     return false;
   }
   const auto timing = init_.resolveTiming(imu_history_);
+  // A scheduling lead of at most one bridgeable IMU gap is recoverable.
+  // Keep the original 5 ms alignment decision and wait for another Header.
+  if (timing.pose_age_ns < -InitializationManager::kCurrentPoseToleranceNs &&
+      timing.pose_age_ns >= -ImuInputManager::kMaximumImuGapNs) {
+    init_.setState(TrackingState::WAITING_IMU);
+    return false;
+  }
   if (!timing.decided) {
     return false;
   }
@@ -279,7 +292,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
                                                   const std::string& source)
 {
   Submission report;
-  if (!init_.ready()) {
+  if (!initialized()) {
     return report;
   }
   const FrontierSnapshot trace_before =
@@ -478,10 +491,10 @@ StateEstimator::processLegacyWheel(const WheelVelocityMeasurement& sample,
   // The legacy publisher already provides the production-converted base_link vx;
   // waiting for an initialized filter before recording it makes Wheel-only
   // initialization impossible when Kistler is temporarily unavailable.
-  if (!init_.ready()) {
+  if (!initialized()) {
     recordSeedCandidate(sample);
   }
-  if (!init_.ready()) {
+  if (!initialized()) {
     return empty;
   }
   if (std::abs(sample.stamp_ns - replay_.current().x.stamp_ns) > kToleranceNs) {
@@ -508,6 +521,7 @@ StateEstimator::processSelectedImu(const ImuSample& selected,
 {
   const ImuSample previous_imu = last_imu_;
   const bool previous_have_imu = have_imu_;
+  const auto previous_receive = last_selected_imu_steady_;
   const bool was_initialized = replay_.current().x.stamp_ns > 0;
   if (received.time_since_epoch().count() == 0) {
     received = std::chrono::steady_clock::now();
@@ -516,16 +530,17 @@ StateEstimator::processSelectedImu(const ImuSample& selected,
   ImuStep step;
   step.selected = selected;
   step.initialized_now = initializeIfReady();
-  if (init_.ready() && was_initialized) {
+  if (initialized() && was_initialized) {
     auto report = submit({selected.stamp_ns, nextEventId(), selected}, "IMU");
     const bool accepted = report.accepted;
     step.submissions.push_back(std::move(report));
     if (!accepted) {
       restoreSelectedImu(previous_imu, previous_have_imu);
+      last_selected_imu_steady_ = previous_receive;
       return step;
     }
   }
-  if (init_.ready()) {
+  if (initialized()) {
     imu_input_.confirmCommitted(selected.stamp_ns);
   }
   step.processed = true;
@@ -921,16 +936,49 @@ void StateEstimator::observeGlobalInitScan(int64_t stamp_ns)
   }
 }
 
+bool StateEstimator::expireInitialPose(SteadyClock::time_point now, bool rewind)
+{
+  if (initialized()) {
+    return false;
+  }
+  const bool expired = init_.poseReady() && (rewind || now >= pose_deadline_);
+  if (expired) {
+    init_report_ = {};
+    init_report_.serial = ++init_serial_;
+    init_report_.pose_stamp_ns = init_.poseStamp();
+    init_report_.rejection = rewind ? "INITIALIZATION_CLOCK_REWIND" : "INITIALIZATION_IMU_TIMEOUT";
+    health_.record("INITIALIZATION", false, init_.poseStamp(), init_report_.rejection);
+    init_.clearPose();
+  }
+  if (rewind) {
+    clearInitializationHistory();
+    init_ = {};
+    imu_input_.resetEpoch();
+    velocity_input_.reset();
+    resetFusionCache();
+    clearStationaryEvidence();
+    have_imu_ = false;
+    last_imu_ = {};
+    last_selected_imu_steady_ = {};
+    last_relocalized_pose_ns_ = last_global_init_scan_ns_ = last_used_global_init_scan_ns_ = 0;
+  }
+  return expired;
+}
+
 bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
                                        const Eigen::Matrix3d& R,
-                                       int64_t pose_stamp_ns)
+                                       int64_t pose_stamp_ns,
+                                       SteadyClock::time_point received)
 {
-  if (init_.ready()) {
+  if (initialized() || pose_stamp_ns < 0 || !p_base.allFinite() || !R.allFinite()) {
     return false;
   }
   if (pose_stamp_ns > 0 && pose_stamp_ns <= last_relocalized_pose_ns_) {
     return false;
   }
+  // Allow discovery before the first IMU, then use the activation freshness budget.
+  pose_deadline_ = received + (have_imu_ ? std::chrono::milliseconds(100) :
+                                           std::chrono::milliseconds(5000));
   init_.setPose(p_base, R, pose_stamp_ns);
   if (pose_stamp_ns > 0) {
     last_relocalized_pose_ns_ = pose_stamp_ns;
@@ -945,7 +993,7 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
 {
   constexpr int64_t input_fresh_ns = 100000000LL;
   constexpr int64_t pose_fresh_ns = 5000000000LL;
-  if (!init_.ready()) {
+  if (!initialized()) {
     reason = "FILTER_NOT_INITIALIZED";
     return false;
   }
@@ -1030,7 +1078,7 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
 {
   const auto modes = modes_.get();
   return {now_ns,
-          init_.ready(),
+          initialized(),
           modes.use_lidar_pose,
           gnssEnabled(planner_traj, planner_s),
           active,
@@ -1104,7 +1152,7 @@ StateEstimator::activationDecision(int64_t now_ns,
   return health_.activation(
       {state,
        now_ns,
-       init_.ready(),
+       initialized(),
        have_imu_,
        last_imu_.stamp_ns > 0 && last_imu_.omega.allFinite() && last_imu_.force.allFinite(),
        last_imu_.stamp_ns,
@@ -1129,7 +1177,7 @@ std::string StateEstimator::gnssRejection(const GnssMeasurement& sample,
   if (!modes_.gnssEnabled(planner_traj, planner_s, true)) {
     return "AUTO_REGION_DISABLED";
   }
-  if (!init_.ready()) {
+  if (!initialized()) {
     return "FILTER_NOT_INITIALIZED";
   }
   return {};
