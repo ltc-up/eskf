@@ -1,0 +1,120 @@
+diff --git a/src/internal/eskf_localizer/estimation/output_predictor.hpp b/src/internal/eskf_localizer/estimation/output_predictor.hpp
+index 7e48f95..09d86b8 100644
+--- a/src/internal/eskf_localizer/estimation/output_predictor.hpp
++++ b/src/internal/eskf_localizer/estimation/output_predictor.hpp
+@@ -41,6 +41,20 @@ public:
+                    Estimate& output,
+                    ImuSample& held);
+ 
++  /** Skip expired grid slots. Delayed feedback requires a strictly earlier snapshot. */
++  int64_t reachableSlot(int64_t next, int64_t period_ns, bool delayed) const
++  {
++    if (history_.empty() || period_ns <= 0) {
++      return next;
++    }
++    const int64_t oldest = history_.front().estimate.x.stamp_ns;
++    if (next > oldest || (next == oldest && !delayed)) {
++      return next;
++    }
++    const int64_t gap = oldest - next;
++    return oldest - gap % period_ns + ((delayed || gap % period_ns != 0) ? period_ns : 0);
++  }
++
+   bool ready() const
+   {
+     return !history_.empty();
+diff --git a/src/ros/node_output.cpp b/src/ros/node_output.cpp
+index c6dc051..ff9becb 100644
+--- a/src/ros/node_output.cpp
++++ b/src/ros/node_output.cpp
+@@ -43,8 +43,9 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
+     if (source_switched || input_epoch_reset || pose_epoch_reset || !output_predictor_->ready()) {
+       output_predictor_->reset(posterior, imu);
+       next_output_ns_ = 0;
+-    } else {
+-      output_predictor_->advance(imu, posterior);
++    } else if (!output_predictor_->advance(imu, posterior)) {
++      output_predictor_->reset(Estimate{}, ImuSample{});
++      next_output_ns_ = 0;
+     }
+     if (!output_predictor_->ready()) {
+       return;
+@@ -79,12 +80,12 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
+       comparison_next_ns_.fill(0);
+     } else {
+       for (auto& predictor : comparison_predictors_) {
+-        if (predictor) {
+-          predictor->advance(imu, posterior);
++        if (predictor && !predictor->advance(imu, posterior)) {
++          predictor->reset(Estimate{}, ImuSample{});
+         }
+       }
+-      if (joint_comparison_predictor_) {
+-        joint_comparison_predictor_->advance(imu, posterior);
++      if (joint_comparison_predictor_ && !joint_comparison_predictor_->advance(imu, posterior)) {
++        joint_comparison_predictor_->reset(Estimate{}, ImuSample{});
+       }
+     }
+     if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
+@@ -116,6 +117,9 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
+   if (imu.stamp_ns - next_output_ns_ > 50000000LL) {
+     next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+   }
++  if (output_predictor_) {
++    next_output_ns_ = output_predictor_->reachableSlot(next_output_ns_, period_ns, false);
++  }
+   // Hold one output period so events with the same Header can reach the
+   // compute queue before this slot is published. Late replay never republishes.
+   while (next_output_ns_ <= imu.stamp_ns - period_ns) {
+@@ -179,6 +183,14 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
+     const bool delayed = (stream % 2) == 1;
+     const int64_t delay_ns = delayed ? delayed_ns : 0;
+     auto& next = comparison_next_ns_[stream];
++    if (is_c) {
++      const auto& predictor = stream == 10 ? joint_comparison_predictor_
++                                           : comparison_predictors_[(stream - 2) / 2];
++      if (!predictor || !predictor->ready()) {
++        return;
++      }
++      next = predictor->reachableSlot(next, period_ns, delayed);
++    }
+     while (next <= imu.stamp_ns - delay_ns) {
+       Estimate candidate;
+       ImuSample held;
+diff --git a/test/test_core.cpp b/test/test_core.cpp
+index 71e08d9..6ec465a 100644
+--- a/test/test_core.cpp
++++ b/test/test_core.cpp
+@@ -982,6 +982,32 @@ TEST(OutputPredictor, DelayedCorrectionUsesFinalAlignedPosteriorOnSO3)
+   EXPECT_EQ(delayed_imu.stamp_ns, initial.x.stamp_ns);
+ }
+ 
++TEST(OutputPredictor, GridResumesAfterAlignedStartAndInternalReset)
++{
++  constexpr int64_t start = 1000000000LL;
++  constexpr int64_t period = 10000000LL;
++  Estimate posterior;
++  ImuSample imu;
++  imu.force.z() = 9.80665;
++  OutputPredictor predictor(ImuNoise{});
++  posterior.x.stamp_ns = imu.stamp_ns = start;
++  predictor.reset(posterior, imu);
++  EXPECT_EQ(predictor.reachableSlot(start, period, false), start);
++  const auto next = predictor.reachableSlot(start, period, true);
++  ASSERT_EQ(next, start + period);
++  posterior.x.stamp_ns = imu.stamp_ns = next;
++  ASSERT_TRUE(predictor.advance(imu, posterior));
++  Estimate output;
++  ImuSample held;
++  EXPECT_TRUE(predictor.correctedAt(next, posterior, output, held));
++
++  posterior.x.stamp_ns = imu.stamp_ns = start + 8 * period + 1;
++  ASSERT_TRUE(predictor.advance(imu, posterior));
++  EXPECT_EQ(predictor.reachableSlot(next, period, false), start + 9 * period);
++  EXPECT_EQ(predictor.reachableSlot(next, period, true), start + 9 * period);
++  EXPECT_EQ(predictor.reachableSlot(start + 10 * period, period, true), start + 10 * period);
++}
++
+ TEST(OutputPredictor, ResetStartsFreshPoseEpoch)
+ {
+   Estimate first;

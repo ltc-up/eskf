@@ -1,0 +1,302 @@
+{
+  "topics": {
+    "/localization/eskf/seed_odom": {
+      "n": 91151,
+      "unique": 91151,
+      "duplicates": 0,
+      "backwards": 0,
+      "first": 1763205421804390000,
+      "last": 1763206337665128351,
+      "hz": 99.52386447323296,
+      "interval_ms": {
+        "p50": 10.019,
+        "p95": 14.822999999999999,
+        "p99": 15.529,
+        "max": 63.970499999999994
+      }
+    },
+    "/localization/eskf/prediction": {
+      "n": 91544,
+      "unique": 91543,
+      "duplicates": 1,
+      "backwards": 0,
+      "first": 1763205421804390000,
+      "last": 1763206337665128351,
+      "hz": 99.95187714326596,
+      "interval_ms": {
+        "p50": 10.019,
+        "p95": 12.022220399999998,
+        "p99": 15.029,
+        "max": 55.637384
+      }
+    },
+    "/localization/ndt_pose": {
+      "n": 18274,
+      "unique": 18274,
+      "duplicates": 0,
+      "backwards": 0,
+      "first": 1763205422919899392,
+      "last": 1763206336919898880,
+      "hz": 19.99234136787317,
+      "interval_ms": {
+        "p50": 49.999103999999996,
+        "p95": 50.704384,
+        "p99": 50.893055999999994,
+        "max": 149.99884799999998
+      }
+    },
+    "/localization/pose_twist_fusion_filter/kinematic_state": {
+      "n": 91258,
+      "unique": 91258,
+      "duplicates": 0,
+      "backwards": 0,
+      "first": 1763205424650797000,
+      "last": 1763206337665128351,
+      "hz": 99.95133358417907,
+      "interval_ms": {
+        "p50": 10.019,
+        "p95": 12.022,
+        "p99": 15.029,
+        "max": 55.637384
+      }
+    }
+  },
+  "internal_seed": {
+    "n": 91151,
+    "unique": 91151,
+    "duplicates": 0,
+    "backwards": 0,
+    "first": 1763205421804390000,
+    "last": 1763206337665128351,
+    "hz": 99.52386447323296,
+    "interval_ms": {
+      "p50": 10.019,
+      "p95": 14.822999999999999,
+      "p99": 15.529,
+      "max": 63.970499999999994
+    }
+  },
+  "states": [
+    [
+      1797733756299569138,
+      "UNINITIALIZED"
+    ],
+    [
+      1797733814999521765,
+      "INITIALIZED"
+    ],
+    [
+      1797733816399532931,
+      "TRACKING"
+    ]
+  ],
+  "source_diagnostic_samples": {
+    "('none', 'none', 'false')": 568,
+    "('bosch', 'none', 'false')": 19,
+    "('bosch', 'wheel', 'false')": 1882,
+    "('bosch', 'wheel', 'true')": 34,
+    "('bosch', 'kistler', 'true')": 7236,
+    "('vectornav', 'wheel', 'true')": 1,
+    "('vectornav', 'wheel', 'false')": 109
+  },
+  "latest_diagnostics": {
+    "eskf_localizer/lidar_policy": {
+      "message": "LEGACY",
+      "recovery_requested": "false",
+      "semantics": "observation_lifecycle_only_not_global_localization_validity"
+    },
+    "eskf_localizer/GNSS": {
+      "message": "MODE_DISABLED",
+      "accepted": "0",
+      "rejected": "4589",
+      "age_s": "unreceived",
+      "last_good_age_s": "unreceived",
+      "event_header_age_s": "0.095921"
+    },
+    "eskf_localizer/IMU": {
+      "message": "REPROPAGATED",
+      "accepted": "183038",
+      "rejected": "0",
+      "age_s": "0.001236",
+      "last_good_age_s": "0.001236",
+      "event_header_age_s": "0.001236"
+    },
+    "eskf_localizer/INITIALIZATION": {
+      "message": "INITIALIZED",
+      "accepted": "1",
+      "rejected": "0",
+      "age_s": "915.866585",
+      "last_good_age_s": "915.866585",
+      "event_header_age_s": "915.866585"
+    },
+    "eskf_localizer/KISTLER": {
+      "message": "KISTLER:ACCEPT",
+      "accepted": "182417",
+      "rejected": "47559",
+      "age_s": "0.737821",
+      "last_good_age_s": "0.737821",
+      "event_header_age_s": "0.737821"
+    },
+    "eskf_localizer/KISTLER_VX": {
+      "message": "KISTLER:ACCEPT",
+      "accepted": "181538",
+      "rejected": "0",
+      "age_s": "0.737821",
+      "last_good_age_s": "0.737821",
+      "event_header_age_s": "0.737821"
+    },
+    "eskf_localizer/KISTLER_VY": {
+      "message": "KISTLER:ACCEPT",
+      "accepted": "181694",
+      "rejected": "0",
+      "age_s": "0.737821",
+      "last_good_age_s": "0.737821",
+      "event_header_age_s": "0.737821"
+    },
+    "eskf_localizer/LIDAR": {
+      "message": "LIDAR:ACCEPT",
+      "accepted": "18254",
+      "rejected": "20",
+      "age_s": "0.746465",
+      "last_good_age_s": "0.746465",
+      "event_header_age_s": "0.746465"
+    },
+    "eskf_localizer/WHEEL": {
+      "message": "WHEEL:ACCEPT",
+      "accepted": "18879",
+      "rejected": "72716",
+      "age_s": "0.000000",
+      "last_good_age_s": "-0.000694",
+      "event_header_age_s": "-0.000694"
+    },
+    "eskf_localizer/WHEEL_VX": {
+      "message": "WHEEL:ACCEPT",
+      "accepted": "18879",
+      "rejected": "0",
+      "age_s": "0.000000",
+      "last_good_age_s": "-0.000694",
+      "event_header_age_s": "-0.000694"
+    },
+    "eskf_localizer/receive/GNSS": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "4589",
+      "receive_age_s": "10.355131",
+      "timeout_s": "1.500000"
+    },
+    "eskf_localizer/receive/IMU_BOSCH": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "183351",
+      "receive_age_s": "10.988924",
+      "timeout_s": "0.100000"
+    },
+    "eskf_localizer/receive/IMU_VECTORNAV": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "91778",
+      "receive_age_s": "10.261409",
+      "timeout_s": "0.100000"
+    },
+    "eskf_localizer/receive/KISTLER": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "229253",
+      "receive_age_s": "10.998019",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/receive/KISTLER_STATUS": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "9170",
+      "receive_age_s": "11.109163",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/receive/LEGACY_WHEEL_RAW": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "229404",
+      "receive_age_s": "10.262298",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/receive/LEGACY_WHEEL_TWIST": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "91777",
+      "receive_age_s": "10.259748",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/receive/LIDAR": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "18274",
+      "receive_age_s": "10.934525",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/receive/WHEEL": {
+      "message": "SIM_CLOCK_PAUSED",
+      "received": "0",
+      "receive_age_s": "unreceived",
+      "timeout_s": "0.250000"
+    },
+    "eskf_localizer/state": {
+      "message": "TRACKING",
+      "odometry_age_s": "0.001236",
+      "clock": "PAUSED",
+      "clock_rewinds": "0",
+      "input_dropped_total": "0",
+      "use_lidar_pose": "true",
+      "use_gnss": "0",
+      "last_imu_age_s": "0.001236",
+      "first_position_observation": "SEEN_OR_INACTIVE",
+      "initialized": "true",
+      "publication_active": "true",
+      "activation": "ACTIVE",
+      "activation_requested": "true",
+      "activation_wait_reason": "none"
+    },
+    "eskf_localizer/sensor_health": {
+      "message": "SIM_CLOCK_PAUSED",
+      "vx_source": "wheel",
+      "vy_valid": "false",
+      "imu_valid": "true",
+      "lidar_position_valid": "true",
+      "imu_source": "vectornav",
+      "vectornav_calibration_pairs": "125622"
+    }
+  },
+  "odometry_age_ms": {
+    "p50": 4.338,
+    "p95": 12.974,
+    "p99": 15.90236,
+    "max": 16.363
+  },
+  "ndt_profile_n": 18274,
+  "matching_ms": {
+    "p50": 2.952395,
+    "p95": 4.6188475,
+    "p99": 5.4844913,
+    "max": 15.0286
+  },
+  "queue_drop_max": 2,
+  "seed_sources": {
+    "ekf": 18274
+  },
+  "seed_age_ms": {
+    "p50": 2.3801300000000003,
+    "p95": 5.117264,
+    "p99": 6.731287900000004,
+    "max": 11.7364
+  },
+  "lidar_event_fused": {
+    "1": 18254,
+    "0": 20
+  },
+  "lidar_reasons": {
+    "ACCEPT": 18254,
+    "NIS_GATE": 16,
+    "PHYSICAL_GATE": 4
+  },
+  "ndt_outcomes_by_header": {
+    "('1', '1', '1', True, ('1',))": 18226,
+    "('1', '1', '1', True, ('0',))": 19,
+    "('0', '0', '1', True, ('1',))": 28,
+    "('0', '0', '1', True, ('0',))": 1
+  },
+  "ndt_nonconverged_or_failed": {
+    "('0', '0', '1', True, ('1',))": 28,
+    "('0', '0', '1', True, ('0',))": 1
+  }
+}
