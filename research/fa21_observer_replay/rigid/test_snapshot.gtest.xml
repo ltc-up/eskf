@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="0" disabled="0" errors="0" time="0." timestamp="2026-12-20T11:20:03.650" name="AllTests">
+  <testsuite name="BodyPoint" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-12-20T11:20:03.650">
+    <testcase name="StraightAndTurning" file="/home/ltc/flyagle/auto-eagle-main/src/a2rl_localization/base_observer/test/test_snapshot.cpp" line="5" status="run" result="completed" time="0." timestamp="2026-12-20T11:20:03.650" classname="base_observer.BodyPoint" />
+    <testcase name="KistlerRollSign" file="/home/ltc/flyagle/auto-eagle-main/src/a2rl_localization/base_observer/test/test_snapshot.cpp" line="14" status="run" result="completed" time="0." timestamp="2026-12-20T11:20:03.650" classname="base_observer.BodyPoint" />
+    <testcase name="MixedRotationRoundTrip" file="/home/ltc/flyagle/auto-eagle-main/src/a2rl_localization/base_observer/test/test_snapshot.cpp" line="22" status="run" result="completed" time="0." timestamp="2026-12-20T11:20:03.650" classname="base_observer.BodyPoint" />
+  </testsuite>
+  <testsuite name="Snapshot" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-12-20T11:20:03.650">
+    <testcase name="DuplicateRewindAndInvalid" file="/home/ltc/flyagle/auto-eagle-main/src/a2rl_localization/base_observer/test/test_snapshot.cpp" line="34" status="run" result="completed" time="0." timestamp="2026-12-20T11:20:03.650" classname="base_observer.Snapshot" />
+  </testsuite>
+</testsuites>

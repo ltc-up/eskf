@@ -1,0 +1,344 @@
+--- a/src/a2rl_localization/base_observer/README.md
++++ b/src/a2rl_localization/base_observer/README.md
+@@ -93,3 +93,16 @@
+ - `use_ins`、`use_ekf` 和 `use_sim` 默认均为 `false`，启动后需要根据定位流程设置。
+ - RAW INS 模式下，位置由经纬高转换到 ENU 坐标，参考点配置位于 `base_observer.cpp` 的 `rtk_ref_point`。
+ - 节点名称为 `observer_node`。
++
++### 可选 ESKF 同源模式
++
++启动时指定 `single_odometry:=true`，随后按原有模式脚本选择 EKF 支路。默认关闭。
++节点从同一帧 map / base_link Odometry 取得后轴位置、姿态、车体系线速度和角速度，
++按现有 Observer 的后轴至质心定义 [1.332, 0, 0] m，以完整三维旋转换点。
++位置加 R r，速度加 ω × r，保持角速度，ego_loc 和 ego_state 沿用同一整数纳秒时间。
++不使用 twist_from_ins 横速。加速度仍为独立的 acc_lowpass 最新值，Odometry 不含加速度。
++原兼容标准差字段仍沿用后轴消息的旧填充方式，未提供质心统计协方差。
++
++仅接受有效、递增的 Header，重复帧不刷新计时。时钟回跳后等待新帧。
++状态年龄和单调接收超时均沿用 EKF 的 0.5 秒上限。未就绪时仅发状态诊断，
++可选的启动预览只作用于 TF。该模式用于离线和影子验证。
+--- a/src/a2rl_localization/base_observer/CMakeLists.txt
++++ b/src/a2rl_localization/base_observer/CMakeLists.txt
+@@ -21,6 +21,12 @@
+ )
+ target_compile_features(base_observer_node PUBLIC cxx_std_20)
+ 
++if(BUILD_TESTING)
++  find_package(ament_cmake_gtest REQUIRED)
++  ament_add_gtest(test_snapshot test/test_snapshot.cpp)
++  target_link_libraries(test_snapshot state_transformer)
++endif()
++
+ # Install
+ ament_auto_package(
+   INSTALL_TO_SHARE launch
+--- a/src/a2rl_localization/base_observer/package.xml
++++ b/src/a2rl_localization/base_observer/package.xml
+@@ -23,6 +23,7 @@
+   <depend>sensor_msgs</depend>
+   <depend>vectornav_msgs</depend>
+ 
++  <test_depend>ament_cmake_gtest</test_depend>
+   <test_depend>ament_lint_auto</test_depend>
+   <test_depend>ament_lint_common</test_depend>
+ 
+--- a/src/a2rl_localization/base_observer/include/base_observer.h
++++ b/src/a2rl_localization/base_observer/include/base_observer.h
+@@ -1,3 +1,4 @@
++#include "odometry_snapshot.hpp"
+ #pragma once
+ 
+ #include <rclcpp/rclcpp.hpp>
+@@ -99,6 +100,9 @@
+   nav_msgs::msg::Odometry latest_ekf_msg_;
+   rclcpp::Time latest_ekf_msg_time_{0};
+   float ekf_msg_timeout_sec_ = 0.5;
++  bool single_odometry_ = false;
++  SnapshotGate snapshot_;
++  std::chrono::steady_clock::time_point snapshot_received_{};
+   bool m_use_ekf = false;
+ 
+   // Declaration of latest_twist_msg_
+--- a/src/a2rl_localization/base_observer/src/base_observer.cpp
++++ b/src/a2rl_localization/base_observer/src/base_observer.cpp
+@@ -2,6 +2,7 @@
+ #include "enu2lla.hpp"
+ #include "utils/enums.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <memory>
+ #include <rclcpp/rclcpp.hpp>
+@@ -11,6 +12,9 @@
+ namespace base_observer {
+ 
+ LocFusionNode::LocFusionNode(std::string node_name, const rclcpp::NodeOptions &options) : Node(node_name, options) {
++  rcl_interfaces::msg::ParameterDescriptor startup_only;
++  startup_only.read_only = true;
++  single_odometry_ = declare_parameter("single_odometry", false, startup_only);
+   // Declare state machine paraments
+   this->declare_parameter("use_ins", false);
+   this->declare_parameter("use_ekf", false);
+@@ -73,7 +77,7 @@
+ 
+   module_status.status_code = static_cast<int8_t>(utils::StatusCode::SC_NOT_INITIALIZED);
+ 
+-  state_transformer_ = std::make_shared<state_transformer::StateTransformer>(1.332, 0.0, 0.0);
++  state_transformer_ = std::make_shared<state_transformer::StateTransformer>(kRearToCog, 0.0, 0.0);
+   vel_transformer_ = std::make_shared<VelTransformer>(-1.734, 0.0, 0.189);
+   full_vel_transformer_ = std::make_shared<VelTransformer>(-3.066, 0.0, 0.189);
+ 
+@@ -120,6 +124,11 @@
+     break;
+   }
+ 
++  if (single_odometry_ && m_use_ekf && status == LocalizationStatus::NO_STATUS) {
++    module_status_pub_->publish(module_status);
++    if (!has_formal_pose_ && show_eskf_start_pose_ && ++tf_div_cnt_ % 5 == 0) publishTransform();
++    return;
++  }
+   // Publish the updated state and location
+   ego_loc_pub_->publish(ego_loc_cog);
+   ego_state_pub_->publish(ego_state_cog);
+@@ -182,6 +191,9 @@
+ 
+   // base_link(rear axle)
+   transformStamped.header.stamp = this->get_clock()->now();
++  if (single_odometry_ && status == LocalizationStatus::EKF) {
++    transformStamped.header.stamp = latest_ekf_msg_.header.stamp;
++  }
+   transformStamped.header.frame_id = "map";
+   transformStamped.child_frame_id = "base_link";
+ 
+@@ -219,7 +231,12 @@
+ }
+ 
+ void LocFusionNode::ekf_callback(const nav_msgs::msg::Odometry::SharedPtr msg) {
+-  latest_ekf_msg_time_ = this->get_clock()->now();
++  const auto now = this->get_clock()->now();
++  if (single_odometry_) {
++    if (!snapshot_.accept(*msg, now.nanoseconds(), int64_t(ekf_msg_timeout_sec_ * 1e9))) return;
++    snapshot_received_ = std::chrono::steady_clock::now();
++  }
++  latest_ekf_msg_time_ = now;
+   latest_ekf_msg_ = *msg;
+   latest_ekf_msg_.pose.covariance[0] *= 0.225; // /4*0.9
+   latest_ekf_msg_.pose.covariance[7] *= 0.225;
+@@ -317,6 +334,15 @@
+ bool LocFusionNode::checkEKF_SubscribersStatus(rclcpp::Time now) {
+   module_status.status_code = static_cast<int8_t>(utils::StatusCode::SC_OK_LIDAR);
+ 
++  if (single_odometry_) {
++    snapshot_.observeClock(now.nanoseconds());
++    const auto age = now.nanoseconds() - snapshot_.stamp;
++    if (!snapshot_.valid || age < 0 || age > ekf_msg_timeout_sec_ * 1e9 ||
++        std::chrono::steady_clock::now() - snapshot_received_ > std::chrono::duration<double>(ekf_msg_timeout_sec_)) {
++      module_status.status_code = static_cast<int8_t>(utils::StatusCode::SC_ERROR);
++      return false;
++    }
++  }
+   if (latest_ekf_msg_time_.nanoseconds() == 0) {
+     RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "ekf_filter msg not ready.");
+     module_status.status_code = static_cast<int8_t>(utils::StatusCode::SC_NOT_INITIALIZED);
+@@ -427,7 +453,8 @@
+ 
+   // Velocities
+   ego_state_rear_axle.velocity.x = latest_ekf_msg_.twist.twist.linear.x;
+-  ego_state_rear_axle.velocity.y = latest_twist_msg_.twist.twist.linear.y;
++  ego_state_rear_axle.velocity.y = single_odometry_ ? latest_ekf_msg_.twist.twist.linear.y
++                                                   : latest_twist_msg_.twist.twist.linear.y;
+   ego_state_rear_axle.velocity.z = latest_ekf_msg_.twist.twist.linear.z;
+ 
+   ego_state_rear_axle.velocity_stddev.x = latest_ekf_msg_.twist.covariance[0];
+@@ -481,6 +508,27 @@
+   RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "LOCOLIZATION STATUS: POS: EKF. RPY: EKF");
+ 
+   // Transform rear axle to cog
++  if (single_odometry_) {
++    // Odometry is already at the rear axle. Keep the auxiliary IMU acceleration separate.
++    const auto &p = latest_ekf_msg_.pose.pose.position;
++    const auto &r = latest_ekf_msg_.pose.pose.orientation;
++    const auto &v = latest_ekf_msg_.twist.twist.linear;
++    const auto &w = latest_ekf_msg_.twist.twist.angular;
++    const auto cog = shiftPoint({{p.x, p.y, p.z}, {v.x, v.y, v.z}},
++                                Eigen::Quaterniond(r.w, r.x, r.y, r.z).normalized(),
++                                {w.x, w.y, w.z}, {kRearToCog, 0., 0.});
++    ego_loc_rear_axle.timestamp.nanoseconds = snapshot_.stamp;
++    ego_state_rear_axle.timestamp.nanoseconds = snapshot_.stamp;
++    ego_loc_cog = ego_loc_rear_axle;
++    ego_state_cog = ego_state_rear_axle;
++    ego_loc_cog.position.x = cog.position.x();
++    ego_loc_cog.position.y = cog.position.y();
++    ego_loc_cog.position.z = cog.position.z();
++    ego_state_cog.velocity.x = cog.velocity.x();
++    ego_state_cog.velocity.y = cog.velocity.y();
++    ego_state_cog.velocity.z = cog.velocity.z();
++    return;
++  }
+   transformState(ego_loc_rear_axle, ego_state_rear_axle);
+ }
+ 
+@@ -610,6 +658,14 @@
+ 
+ rcl_interfaces::msg::SetParametersResult
+ LocFusionNode::parametersCallback(const std::vector<rclcpp::Parameter> &parameters) {
++  // Clock parameter updates at startup must not deselect the snapshot source.
++  if (single_odometry_ && std::none_of(parameters.begin(), parameters.end(), [](const auto &p) {
++        return p.get_name() == "use_ins" || p.get_name() == "use_ekf" || p.get_name() == "use_sim";
++      })) {
++    rcl_interfaces::msg::SetParametersResult result;
++    result.successful = true;
++    return result;
++  }
+   m_use_ins = false;
+   m_use_ekf = false;
+   m_use_sim = false;
+--- /dev/null
++++ b/src/a2rl_localization/base_observer/include/odometry_snapshot.hpp
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include <Eigen/Geometry>
++#include <cmath>
++#include <nav_msgs/msg/odometry.hpp>
++
++namespace base_observer {
++inline constexpr double kRearToCog = 1.332;
++
++struct BodyPoint {
++  Eigen::Vector3d position;
++  Eigen::Vector3d velocity;
++};
++
++inline BodyPoint shiftPoint(const BodyPoint &base, const Eigen::Quaterniond &rotation,
++                            const Eigen::Vector3d &omega, const Eigen::Vector3d &offset) {
++  return {base.position + rotation * offset, base.velocity + omega.cross(offset)};
++}
++
++// A duplicate cannot renew freshness. A ROS clock rewind starts a new epoch.
++struct SnapshotGate {
++  int64_t clock = 0;
++  int64_t stamp = 0;
++  bool valid = false;
++
++  void observeClock(int64_t now) {
++    if (now < clock) {
++      stamp = 0;
++      valid = false;
++    }
++    clock = now;
++  }
++
++  bool accept(const nav_msgs::msg::Odometry &m, int64_t now, int64_t timeout) {
++    observeClock(now);
++    const auto &h = m.header.stamp;
++    const int64_t ns = int64_t(h.sec) * 1000000000LL + h.nanosec;
++    const auto &p = m.pose.pose.position;
++    const auto &q = m.pose.pose.orientation;
++    const auto &v = m.twist.twist.linear;
++    const auto &w = m.twist.twist.angular;
++    const double norm = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
++    if (now <= 0 || ns <= 0 || h.nanosec >= 1000000000U || std::abs(ns-now) > timeout ||
++        m.header.frame_id != "map" || m.child_frame_id != "base_link" ||
++        !std::isfinite(norm) || std::abs(norm-1.) > 1e-3 ||
++        !Eigen::Vector3d(p.x,p.y,p.z).allFinite() || !Eigen::Vector3d(v.x,v.y,v.z).allFinite() ||
++        !Eigen::Vector3d(w.x,w.y,w.z).allFinite()) {
++      valid = false;
++      return false;
++    }
++    for (int i = 0; i < 36; ++i) {
++      const auto a = m.pose.covariance[i];
++      const auto b = m.twist.covariance[i];
++      if (!std::isfinite(a) || !std::isfinite(b) || (i%7 == 0 && (a < 0 || b < 0))) {
++        valid = false;
++        return false;
++      }
++    }
++    if (ns <= stamp) return false;
++    stamp = ns;
++    valid = true;
++    return true;
++  }
++};
++} // namespace base_observer
+--- /dev/null
++++ b/src/a2rl_localization/base_observer/test/test_snapshot.cpp
+@@ -0,0 +1,58 @@
++#include "odometry_snapshot.hpp"
++#include <gtest/gtest.h>
++
++namespace base_observer {
++TEST(BodyPoint, StraightAndTurning) {
++  const BodyPoint origin{{0, 0, 0}, {35, 0, 0}};
++  for (double yaw : {-1., 0., 1.}) {
++    auto c = shiftPoint(origin, Eigen::Quaterniond::Identity(), {0, 0, yaw}, {kRearToCog, 0, 0});
++    EXPECT_DOUBLE_EQ(c.velocity.x(), 35.);
++    EXPECT_DOUBLE_EQ(c.velocity.y(), yaw * kRearToCog);
++  }
++}
++
++TEST(BodyPoint, KistlerRollSign) {
++  for (double roll : {-1., 1.}) {
++    auto c = shiftPoint({{0, 0, 0}, {0, 2, 0}}, Eigen::Quaterniond::Identity(),
++                        {roll, 0, 1}, {-1.734, 0, -.189});
++    EXPECT_NEAR(c.velocity.y(), 2. - 1.734 + roll * .189, 1e-12);
++  }
++}
++
++TEST(BodyPoint, MixedRotationRoundTrip) {
++  const BodyPoint b{{4, 5, 6}, {2, 3, 4}};
++  const Eigen::Quaterniond q(Eigen::AngleAxisd(.6, Eigen::Vector3d(1, 2, 3).normalized()));
++  const Eigen::Vector3d w(.7, .8, -.3), r(1.332, .4, .3);
++  auto c = shiftPoint(b, q, w, r);
++  EXPECT_TRUE(c.position.isApprox(b.position + q.toRotationMatrix() * r));
++  EXPECT_NEAR(c.velocity.z(), 4 + .7 * .4 - .8 * 1.332, 1e-12);
++  auto back = shiftPoint(c, q, w, -r);
++  EXPECT_TRUE(b.position.isApprox(back.position));
++  EXPECT_TRUE(b.velocity.isApprox(back.velocity));
++}
++
++TEST(Snapshot, DuplicateRewindAndInvalid) {
++  SnapshotGate gate;
++  nav_msgs::msg::Odometry o;
++  o.header.frame_id = "map";
++  o.child_frame_id = "base_link";
++  o.pose.pose.orientation.w = 1;
++  o.header.stamp.nanosec = 100;
++  EXPECT_TRUE(gate.accept(o, 100, 50));
++  EXPECT_FALSE(gate.accept(o, 105, 50));
++  o.header.stamp.nanosec = 99;
++  EXPECT_FALSE(gate.accept(o, 106, 50));
++  gate.observeClock(10);
++  EXPECT_FALSE(gate.valid);
++  o.header.stamp.nanosec = 11;
++  EXPECT_TRUE(gate.accept(o, 12, 50));
++  o.twist.twist.linear.x = NAN;
++  o.header.stamp.nanosec = 13;
++  EXPECT_FALSE(gate.accept(o, 14, 50));
++  EXPECT_FALSE(gate.valid);
++  o.twist.twist.linear.x = 0;
++  EXPECT_FALSE(gate.accept(o, 100, 50));
++  o.child_frame_id = "kistler";
++  EXPECT_FALSE(gate.accept(o, 101, 100));
++}
++} // namespace base_observer
+--- a/src/a2rl_localization/base_observer/launch/base_observer.launch.py
++++ b/src/a2rl_localization/base_observer/launch/base_observer.launch.py
+@@ -16,11 +16,16 @@
+                 description="Use simulation clock if true",
+             ),
+             DeclareLaunchArgument("show_eskf_start_pose", default_value="false"),
++            DeclareLaunchArgument("single_odometry", default_value="false"),
+             Node(
+                 package="base_observer",
+                 executable="base_observer_node",
+                 output="screen",
+-                parameters=[{"use_sim_time": use_sim_time, "show_eskf_start_pose": show_eskf_start_pose}],
++                parameters=[{
++                    "use_sim_time": use_sim_time,
++                    "show_eskf_start_pose": show_eskf_start_pose,
++                    "single_odometry": LaunchConfiguration("single_odometry"),
++                }],
+                 prefix=["taskset -c 2-11,18-27"],
+             ),
+         ]
