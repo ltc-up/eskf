@@ -123,7 +123,7 @@ colcon test-result --verbose
 
 当前版本用于工程集成与影子运行，实车正式接管须通过整车定位验收。
 
-### Experimental low-speed Radar lateral velocity (default OFF)
+### FA25 mode B (radar.enabled defaults to false)
 
 `radar.enabled=false` preserves all original behavior. Enable only for isolated
 validation; no production acceptance is claimed. Four unique PointCloud2 frames
@@ -135,3 +135,23 @@ lateral updates retain priority (also on delayed replay); missing, stale,
 ambiguous or poorly conditioned radar observations produce no extra update. The
 fixed provisional lateral sigma is 0.1 m/s. High-speed radar fusion is not
 implemented and simultaneous NHC is forbidden.
+
+### FA26 low-speed research
+
+With Radar explicitly enabled, startup parameter `radar.mode` selects B (default),
+C (Wheel + Radar x), D (Wheel + Radar xy), E (hold Wheel updates for up to
+100 ms after accepted Radar xy), or F (independent quality selection,
+`radar.axes` bit mask x=1, y=2). Leave Radar disabled for A. In C–F an
+independent four-origin planar Doppler fit estimates rear-axle x/y and yaw
+rate. Only selected velocities enter one delayed Joseph update. Healthy
+Kistler retains priority. E still requires raw wheel evidence.
+`radar.corrected_m0` instead uses FA25's 3D fit with frozen-inlier rate
+sensitivity during replay. No branch applies a stationary constraint.
+
+All new limits are experimental. See `RadarPolicy` and `RadarFitOptions`
+for units and defaults. The entry/exit and axis caps refer to horizontal
+speed (m/s). The fixed covariance uses `radar.sx`, `radar.lateral_stddev_mps`
+and `radar.rho`. Optional `radar.add_fit` adds the planar marginal and
+`radar.gyro_std` models instantaneous angular-rate noise (rad/s).
+Test-only tools in `test/fa26` extract original messages, export M0/M1/M2
+diagnostics, and extend the FA25 frozen replay. They are never installed.

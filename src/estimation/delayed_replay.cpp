@@ -242,9 +242,12 @@ bool DelayedReplay::step(Snapshot& s,
       }
       o = radarObservation(x, s.held.omega, imu_offset_, z);
       const Eigen::Vector2d value = z.velocity - z.sensitivity * (rate - z.reference_rate);
-      if (!value.allFinite() || value.norm() > cfg.exit || std::abs(value.x()) > cfg.max_x ||
-          std::abs(value.y()) > cfg.max_y || !o.R.allFinite() || !o.R.isApprox(o.R.transpose()) ||
-          o.R.llt().info() != Eigen::Success || o.R.diagonal().minCoeff() < .0025) {
+      const double speed =
+          std::max({value.norm(), v.head<2>().norm(), delta.head<2>().norm() / .2});
+      if (!value.allFinite() || speed > cfg.exit || ((z.axes & 1) && speed > cfg.max_x) ||
+          ((z.axes & 2) && speed > cfg.max_y) || !o.R.allFinite() ||
+          !o.R.isApprox(o.R.transpose()) || o.R.llt().info() != Eigen::Success ||
+          o.R.diagonal().minCoeff() < .0025) {
         reason = "RADAR_INVALID_COV_OR_SPEED";
         return true;
       }
@@ -486,6 +489,10 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
       return {false, "LIDAR_HEADER_MISMATCH", 0, {}};
     }
   }
+  if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
+      z && z->research && e.stamp_ns > current().x.stamp_ns) {
+    return {false, "RADAR_FUTURE", 0, {}};
+  }
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
     return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
   }
@@ -576,6 +583,12 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
         decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
         return {false, reason, 0, std::move(inserted_update)};
       }
+    }
+    // An earlier Kistler/IMU insertion can invalidate a previously fused
+    // off-grid Radar event. Keep its decision but undo the propagation split.
+    if (i != index && !step_update.accepted &&
+        std::holds_alternative<RadarLateralMeasurement>(events_[i].data)) {
+      s = snapshots_.empty() ? base_ : snapshots_.back();
     }
     decisions_.push_back(
         decision_of(events_[i], reason, i == index ? inserted_update : step_update));
@@ -675,7 +688,11 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         ++last;
       }
       out = snapshots_[last].estimate;
-      return true;
+      if (out.x.stamp_ns == t) {
+        return true;
+      }
+      std::string why;
+      return advanceWithHeld(out, snapshots_[last].held, t, noise_, why);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
@@ -700,7 +717,7 @@ bool DelayedReplay::atAfterEvents(int64_t t, Estimate& out, ImuSample* held_out)
   }
   for (size_t i = events_.size(); i > 0; --i) {
     if (events_[i - 1].stamp_ns <= t) {
-      if (events_[i - 1].stamp_ns == t) {
+      if (events_[i - 1].stamp_ns == t && snapshots_[i - 1].estimate.x.stamp_ns==t) {
         out = snapshots_[i - 1].estimate;
       }
       if (held_out) {

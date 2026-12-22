@@ -7,8 +7,7 @@
 namespace eskf_localizer {
 struct RadarUpdate;
 
-/** A single measured Doppler lateral velocity in base_link, at the synchronized frame Header.
- * vx is intentionally absent; the original Wheel/Kistler longitudinal policy remains unchanged. */
+/** One event identity per Radar Header. Legacy vy is used only when research is null. */
 struct RadarLateralMeasurement
 {
   double vy_mps = 0.0;
@@ -34,9 +33,7 @@ inline LinearizedObservation radarLateralObservation(const EskfState& x,
   o.R = Eigen::MatrixXd::Constant(1, 1, z.variance_m2s2);
   return o;
 }
-} // namespace eskf_localizer
 
-namespace eskf_localizer {
 struct RadarPolicy
 {
   std::string mode = "B";

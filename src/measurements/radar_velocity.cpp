@@ -73,7 +73,7 @@ RadarLateralMeasurement RadarGate::select(const RadarPolicy& p,
   for (int j = 0; j < 2; ++j) {
     const int bit = 1 << j;
     if (!(fit.axes & wanted & bit) || speed > (streak[j] >= p.frames ? p.exit : p.enter) ||
-        std::abs(fit.motion[j]) > (j ? p.max_y : p.max_x)) {
+        speed > (j ? p.max_y : p.max_x)) {
       streak[j] = 0;
       continue;
     }

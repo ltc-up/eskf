@@ -207,6 +207,7 @@ TEST(RadarMotion, MarginalCovarianceAndIndependentGates)
   RadarGate g;
   RadarPolicy policy;
   policy.mode = "F";
+  policy.max_x = policy.max_y = .8;
   policy.frames = 2;
   policy.rho = .3;
   policy.add_fit = true;
@@ -313,13 +314,14 @@ TEST(RadarMotion, ReplayBiasKistlerWheelAndFrontier)
     ASSERT_TRUE(a.ingest({u.stamp_ns, uint64_t(i), u}).accepted);
   }
   auto b = a;
+  auto reference = a;
   auto z = std::make_shared<RadarUpdate>();
   z->policy.mode = "E";
   z->axes = 3;
   z->velocity = {.03, .02};
   z->sensitivity(1, 2) = .7;
   z->covariance *= .01;
-  SensorEvent r{1300000000, 101, RadarLateralMeasurement{.02, .01, 1300000000, z}};
+  SensorEvent r{1305000000, 101, RadarLateralMeasurement{.02, .01, 1305000000, z}};
   SensorEvent wheel{1250000000, 102, WheelVelocityMeasurement{.1, .01, 1250000000, true}};
   ASSERT_TRUE(a.ingest(r).accepted);
   ASSERT_TRUE(a.ingest(wheel).accepted);
@@ -348,5 +350,58 @@ TEST(RadarMotion, ReplayBiasKistlerWheelAndFrontier)
   EXPECT_FALSE(a.finalDecision(101)->measurement_accepted);
   EXPECT_TRUE(a.finalDecision(103)->measurement_accepted);
   EXPECT_EQ(a.radarStamps().first, 0);
+  ASSERT_TRUE(reference.ingest(wheel).accepted);
+  ASSERT_TRUE(reference.ingest({k.stamp_ns, 104, k}).accepted);
+  ASSERT_TRUE(reference.ingest(later).accepted);
+  EXPECT_TRUE(a.current().P.isApprox(reference.current().P, 1e-13));
+  Estimate posterior, expected;
+  ASSERT_TRUE(a.atAfterEvents(r.stamp_ns, posterior));
+  ASSERT_TRUE(reference.at(r.stamp_ns, expected));
+  EXPECT_EQ(posterior.x.stamp_ns, r.stamp_ns);
+  EXPECT_TRUE(posterior.P.isApprox(expected.P, 1e-13));
   EXPECT_EQ(a.current().P.llt().info(), Eigen::Success);
+}
+
+TEST(RadarMotion, DirectionalSpeedEnvelopeAndNumericalNis)
+{
+  RadarPolicy p;
+  p.mode = "F";
+  p.max_x = .4;
+  p.max_y = .2;
+  p.gyro_std = .01;
+  RadarGate gate;
+  std::string reason;
+  auto fit = fitRadarMotion(rays({.3, .01, 0}, {0, 0, .1}), 15);
+  auto z = gate.select(p, fit, 100, .09, .3, {.3, 0, 0}, .3, {0, 0, .1}, .1, false, reason);
+  ASSERT_TRUE(z.research);
+  EXPECT_EQ(z.research->axes, 1);
+  for (int mask : {1, 2, 3}) {
+    RadarUpdate u = *z.research;
+    u.axes = mask;
+    u.velocity = {-.05, .02};
+    Estimate e;
+    e.P = initialCovariance();
+    e.x.v = {.1, .02, .01};
+    e.x.R = so3Exp({.18, -.12, .3});
+    e.x.bg = {.01, -.02, .03};
+    Eigen::Vector3d w(.03, .04, .11), l(1, .1, .05);
+    auto o = radarObservation(e.x, w, l, u);
+    for (int j = 0; j < 15; ++j) {
+      Vector15 d = Vector15::Zero();
+      d[j] = 1e-6;
+      auto a = e.x, b = e.x;
+      inject(a, d);
+      inject(b, -d);
+      EXPECT_LT(
+          ((radarObservation(b, w, l, u).residual - radarObservation(a, w, l, u).residual) / 2e-6 -
+           o.H.col(j))
+              .norm(),
+          1e-8);
+    }
+    auto expect = o.residual.dot((o.H * e.P * o.H.transpose() + o.R).inverse() * o.residual);
+    auto result = josephUpdate(e, o);
+    ASSERT_TRUE(result.accepted);
+    EXPECT_NEAR(result.nis, expect, 1e-10);
+    EXPECT_EQ(e.P.llt().info(), Eigen::Success);
+  }
 }
