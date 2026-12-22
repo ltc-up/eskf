@@ -36,6 +36,24 @@ void EskfNode::declareParameters()
   declare_startup("kistler.reliability_first_low_speed", false);
   declare_startup("radar.enabled", false);
   declare_startup("radar.lateral_stddev_mps", .1);
+  declare_startup("radar.mode", std::string("B"));
+  declare_startup("radar.axes", 3);
+  declare_startup("radar.frames", 1);
+  declare_startup("radar.add_fit", false);
+  declare_startup("radar.corrected_m0", false);
+  declare_startup("radar.enter", .5);
+  declare_startup("radar.exit", .8);
+  declare_startup("radar.max_x", .5);
+  declare_startup("radar.max_y", .5);
+  declare_startup("radar.max_rate", .5);
+  declare_startup("radar.max_accel", 2.);
+  declare_startup("radar.fresh", .2);
+  declare_startup("radar.sx", .1);
+  declare_startup("radar.rho", 0.);
+  declare_startup("radar.gyro_std", 0.);
+  declare_startup("radar.tolerance", .12);
+  declare_startup("radar.max_condition", 100.);
+  declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
@@ -187,14 +205,44 @@ void EskfNode::configureCore()
                                                 antenna.translation() - imu.translation(),
                                                 optical.translation() - imu.translation(),
                                                 optical.rotation());
-  radar_enabled_=get_parameter("radar.enabled").as_bool();
-  radar_lateral_stddev_=get_parameter("radar.lateral_stddev_mps").as_double();
-  if(!std::isfinite(radar_lateral_stddev_)||radar_lateral_stddev_<.05||
-      radar_lateral_stddev_>1.) throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
-  if(radar_enabled_ && get_parameter("nhc.enabled").as_bool())
+  radar_enabled_ = get_parameter("radar.enabled").as_bool();
+  radar_lateral_stddev_ = get_parameter("radar.lateral_stddev_mps").as_double();
+  if (!std::isfinite(radar_lateral_stddev_) || radar_lateral_stddev_ < .05 ||
+      radar_lateral_stddev_ > 1.) {
+    throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
+  }
+  if (radar_enabled_ && get_parameter("nhc.enabled").as_bool()) {
     throw std::invalid_argument("Radar and NHC lateral observations must not overlap");
+  }
+  radar_policy_.sy = radar_lateral_stddev_;
+  radar_policy_.mode = get_parameter("radar.mode").as_string();
+  radar_policy_.axes = get_parameter("radar.axes").as_int();
+  radar_policy_.frames = get_parameter("radar.frames").as_int();
+  radar_policy_.add_fit = get_parameter("radar.add_fit").as_bool();
+  radar_corrected_ = get_parameter("radar.corrected_m0").as_bool();
+  radar_policy_.enter = get_parameter("radar.enter").as_double();
+  radar_policy_.exit = get_parameter("radar.exit").as_double();
+  radar_policy_.max_x = get_parameter("radar.max_x").as_double();
+  radar_policy_.max_y = get_parameter("radar.max_y").as_double();
+  radar_policy_.max_rate = get_parameter("radar.max_rate").as_double();
+  radar_policy_.max_accel = get_parameter("radar.max_accel").as_double();
+  radar_policy_.fresh = get_parameter("radar.fresh").as_double();
+  radar_policy_.sx = get_parameter("radar.sx").as_double();
+  radar_policy_.rho = get_parameter("radar.rho").as_double();
+  radar_policy_.gyro_std = get_parameter("radar.gyro_std").as_double();
+  radar_options_.tolerance = get_parameter("radar.tolerance").as_double();
+  radar_options_.max_condition = get_parameter("radar.max_condition").as_double();
+  radar_options_.max_std = get_parameter("radar.max_std").as_double();
+  if (!radar_policy_.valid() ||
+      !(radar_options_.tolerance > 0 && radar_options_.max_condition > 1 &&
+        radar_options_.max_std > 0) ||
+      (radar_corrected_ && (radar_policy_.mode == "B" || radar_policy_.add_fit))) {
+    throw std::invalid_argument("invalid Radar policy or M0 covariance selection");
+  }
   estimator_->configureRadar(radar_enabled_);
-  if(radar_enabled_) radar_adapter_=std::make_unique<RadarAdapter>();
+  if (radar_enabled_) {
+    radar_adapter_ = std::make_unique<RadarAdapter>();
+  }
   if (get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");

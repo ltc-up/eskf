@@ -146,6 +146,7 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   value(sensor,
         "vx_source",
         h.vx_source == "Wheel"     ? "wheel"
+        : h.vx_source == "Radar" ? "radar"
         : h.vx_source == "Kistler" ? "kistler"
                                    : "none");
   value(sensor, "vy_valid", h.vy_fresh ? "true" : "false");

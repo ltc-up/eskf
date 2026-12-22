@@ -11,6 +11,7 @@
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 
 namespace eskf_localizer {
+inline constexpr double kWheelRadiusM = 0.30672;
 /**
  * @brief Validate production Kistler/Wheel packets and preserve sensor time.
  *

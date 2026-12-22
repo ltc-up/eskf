@@ -203,7 +203,11 @@ private:
   VelocityAdapter velocity_adapter_;
   bool radar_enabled_ = false;
   double radar_lateral_stddev_ = .1;
-  int64_t last_healthy_kistler_y_ns_ = 0;
+  std::deque<int64_t> radar_optical_;
+  RadarPolicy radar_policy_;
+  RadarGate radar_gate_;
+  RadarFitOptions radar_options_;
+  bool radar_corrected_ = false;
   std::unique_ptr<RadarAdapter> radar_adapter_;
   std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;

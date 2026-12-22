@@ -115,6 +115,7 @@ public:
     std::string activation_wait_reason;
     bool kistler_enabled = true;
     bool radar_enabled = false;
+    int64_t radar_x_ns=0, radar_y_ns=0;
     bool wheel_enabled = true;
     bool legacy_wheel_input = false;
     bool gnss_enabled = false;

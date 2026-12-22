@@ -311,7 +311,11 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   const bool position_fresh =
       out.lidar_fresh || (input.gnss_enabled && accepted_fresh("GNSS", 3000000000LL));
   const bool kistler_y_fresh = input.kistler_enabled && accepted_fresh("KISTLER_VY", 100000000LL);
-  const bool radar_y_fresh = input.radar_enabled && accepted_fresh("RADAR", 250000000LL);
+  const auto radar_fresh=[&](int64_t t){
+    const auto age=input.tracking.now_ns-t;
+    return input.radar_enabled&&t>0&&age>=0&&age<=250000000LL;
+  };
+  const bool radar_y_fresh=radar_fresh(input.radar_y_ns);
   out.vy_fresh = kistler_y_fresh || radar_y_fresh;
   const auto vx_age = input.tracking.now_ns - input.fused_vx_ns;
   const bool vx_fresh = input.fused_vx_ns > 0 && vx_age >= -25000000LL && vx_age <= 100000000LL;
@@ -321,6 +325,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
               accepted_fresh(input.fused_vx_from_wheel ? "WHEEL_VX" : "KISTLER_VX", 100000000LL)
           ? (input.fused_vx_from_wheel ? "Wheel" : "Kistler")
           : "none";
+  if(out.vx_source=="none"&&radar_fresh(input.radar_x_ns))out.vx_source="Radar";
   const auto vy_age = input.tracking.now_ns - input.fused_vy_ns;
   out.vy_source = kistler_y_fresh && input.fused_vy_ns > 0 &&
                           vy_age >= -25000000LL && vy_age <= 100000000LL
@@ -432,7 +437,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.source_status["LIDAR"] = source_state(
       "LIDAR", input.lidar_enabled, accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
   if(input.radar_enabled) out.source_status["RADAR"] = source_state(
-      "RADAR",true,out.vy_source=="Radar",true,250000000LL);
+      "RADAR",true,out.vy_source=="Radar" || radar_fresh(input.radar_x_ns),true,250000000LL);
   out.source_status["GNSS"] = source_state(
       "GNSS", input.gnss_enabled, accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
   for (const auto& item : sources_) {

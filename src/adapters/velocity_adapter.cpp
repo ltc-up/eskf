@@ -11,7 +11,7 @@ namespace {
 constexpr int64_t kKistlerStatusFreshnessNs = 250000000LL;
 constexpr int64_t kKistlerMeasurementFreshnessNs = 100000000LL;
 constexpr double kZeroResultantWheelMismatchMps = 5.0;
-constexpr double kWheelRadiusM = 0.30672;
+
 constexpr double kSteeringScaleRadPerUnit = 1.10430802e-04;
 } // namespace
 

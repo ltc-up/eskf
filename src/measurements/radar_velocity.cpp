@@ -42,7 +42,7 @@ RadarLateralMeasurement RadarGate::select(const RadarPolicy& p,
   if (kistler) {
     return reject("RADAR_KISTLER_PRIORITY");
   }
-  if (!fit.axes) {
+  if (fit.axes < 1 || fit.axes > 3) {
     return reject(fit.reason);
   }
   if (!(wheel >= 0 && wheel <= .8)) {
