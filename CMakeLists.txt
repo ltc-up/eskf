@@ -33,6 +33,7 @@ add_library(eskf_core STATIC
   src/measurements/gnss_position.cpp
   src/measurements/optical_velocity.cpp
   src/measurements/wheel_velocity.cpp
+  src/measurements/radar_velocity.cpp
   src/manager/lidar_observation_manager.cpp
   src/manager/imu_input_manager.cpp
   src/manager/velocity_input_manager.cpp

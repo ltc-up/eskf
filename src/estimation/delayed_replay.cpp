@@ -200,12 +200,45 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
   } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if(e.stamp_ns<=s.radar_only_until && std::abs(p->speed_m_s)<=.8 &&
+       s.estimate.x.v.norm()<=1.){
+      reason="WHEEL_RADAR_ONLY";return true;
+    }
     if (!wheel_.valid(s.estimate.x, s.held.omega, *p)) {
       reason = "WHEEL_INVALID";
       return true;
     }
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+    if(p->research){
+      const auto& z=*p->research;
+      const auto& cfg=z.policy;
+      const auto& x=s.estimate.x;
+      const Eigen::Vector3d rate=s.held.omega-x.bg;
+      const Eigen::Vector3d v=x.R.transpose()*x.v-rate.cross(imu_offset_);
+      Estimate old;
+      const int64_t t=e.stamp_ns;
+      if(!cfg.valid()||cfg.mode=="B"||p->stamp_ns!=t||z.axes<1||z.axes>3||
+         s.held.stamp_ns>t||t-s.held.stamp_ns>30000000LL||rear_stddev_mps_>0){
+        reason="RADAR_INVALID";return true;
+      }
+      const auto k=std::max(s.radar_last_kistler_y_ns,s.radar_last_kistler_x_ns);
+      if(k>0&&t-k<=100000000LL){reason="RADAR_KISTLER_PRIORITY";return true;}
+      if(!at(t-200000000LL,old)){reason="RADAR_NO_HISTORY";return true;}
+      const Eigen::Vector3d delta=x.p-old.x.p-(x.R-old.x.R)*imu_offset_;
+      if(!(v.head<2>().norm()<=cfg.exit&&delta.head<2>().norm()<=.2*cfg.exit&&
+           rate.norm()<=cfg.max_rate&&(x.R*(s.held.force-x.ba)+Eigen::Vector3d(0,0,-9.80665)).norm()<=cfg.max_accel)){
+        reason="RADAR_MOTION_GATE";return true;
+      }
+      o=radarObservation(x,s.held.omega,imu_offset_,z);
+      const Eigen::Vector2d value=z.velocity-z.sensitivity*(rate-z.reference_rate);
+      if(!value.allFinite()||value.norm()>cfg.exit||std::abs(value.x())>cfg.max_x||
+         std::abs(value.y())>cfg.max_y||!o.R.allFinite()||!o.R.isApprox(o.R.transpose())||
+         o.R.llt().info()!=Eigen::Success||o.R.diagonal().minCoeff()<.0025){
+        reason="RADAR_INVALID_COV_OR_SPEED";return true;
+      }
+      o.capture_update_matrices=update_trace!=nullptr;
+    }else{
     if (p->stamp_ns != e.stamp_ns || !std::isfinite(p->vy_mps) || std::abs(p->vy_mps) > .5 ||
         !std::isfinite(p->variance_m2s2) || p->variance_m2s2 < .0025 ||
         e.stamp_ns - s.held.stamp_ns > 30000000LL) {
@@ -218,6 +251,7 @@ bool DelayedReplay::step(Snapshot& s,
         (s.held.omega-s.estimate.x.bg).cross(imu_offset_)).eval();
     if(v_base.head<2>().norm()>1.) {reason="RADAR_MOTION_GATE";return true;}
     o=radarLateralObservation(s.estimate.x,s.held.omega,imu_offset_,*p);
+    }
   }
   if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
     reason = "INVALID_VIRTUAL_R_SCALE";
@@ -343,6 +377,14 @@ bool DelayedReplay::step(Snapshot& s,
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
   if (r.accepted) {
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
+    if(k)s.radar_only_until=0;
+    if(k&&k->use_x)s.radar_last_kistler_x_ns=e.stamp_ns;
+    if(const auto* radar=std::get_if<RadarLateralMeasurement>(&e.data)){
+      int axes=radar->research?radar->research->axes:2;
+      if(axes&1)s.radar_x_ns=e.stamp_ns;
+      if(axes&2)s.radar_y_ns=e.stamp_ns;
+      if(radar->research&&radar->research->policy.mode=="E")s.radar_only_until=e.stamp_ns+100000000LL;
+    }
     if (k && k->use_y) s.radar_last_kistler_y_ns=e.stamp_ns;
   }
   if (update_trace) {

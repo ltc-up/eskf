@@ -168,6 +168,10 @@ public:
     return {latest.estimate, latest.held};
   }
 
+  std::pair<int64_t,int64_t> radarStamps() const {
+    const auto& s=snapshots_.empty()?base_:snapshots_.back();
+    return {s.radar_x_ns,s.radar_y_ns};
+  }
   /** Final decision for an event still inside the rollback horizon. */
   std::optional<ReplayDecision> finalDecision(uint64_t event_id) const;
 
@@ -240,6 +244,7 @@ private:
     LidarObservationManager::State lidar_state;
     LowSpeedGate rear{};
     int64_t radar_last_kistler_y_ns = 0;
+    int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0, radar_only_until=0;
   };
 
   bool step(Snapshot& s,
