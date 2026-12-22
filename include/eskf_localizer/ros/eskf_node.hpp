@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include "eskf_localizer/ros/trace_file.hpp"
 #include <limits>
 #include <map>
 #include <memory>
@@ -42,7 +41,6 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
-#include "eskf_localizer/estimation/output_predictor.hpp"
 #include "eskf_localizer/ros/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
 #include "eskf_localizer/srv/relocalize.hpp"
@@ -71,7 +69,6 @@ public:
    * @param options ROS node options supplied by the executable or component manager.
    */
   explicit EskfNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
-  ~EskfNode() override;
 
 private:
   friend class InputQueueTest;
@@ -111,20 +108,9 @@ private:
   /** @brief Fulfil a persistent activation request as soon as health allows. */
   bool tryActivate();
   bool addEvent(const SensorEvent& event, const std::string& source);
-  bool
-  addEvent(const SensorEvent& event, const std::string& source, const SensorEvent& shadow_event);
   void consumeSubmission(const StateEstimator::Submission& report);
   void recordEventResult(const StateEstimator::CompletedEvent& completed);
-  void publishScheduledCandidate(const ImuSample& committed_imu, bool source_switched);
-  void publishComparisonCandidates(const ImuSample& committed_imu, bool reset_epoch);
   void publishVelocityReports(const StateEstimator::VelocityReports& reports);
-  void compareShadowState(const std::string& source,
-                          uint64_t event_id = 0,
-                          bool accepted = true,
-                          const std::string& reason = "");
-  void compareShadowSubmissions(const std::string& source,
-                                const std::vector<StateEstimator::Submission>& primary,
-                                const std::vector<StateEstimator::Submission>& shadow);
   bool resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& message,
                    bool stationary_confirmed,
                    std::string& reason);
@@ -135,8 +121,6 @@ private:
   int64_t activeElapsedNs(int64_t now_ns, std::chrono::steady_clock::time_point steady_now) const;
   bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void runStatusTick();
-  void recordResearchEvent(const StateEstimator::CompletedEvent& completed);
-  void recordResearchState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
 
   // Callback synchronization and event identity.
   // Protects the estimator plus publication/epoch state. If both locks are needed,
@@ -195,6 +179,10 @@ private:
 
   // Cached planner context used only by the production-compatible GNSS AUTO rule.
   /// Planner trajectory selector and along-track distance; distance uses metres.
+  double gnss_time_std_s_ = 0.;
+  int64_t gnss_delay_ns_ = 0;
+  int64_t planner_received_ns_ = 0;
+  double plannerTrajectory(int64_t now_ns) const;
   double planner_traj_ = 0.0;
   double planner_s_ = 0.0;
 
@@ -203,46 +191,8 @@ private:
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   /// Frozen process-noise and map-gravity configuration for the 15D core.
   std::unique_ptr<StateEstimator> estimator_;
-  /// Opt-in identical estimator, fed the same post-adapter inputs in callback order.
-  std::unique_ptr<StateEstimator> shadow_estimator_;
-  TraceFile shadow_trace_file_;
-  TraceFile shadow_event_file_;
-  TraceFile shadow_qualification_file_;
-  std::string shadow_trace_path_;
-  uint64_t shadow_comparison_count_ = 0;
-  uint64_t shadow_mismatch_count_ = 0;
-  uint64_t shadow_state_mismatch_count_ = 0;
-  uint64_t shadow_event_mismatch_count_ = 0;
-  int shadow_gain_mode_ = 0;
-  bool shadow_expected_divergence_{false};
-  std::string shadow_first_mismatch_;
-  int64_t shadow_last_trace_stamp_ns_{std::numeric_limits<int64_t>::min()};
-  int64_t shadow_trace_period_ns_{1000000000LL};
-  bool shadow_trace_every_mismatch_{true};
-  int64_t shadow_event_trace_start_ns_ = 0;
-  int64_t shadow_event_trace_end_ns_ = 0;
-  std::unique_ptr<OutputPredictor> output_predictor_;
-  std::array<std::unique_ptr<OutputPredictor>, 4> comparison_predictors_;
-  std::unique_ptr<OutputPredictor> joint_comparison_predictor_;
-  char output_mode_ = 'A';
   bool formal_100hz_ = false;
   int64_t last_formal_output_ns_ = 0;
-  int64_t next_output_ns_ = 0;
-  std::array<int64_t, 11> comparison_next_ns_{};
-  int64_t last_candidate_imu_ns_ = 0;
-  /// Latest accepted initial/relocalization pose; candidate predictors cannot cross it.
-  int64_t last_candidate_pose_epoch_ns_ = 0;
-  TraceFile event_trace_file_;
-  TraceFile kistler_gain_file_;
-  TraceFile lidar_header_yaw_file_;
-  int64_t event_trace_start_ns_ = 0;
-  int64_t event_trace_end_ns_ = 0;
-  /// I10-P3 research-only full-state snapshot trace; empty disables it.
-  TraceFile state_trace_file_;
-  TraceFile seed_trace_file_;
-  std::uint64_t seed_trace_sequence_ = 0;
-  int64_t last_state_trace_ns_ = 0;
-  int64_t last_state_trace_header_ns_ = 0;
   // ROS adapters own message conversion and the cached static sensor transforms.
   std::unique_ptr<ExtrinsicsManager> extrinsics_;
   std::unique_ptr<ImuAdapter> bosch_adapter_;

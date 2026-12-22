@@ -54,8 +54,7 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 }
 
 VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasurement& z,
-                                                    bool kistler_x_fused,
-                                                    bool native_wheel)
+                                                    bool kistler_x_fused)
 {
   VelocitySelection selected;
   last_wheel_ns_ = z.stamp_ns;
@@ -72,16 +71,16 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
   }
   if (!kistler_x_fused || last_kistler_ns_ <= 0 || z.stamp_ns - last_kistler_ns_ > kWindowNs) {
     selected.events.emplace_back(z);
-    if (native_wheel) {
-      last_wheel_selected_ns_ = z.stamp_ns;
-      pending_optical_x_.erase(std::remove_if(pending_optical_x_.begin(),
-                                              pending_optical_x_.end(),
-                                              [&](const auto& x) {
-                                                return std::abs(x.stamp_ns - z.stamp_ns) <=
-                                                       kWindowNs;
-                                              }),
-                               pending_optical_x_.end());
-    }
+    // Both native and validated legacy wheels own vx in this interval.
+    // Keeping the optical fallback would replay a second vx 100 ms later.
+    last_wheel_selected_ns_ = z.stamp_ns;
+    pending_optical_x_.erase(std::remove_if(pending_optical_x_.begin(),
+                                            pending_optical_x_.end(),
+                                            [&](const auto& x) {
+                                              return std::abs(x.stamp_ns - z.stamp_ns) <=
+                                                     kWindowNs;
+                                            }),
+                             pending_optical_x_.end());
   } else {
     pending_wheel_ = z;
   }

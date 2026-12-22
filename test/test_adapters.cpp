@@ -2,15 +2,6 @@
 #include "eskf_localizer/adapters/message_utils.hpp"
 
 #include <gtest/gtest.h>
-#include <csignal>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <sys/resource.h>
-#include <sys/stat.h>
-
-#include "eskf_localizer/ros/trace_file.hpp"
-
 #include <limits>
 #include <string>
 
@@ -337,91 +328,6 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
   EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "DUPLICATE_OR_OUT_OF_ORDER");
 }
 
-namespace {
-
-class TraceFileTest : public ::testing::Test
-{
-protected:
-  void SetUp() override
-  {
-    char pattern[] = "/tmp/eskf-trace-XXXXXX";
-    ASSERT_NE(::mkdtemp(pattern), nullptr);
-    dir = pattern;
-  }
-
-  void TearDown() override
-  {
-    if (!dir.empty()) {
-      std::filesystem::remove_all(dir);
-    }
-  }
-
-  std::filesystem::path dir;
-};
-
-TEST_F(TraceFileTest, RejectsAliasesAndPreservesContents)
-{
-  const auto path = dir / "events";
-  TraceFile first;
-  first.open(path.string());
-  first << "original\n";
-  first.checkHeader();
-  struct stat info{};
-  ASSERT_EQ(::stat(path.c_str(), &info), 0);
-  EXPECT_EQ(info.st_mode & 0077, 0u);
-  std::filesystem::create_symlink(path, dir / "soft");
-  std::filesystem::create_hard_link(path, dir / "hard");
-  std::filesystem::create_symlink(dir / "absent", dir / "dangling");
-  for (const auto& alias : {path,
-                            dir / "." / "events",
-                            dir / "hard",
-                            dir / "soft",
-                            dir / "dangling",
-                            dir / "missing" / "events",
-                            dir}) {
-    TraceFile second;
-    EXPECT_THROW(second.open(alias.string()), std::system_error);
-  }
-  EXPECT_FALSE(std::filesystem::exists(dir / "absent"));
-  EXPECT_TRUE(first.close());
-  std::ifstream input(path);
-  std::string line;
-  std::getline(input, line);
-  EXPECT_EQ(line, "original");
-}
-
-TEST_F(TraceFileTest, RejectsUnwritableDirectory)
-{
-  if (::geteuid() == 0) {
-    GTEST_SKIP() << "root bypasses directory permissions";
-  }
-  ASSERT_EQ(::chmod(dir.c_str(), 0500), 0);
-  TraceFile file;
-  EXPECT_THROW(file.open((dir / "events").string()), std::system_error);
-  EXPECT_EQ(::chmod(dir.c_str(), 0700), 0);
-}
-
-TEST_F(TraceFileTest, ReportsBufferedWriteFailure)
-{
-  // Restrict the child only. A short write followed by EFBIG models a full disk.
-  ASSERT_EXIT(
-      {
-        std::signal(SIGXFSZ, SIG_IGN);
-        struct rlimit limit{};
-        limit.rlim_cur = limit.rlim_max = 4096;
-        if (::setrlimit(RLIMIT_FSIZE, &limit) != 0) {
-          std::_Exit(2);
-        }
-        TraceFile file;
-        file.open((dir / "events").string());
-        file << std::string(8192, 'x');
-        std::_Exit(file.close() ? 1 : 0);
-      },
-      ::testing::ExitedWithCode(0),
-      "Trace write failed");
-}
-
-} // namespace
 
 namespace eskf_localizer {
 
@@ -438,8 +344,86 @@ TEST(MessageTime, MalformedTimeCannotAliasManualZero)
 class InputQueueTest : public ::testing::Test
 {
 protected:
+  void checkOptionalGnss(EskfNode& node)
+  {
+    auto& filter = *node.estimator_;
+    ImuSample imu;
+    imu.force.z() = 9.80665;
+    for (int64_t t = 1000000000LL; t <= 1100000000LL; t += 5000000LL) {
+      imu.stamp_ns = t;
+      filter.processSelectedImu(imu);
+    }
+    ASSERT_TRUE(filter.acceptInitialPose(
+        Eigen::Vector3d(-3.2, 0., 0.), Eigen::Matrix3d::Identity(), 0));
+    ASSERT_TRUE(filter.initializeIfReady());
+    imu.stamp_ns += 5000000LL;
+    filter.processSelectedImu(imu);
+    auto fix = std::make_shared<vectornav_msgs::msg::GpsGroup>();
+    fix->header.stamp.sec = 1;
+    fix->header.stamp.nanosec = 171000000;
+    fix->group_fields = fix->GPSGROUP_POSLLA | fix->GPSGROUP_POSU;
+    fix->fix = 8;
+    fix->poslla.x = 24.4710399;
+    fix->poslla.y = 54.605548;
+    fix->posu.x = fix->posu.y = 0.1;
+    node.planner_received_ns_ = node.now().nanoseconds();
+    node.planner_s_ = 1000.;
+    node.planner_traj_ = 4.;
+    auto status = [&]() {
+      return filter.status(imu.stamp_ns, std::chrono::steady_clock::now(),
+                           true, 0, false, false, node.planner_traj_, node.planner_s_);
+    };
+    auto unchanged = [&]() {
+      const auto before = filter.current();
+      auto health = status();
+      const auto lidar = filter.fusion().lidar_stamp_ns;
+      node.onGnss(fix);
+      EXPECT_EQ(filter.current().x.stamp_ns, before.x.stamp_ns);
+      EXPECT_EQ(filter.current().x.p, before.x.p);
+      EXPECT_EQ(filter.current().x.R, before.x.R);
+      EXPECT_EQ(filter.current().x.v, before.x.v);
+      EXPECT_EQ(filter.current().P, before.P);
+      EXPECT_EQ(status().state, health.state);
+      EXPECT_EQ(filter.fusion().lidar_stamp_ns, lidar);
+      EXPECT_EQ(status().sources["GNSS"].last_good_ns, health.sources["GNSS"].last_good_ns);
+    };
+    unchanged(); // OFF
+    ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 2)).successful);
+    node.planner_traj_ = 3.;
+    unchanged();
+    node.planner_traj_ = 4.;
+    fix->poslla.y += 0.001;
+    unchanged(); // horizontal outlier
+    fix->poslla.y = 54.605548;
+    node.onGnss(fix);
+    EXPECT_EQ(status().sources["GNSS"].last_good_ns, 1103000000LL);
+    unchanged(); // duplicate
+    node.planner_s_ = 2641.;
+    imu.stamp_ns += 5000000LL;
+    filter.processSelectedImu(imu);
+    fix->header.stamp.nanosec += 5000000;
+    unchanged();
+    node.planner_s_ = 2640.;
+    node.onGnss(fix);
+    EXPECT_EQ(status().sources["GNSS"].last_good_ns, 1108000000LL);
+  }
+
   void exercise(EskfNode& node)
   {
+    EXPECT_FALSE(std::isfinite(node.plannerTrajectory(100)));
+    node.planner_received_ns_ = 100;
+    node.planner_traj_ = 4.;
+    EXPECT_EQ(node.plannerTrajectory(500000100), 4.);
+    EXPECT_FALSE(std::isfinite(node.plannerTrajectory(500000101)));
+    EXPECT_FALSE(std::isfinite(node.plannerTrajectory(99)));
+    EXPECT_TRUE(node.formal_100hz_);
+    EXPECT_EQ(node.get_parameter("topics.pose_prediction").as_string(), "/localization/eskf/prediction");
+    EXPECT_FALSE(node.has_parameter("output.mode"));
+    EXPECT_FALSE(node.has_parameter("research.event_trace_path"));
+    EXPECT_FALSE(node.has_parameter("topics.output_candidate"));
+    const auto result_startup = node.set_parameter(rclcpp::Parameter("output.formal_100hz", false));
+    EXPECT_FALSE(result_startup.successful);
+    EXPECT_TRUE(node.get_parameter("output.formal_100hz").as_bool());
     const auto epoch = node.input_epoch_.load();
     int called = 0;
     auto callback = [&called] { ++called; };
@@ -468,8 +452,27 @@ protected:
     EXPECT_FALSE(result.successful);
     EXPECT_FALSE(node.use_legacy_wheel_twist_.load());
     EXPECT_EQ(node.estimator_->modes().use_gnss, 0);
+
+    node.last_compute_ros_ns_ = node.now().nanoseconds() + 1000000000LL;
+    node.active_ = node.activation_requested_ = true;
+    node.processQueuedInputs();
+    EXPECT_FALSE(node.active_);
+    EXPECT_FALSE(node.activation_requested_);
+    EXPECT_EQ(node.input_epoch_.load(), epoch + 2);
   }
 };
+
+TEST_F(InputQueueTest, GnssIsolationDelayAndReentry)
+{
+  rclcpp::init(0, nullptr);
+  {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("gnss.header_delay_ms", 68.0);
+    EskfNode node(options);
+    checkOptionalGnss(node);
+  }
+  rclcpp::shutdown();
+}
 
 TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
 {
@@ -498,14 +501,9 @@ TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
       {"pose_prediction", "/test_prediction"},
       {"twist_compat", "/test_raw_twist"},
       {"acc_compat", "/test_raw_acc"},
-      {"output_candidate", "/test_candidate"},
   };
   for (const auto& [key, topic] : topics) {
     node->declare_parameter(std::string("topics.") + key, std::string(topic));
-  }
-  for (const std::string suffix : {"b0", "b10", "c20_0", "c20_10", "c50_0", "c50_10",
-                                   "c100_0", "c100_10", "c200_0", "c200_10", "d_joint_0"}) {
-    node->declare_parameter("topics.output_candidate_" + suffix, "/test_candidate_" + suffix);
   }
   OutputAdapter output(*node, Eigen::Vector3d(2., 0., 0.));
   nav_msgs::msg::Odometry::ConstSharedPtr odom;

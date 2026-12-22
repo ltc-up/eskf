@@ -1,7 +1,5 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
 
-#include <limits>
-
 namespace eskf_localizer {
 
 namespace {
@@ -37,23 +35,6 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.get_parameter("topics.filtered_twist_with_covariance").as_string(), 1);
   seed_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.seed_odom").as_string(), 10);
-  candidate_ = n.create_publisher<nav_msgs::msg::Odometry>(
-      n.get_parameter("topics.output_candidate").as_string(), 10);
-  const std::array<const char*, 11> comparison_topics{"topics.output_candidate_b0",
-                                                      "topics.output_candidate_b10",
-                                                      "topics.output_candidate_c20_0",
-                                                      "topics.output_candidate_c20_10",
-                                                      "topics.output_candidate_c50_0",
-                                                      "topics.output_candidate_c50_10",
-                                                      "topics.output_candidate_c100_0",
-                                                      "topics.output_candidate_c100_10",
-                                                      "topics.output_candidate_c200_0",
-                                                      "topics.output_candidate_c200_10",
-                                                      "topics.output_candidate_d_joint_0"};
-  for (size_t i = 0; i < comparison_topics.size(); ++i) {
-    comparison_candidates_[i] = n.create_publisher<nav_msgs::msg::Odometry>(
-        n.get_parameter(comparison_topics[i]).as_string(), 10);
-  }
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
       n.get_parameter("topics.pose_prediction").as_string(), rclcpp::QoS(200).best_effort());
   twist_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -69,7 +50,7 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
  */
 void OutputAdapter::publishEstimate(const Estimate& e, const ImuSample& imu)
 {
-  publishOdometry(e, imu, false, true);
+  publishOdometry(e, imu);
 }
 
 /** @brief Publish the internal seed stream without the formal-publication gate. */
@@ -79,33 +60,12 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
       !e.x.v.allFinite() || !e.P.allFinite()) {
     return;
   }
-  publishOdometry(e, imu, false, true, seed_);
-}
-
-void OutputAdapter::publishCandidate(const Estimate& e,
-                                     const ImuSample& imu,
-                                     bool covariance_available)
-{
-  if (publishing_enabled_.load()) {
-    publishOdometry(e, imu, true, covariance_available);
-  }
-}
-
-void OutputAdapter::publishComparisonCandidate(size_t stream,
-                                               const Estimate& e,
-                                               const ImuSample& imu,
-                                               bool covariance_available)
-{
-  if (publishing_enabled_.load() && stream < comparison_candidates_.size()) {
-    publishOdometry(e, imu, true, covariance_available, comparison_candidates_[stream]);
-  }
+  publishOdometry(e, imu, seed_);
 }
 
 void OutputAdapter::publishOdometry(
     const Estimate& e,
     const ImuSample& imu,
-    bool candidate,
-    bool covariance_available,
     const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target)
 {
   nav_msgs::msg::Odometry m;
@@ -166,14 +126,8 @@ void OutputAdapter::publishOdometry(
       m.twist.covariance[i * 6 + j] = twist_cov(i, j);
     }
   }
-  if (!covariance_available) {
-    // The observer's covariance has not been modeled. NaN explicitly prevents
-    // treating the posterior covariance as calibrated output uncertainty.
-    m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
-    m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
-  }
-  if (candidate || target) {
-    (target ? target : candidate_)->publish(m);
+  if (target) {
+    target->publish(m);
     return;
   }
   // This prediction topic is an independent diagnostic/visualization stream;

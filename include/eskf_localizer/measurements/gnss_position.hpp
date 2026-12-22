@@ -10,10 +10,12 @@ struct GnssMeasurement
   Eigen::Vector3d position_map = Eigen::Vector3d::Zero();
   /// East/north covariance in square metres; GNSS does not update ESKF height.
   Eigen::Matrix2d covariance = Eigen::Matrix2d::Zero();
-  /// Original VectorNav GPS Header time, nanoseconds.
+  /// Delay-corrected GPS measurement time, nanoseconds.
   int64_t stamp_ns = 0;
   /// Explicit fix/group/field validity; invalid fixes never enter the filter.
   bool fix_valid = false;
+  /// Residual timestamp uncertainty after compensating the mean delay, seconds.
+  double time_std_s = 0.;
 };
 
 /** @brief 2D antenna-position observation with an independent lever-arm Jacobian. */
@@ -26,7 +28,9 @@ public:
   }
 
   /** @brief Build map-frame XY residual/Jacobian, excluding yaw fusion. */
-  LinearizedObservation linearize(const EskfState& x, const GnssMeasurement& z) const;
+  LinearizedObservation linearize(const EskfState& x,
+                                  const GnssMeasurement& z,
+                                  const Eigen::Vector3d& omega = Eigen::Vector3d::Zero()) const;
 
   /** @brief Reject invalid fix, position or covariance before update. */
   bool valid(const GnssMeasurement& z) const;

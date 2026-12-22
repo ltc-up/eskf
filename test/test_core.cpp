@@ -4,7 +4,6 @@
 
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/estimation/delayed_replay.hpp"
-#include "eskf_localizer/estimation/output_predictor.hpp"
 #include "eskf_localizer/manager/initialization_manager.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/manager/velocity_input_manager.hpp"
@@ -310,6 +309,65 @@ TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
   EXPECT_EQ(after.sources.at("LIDAR").accepted, 2u);
   EXPECT_EQ(after.sources.at("LIDAR").rejected, 0u);
   EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kLater);
+}
+
+TEST(Replay, VelocityAxisHealthAndActivationFollowRevisedDecision)
+{
+  constexpr int64_t earlier = 2010000000LL;
+  constexpr int64_t later = 2020000000LL;
+  const auto zero = Eigen::Vector3d::Zero();
+  for (bool wheel : {false, true}) {
+    for (bool restore : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "wheel=" << wheel << " restore=" << restore);
+      StateEstimator estimator({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+      initStationaryEstimator(estimator);
+      ImuSample imu;
+      imu.stamp_ns = later;
+      imu.force.z() = 9.80665;
+      const auto selection = estimator.selectImuSource(imu, true);
+      ASSERT_EQ(selection.samples.size(), 1u);
+      const auto now = StateEstimator::SteadyClock::now();
+      ASSERT_TRUE(estimator.processSelectedImu(selection.samples.front(), now).processed);
+
+      // A delayed pose shifts predicted vx across the 5 m/s physical residual gate.
+      const double speed = restore ? 5.05 : 4.95;
+      WheelVelocityMeasurement w;
+      w.stamp_ns = later;
+      w.speed_m_s = speed;
+      w.valid = true;
+      OpticalVelocityMeasurement k;
+      k.stamp_ns = later;
+      k.xy.x() = speed;
+      k.status_good = true;
+      const auto first = wheel ? estimator.submit({later, 100, w}, "WHEEL")
+                               : estimator.submit({later, 100, k}, "KISTLER");
+      ASSERT_EQ(first.completed.size(), 1u);
+      ASSERT_EQ(first.completed.front().fused, !restore);
+      const auto pose = poseAt(earlier, restore ? 4.9 : -4.9);
+      const auto inserted = estimator.submit({earlier, 101, pose}, "LIDAR");
+      ASSERT_EQ(inserted.completed.size(), 1u);
+      ASSERT_TRUE(inserted.completed.front().fused);
+      const auto after = estimator.status(later, now, false, 0, false, false, 0.0, 0.0);
+      const auto check = [&](const char* source) {
+        const auto& health = after.sources.at(source);
+        EXPECT_EQ(health.accepted, restore ? 1u : 0u);
+        EXPECT_EQ(health.rejected, restore ? 0u : 1u);
+        EXPECT_EQ(health.last_good_ns, restore ? later : 0);
+      };
+      check(wheel ? "WHEEL" : "KISTLER");
+      check(wheel ? "WHEEL_VX" : "KISTLER_VX");
+      if (!wheel) {
+        check("KISTLER_VY");
+      }
+      EXPECT_EQ(estimator.fusion().have_velocity, restore);
+      EXPECT_EQ(estimator.fusion().have_lateral, !wheel && restore);
+      EXPECT_EQ(estimator.fusion().velocity_stamp_ns, restore ? later : 0);
+      EXPECT_EQ(estimator.fusion().lateral_stamp_ns, !wheel && restore ? later : 0);
+      const auto activation = estimator.activationDecision(later, now, false, 0, false, 0.0, 0.0);
+      EXPECT_EQ(activation.velocity_fresh, restore);
+      EXPECT_EQ(activation.allowed, restore);
+    }
+  }
 }
 
 TEST(Initialization, HistoricalPoseRepropagatesFromBufferedImu)
@@ -659,7 +717,7 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   wheel.speed_m_s = 2.1;
-  selected = manager.ingestWheel(wheel, true, true);
+  selected = manager.ingestWheel(wheel, true);
   EXPECT_TRUE(selected.wheel_suppressed_by_kistler);
   EXPECT_TRUE(selected.events.empty());
 
@@ -672,10 +730,35 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   EXPECT_TRUE(lateral.use_y);
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   // The low-speed Kistler sample yields vx to the wheel, so no vx was fused.
-  selected = manager.ingestWheel(wheel, false, true);
+  selected = manager.ingestWheel(wheel, false);
   ASSERT_EQ(selected.events.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 100000000LL, true, true).events.empty());
+}
+
+TEST(VelocityInputManager, SelectedWheelPreventsDelayedDuplicateOpticalVx)
+{
+  VelocityInputManager manager;
+  OpticalVelocityMeasurement optical;
+  optical.xy = Eigen::Vector2d(0.5, 0.1);
+  WheelVelocityMeasurement wheel;
+  for (int i = 0; i < 250; ++i) {
+    optical.stamp_ns = 1000000000LL + i * 4000000LL;
+    auto selection = manager.ingestOptical(optical);
+    ASSERT_EQ(selection.events.size(), 1u);
+    EXPECT_FALSE(std::get<OpticalVelocityMeasurement>(selection.events.front()).use_x);
+    if (i % 5 == 1) {
+      wheel.stamp_ns = optical.stamp_ns;
+      ASSERT_EQ(manager.ingestWheel(wheel, false).events.size(), 1u);
+    }
+    EXPECT_TRUE(manager.drain(optical.stamp_ns, true, true).events.empty());
+  }
+  // Wheel outage still allows optical vx after the arbitration interval.
+  optical.stamp_ns += 200000000LL;
+  manager.ingestOptical(optical);
+  auto fallback = manager.drain(optical.stamp_ns + 100000000LL, true, true);
+  ASSERT_EQ(fallback.events.size(), 1u);
+  EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(fallback.events.front()).use_x);
 }
 
 TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
@@ -688,7 +771,7 @@ TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns - 150000000LL;
   wheel.speed_m_s = 0.5;
-  auto selected = manager.ingestWheel(wheel, true, false);
+  auto selected = manager.ingestWheel(wheel, true);
   EXPECT_TRUE(selected.events.empty());
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 99000000LL, true, true).events.empty());
   selected = manager.drain(wheel.stamp_ns + 100000000LL, true, true);
@@ -714,9 +797,32 @@ TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   wheel.speed_m_s = 0.5;
-  const auto fallback = manager.ingestWheel(wheel, true, true);
+  const auto fallback = manager.ingestWheel(wheel, true);
   EXPECT_TRUE(fallback.wheel_suppressed_by_kistler);
   EXPECT_TRUE(fallback.events.empty());
+}
+
+TEST(Measurements, GnssTimeVarianceFollowsAntennaVelocity)
+{
+  GnssPositionObservation model(Eigen::Vector3d(2., 0., 0.));
+  GnssMeasurement z;
+  z.fix_valid = true;
+  z.covariance = Eigen::Matrix2d::Identity() * 0.01;
+  EskfState x;
+  x.v.x() = 10.;
+  const Eigen::Vector3d omega(0., 0., 1.);
+  EXPECT_EQ(model.linearize(x, z, omega).R, z.covariance);
+  z.time_std_s = 0.01;
+  const auto obs = model.linearize(x, z, omega);
+  EXPECT_NEAR(obs.R(0, 0), 0.02, 1e-12);
+  EXPECT_NEAR(obs.R(0, 1), 0.002, 1e-12);
+  EXPECT_NEAR(obs.R(1, 1), 0.0104, 1e-12);
+  EXPECT_DOUBLE_EQ(obs.nis_limit, 13.815511);
+  x.v.setZero();
+  x.bg = omega;
+  EXPECT_EQ(model.linearize(x, z, omega).R, z.covariance);
+  z.time_std_s = -1.;
+  EXPECT_FALSE(model.valid(z));
 }
 
 TEST(Measurements, IndependentJacobians)
@@ -806,6 +912,29 @@ TEST(Replay, DelayedAndDuplicate)
   bad.fix_valid = false;
   auto rejection = r.ingest({bad.stamp_ns, 4, bad});
   EXPECT_EQ(rejection.reason, "GNSS_UNAVAILABLE");
+  EXPECT_FALSE(rejection.accepted);
+  bad.fix_valid = true;
+  bad.position_map = Eigen::Vector3d(1000., 0., 0.);
+  bad.covariance = Eigen::Matrix2d::Identity() * 0.01;
+  for (int64_t stamp : {1016000000LL, 1021000000LL}) {
+    bad.stamp_ns = stamp;
+    const auto gated = r.ingest({stamp, 5, bad});
+    EXPECT_FALSE(gated.accepted);
+    EXPECT_EQ(gated.reason, "GNSS:NIS_GATE");
+    EXPECT_GT(gated.update.nis, gated.update.nis_limit);
+    EXPECT_EQ(r.current().x.stamp_ns, ordered.current().x.stamp_ns);
+    EXPECT_EQ(r.current().x.p, ordered.current().x.p);
+    EXPECT_EQ(r.current().x.v, ordered.current().x.v);
+    EXPECT_EQ(r.current().x.R, ordered.current().x.R);
+    EXPECT_EQ(r.current().P, ordered.current().P);
+  }
+  bad.position_map = Eigen::Vector3d(0.02, 0., 0.);
+  bad.stamp_ns = 1016000000LL;
+  const auto recovered = r.ingest({bad.stamp_ns, 6, bad});
+  ASSERT_TRUE(recovered.update.accepted);
+  EXPECT_GT((r.current().x.p - ordered.current().x.p).norm(), 0.);
+  EXPECT_GT((r.current().P - ordered.current().P).norm(), 0.);
+  EXPECT_EQ(r.ingest({bad.stamp_ns, 7, bad}).reason, "DUPLICATE_HEADER_STAMP");
 }
 
 TEST(Replay, NdtOutlierIsRejectedAndNormalMatchCanRecover)
@@ -831,15 +960,18 @@ TEST(Replay, NdtOutlierIsRejectedAndNormalMatchCanRecover)
   LidarPoseMeasurement bad;
   bad.stamp_ns = 1050000000LL;
   bad.p_base = Eigen::Vector3d(100.0, -80.0, 30.0);
-  const auto rejected = replay.ingest({bad.stamp_ns, 100, bad});
-  EXPECT_TRUE(rejected.accepted) << rejected.reason;
-  EXPECT_FALSE(rejected.update.accepted);
-  EXPECT_EQ(rejected.reason, "LIDAR_PHYSICAL_GATE");
+  for (uint64_t id = 100; id < 103; ++id) {
+    const auto rejected = replay.ingest({bad.stamp_ns, id, bad});
+    ASSERT_TRUE(rejected.accepted) << rejected.reason;
+    EXPECT_FALSE(rejected.update.accepted);
+    EXPECT_EQ(rejected.reason, "LIDAR_PHYSICAL_GATE");
+    bad.stamp_ns += 10000000LL;
+  }
 
   LidarPoseMeasurement good;
   good.stamp_ns = 1080000000LL;
   good.p_base = Eigen::Vector3d(0.08, -0.04, 0.01);
-  const auto recovered = replay.ingest({good.stamp_ns, 101, good});
+  const auto recovered = replay.ingest({good.stamp_ns, 103, good});
   EXPECT_TRUE(recovered.accepted) << recovered.reason;
   EXPECT_TRUE(recovered.update.accepted) << recovered.update.reason;
   EXPECT_TRUE(validCovariance(replay.current().P));
@@ -944,141 +1076,89 @@ TEST(Replay, ExactTimestampQueryReturnsFinalSameHeaderPosterior)
   EXPECT_EQ(held_at_stamp.stamp_ns, stamp);
 }
 
-TEST(OutputPredictor, DelayedCorrectionUsesFinalAlignedPosteriorOnSO3)
+TEST(OutputSnapshot, FrontierKeepsHeldRateAndCovarianceThroughReplay)
 {
-  Estimate initial;
-  initial.x.stamp_ns = 1000000000LL;
-  initial.P = initialCovariance();
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  const Eigen::Vector3d lever(1.2, 0.4, 0.1);
+  StateEstimator estimator({}, {}, lever, zero, zero, identity);
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 0));
   ImuSample imu;
-  imu.stamp_ns = initial.x.stamp_ns;
-  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  OutputPredictor predictor(ImuNoise{}, 0.02);
-  predictor.reset(initial, imu);
-
-  constexpr int64_t stamp = 1005000000LL;
-  imu.stamp_ns = stamp;
-  Estimate first_posterior = initial;
-  first_posterior.x.stamp_ns = stamp;
-  first_posterior.x.p.x() = 1.0;
-  first_posterior.x.v.x() = 0.5;
-  first_posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.1));
-  ASSERT_TRUE(predictor.advance(imu, first_posterior));
-
-  Estimate early;
-  ImuSample early_imu;
-  ASSERT_TRUE(predictor.at(stamp, early, early_imu));
-  Estimate final_posterior = first_posterior;
-  final_posterior.x.p.x() = 2.0;
-  final_posterior.x.v.x() = 1.0;
-  final_posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.2));
-  Estimate delayed;
-  ImuSample delayed_imu;
-  ASSERT_TRUE(predictor.correctedAt(stamp, final_posterior, delayed, delayed_imu));
-  EXPECT_GT(delayed.x.p.x(), early.x.p.x());
-  EXPECT_LT(delayed.x.p.x(), final_posterior.x.p.x());
-  EXPECT_GT(delayed.x.v.x(), early.x.v.x());
-  EXPECT_LT((delayed.x.R.transpose() * delayed.x.R - Eigen::Matrix3d::Identity()).norm(), 1e-12);
-  EXPECT_NEAR(delayed.x.stamp_ns, stamp, 0);
-  EXPECT_EQ(delayed_imu.stamp_ns, initial.x.stamp_ns);
-}
-
-TEST(OutputPredictor, GridResumesAfterAlignedStartAndInternalReset)
-{
-  constexpr int64_t start = 1000000000LL;
-  constexpr int64_t period = 10000000LL;
-  Estimate posterior;
-  ImuSample imu;
+  imu.stamp_ns = 1000000000LL;
   imu.force.z() = 9.80665;
-  OutputPredictor predictor(ImuNoise{});
-  posterior.x.stamp_ns = imu.stamp_ns = start;
-  predictor.reset(posterior, imu);
-  EXPECT_EQ(predictor.reachableSlot(start, period, false), start);
-  const auto next = predictor.reachableSlot(start, period, true);
-  ASSERT_EQ(next, start + period);
-  posterior.x.stamp_ns = imu.stamp_ns = next;
-  ASSERT_TRUE(predictor.advance(imu, posterior));
-  Estimate output;
-  ImuSample held;
-  EXPECT_TRUE(predictor.correctedAt(next, posterior, output, held));
+  ASSERT_TRUE(estimator.processSelectedImu(imu).initialized_now);
 
-  posterior.x.stamp_ns = imu.stamp_ns = start + 8 * period + 1;
-  ASSERT_TRUE(predictor.advance(imu, posterior));
-  EXPECT_EQ(predictor.reachableSlot(next, period, false), start + 9 * period);
-  EXPECT_EQ(predictor.reachableSlot(next, period, true), start + 9 * period);
-  EXPECT_EQ(predictor.reachableSlot(start + 10 * period, period, true), start + 10 * period);
+  WheelVelocityMeasurement wheel;
+  wheel.valid = true;
+  wheel.speed_m_s = 1.0;
+  wheel.stamp_ns = imu.stamp_ns + 10000000LL;
+  ASSERT_TRUE(estimator.submit({wheel.stamp_ns, estimator.nextEventId(), wheel}, "WHEEL").accepted);
+  imu.stamp_ns += 5000000LL;
+  imu.omega.z() = 0.25;
+  ASSERT_TRUE(estimator.processSelectedImu(imu).processed);
+  const auto ahead = estimator.outputSnapshot();
+  EXPECT_EQ(ahead.estimate.x.stamp_ns, wheel.stamp_ns);
+  EXPECT_EQ(ahead.held.stamp_ns, imu.stamp_ns);
+  EXPECT_EQ(ahead.held.omega, imu.omega);
+  EXPECT_FALSE(ahead.matchesImuHeader(imu.stamp_ns));
+  EXPECT_FALSE(ahead.matchesImuHeader(wheel.stamp_ns));
+  EXPECT_GT(ahead.estimate.x.v.x(), 0.0);
+  EXPECT_EQ(ahead.estimate.P, estimator.current().P);
+
+  // A subsequent same-Header IMU precedes the wheel update on replay. The
+  // previously published posterior remains a distinct, immutable version.
+  imu.stamp_ns = wheel.stamp_ns;
+  imu.omega.z() = -0.25;
+  ASSERT_TRUE(estimator.processSelectedImu(imu).processed);
+  const auto aligned = estimator.outputSnapshot();
+  ASSERT_TRUE(aligned.matchesImuHeader(imu.stamp_ns));
+  EXPECT_EQ(aligned.held.omega, imu.omega);
+  EXPECT_DOUBLE_EQ(ahead.held.omega.z(), 0.25);
+  EXPECT_GT((aligned.estimate.x.v - ahead.estimate.x.v).norm(), 1e-6);
+  Estimate posterior;
+  ImuSample held;
+  ASSERT_TRUE(estimator.outputAt(imu.stamp_ns, posterior, &held));
+  EXPECT_EQ(aligned.estimate.P, posterior.P);
+  EXPECT_EQ(aligned.estimate.x.v, posterior.x.v);
+  EXPECT_EQ(aligned.held.omega, held.omega);
 }
 
-TEST(OutputPredictor, ResetStartsFreshPoseEpoch)
+TEST(OutputSnapshot, ActivationAndRelocalizationUseTheirOwnCommittedEpoch)
 {
-  Estimate first;
-  first.x.stamp_ns = 1000000000LL;
-  first.x.p.x() = 1.0;
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  StateEstimator estimator({}, {}, zero, zero, zero, identity);
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 0));
   ImuSample imu;
-  imu.stamp_ns = first.x.stamp_ns;
-  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  OutputPredictor predictor(ImuNoise{}, 0.05);
-  predictor.reset(first, imu);
+  imu.stamp_ns = 1000000000LL;
+  imu.force.z() = 9.80665;
+  imu.omega.z() = 0.01;
+  const auto selection = estimator.selectImuSource(imu, true);
+  ASSERT_EQ(selection.samples.size(), 1u);
+  ASSERT_TRUE(estimator.processSelectedImu(selection.samples.front()).initialized_now);
+  WheelVelocityMeasurement wheel;
+  wheel.valid = true;
+  wheel.stamp_ns = imu.stamp_ns + 5000000LL;
+  ASSERT_TRUE(estimator.submit({wheel.stamp_ns, estimator.nextEventId(), wheel}, "WHEEL").accepted);
+  const auto now = StateEstimator::SteadyClock::now();
+  ASSERT_TRUE(estimator.activationDecision(wheel.stamp_ns, now, false, 0, false, 0, 0).allowed);
+  const auto activation = estimator.outputSnapshot();
+  EXPECT_EQ(activation.estimate.x.stamp_ns, wheel.stamp_ns);
+  EXPECT_EQ(activation.held.stamp_ns, imu.stamp_ns);
 
-  Estimate next = first;
-  next.x.stamp_ns += 10000000LL;
-  next.x.p.x() = 2.0;
-  imu.stamp_ns = next.x.stamp_ns;
-  ASSERT_TRUE(predictor.advance(imu, next));
-  EXPECT_TRUE(predictor.ready());
-
-  Estimate relocated = next;
-  relocated.x.stamp_ns += 10000000LL;
-  relocated.x.p = Eigen::Vector3d(-20.0, 30.0, 4.0);
-  imu.stamp_ns = relocated.x.stamp_ns;
-  predictor.reset(relocated, imu);
-  EXPECT_TRUE(predictor.ready());
-  Estimate before_epoch;
-  ImuSample held;
-  EXPECT_FALSE(predictor.at(next.x.stamp_ns, before_epoch, held));
-  ASSERT_TRUE(predictor.at(relocated.x.stamp_ns, before_epoch, held));
-  EXPECT_NEAR((before_epoch.x.p - relocated.x.p).norm(), 0.0, 1e-12);
-  EXPECT_EQ(held.stamp_ns, relocated.x.stamp_ns);
-}
-
-TEST(OutputPredictor, CoupledCriticalFeedbackConvergesPositionVelocityAndSO3)
-{
-  Estimate initial;
-  initial.x.stamp_ns = 2000000000LL;
-  initial.x.v.x() = 1.0;
-  initial.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.01));
-  initial.P = initialCovariance();
-  ImuSample imu;
-  imu.stamp_ns = initial.x.stamp_ns;
-  imu.omega.z() = 0.2;
-  imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
-  OutputPredictor predictor(ImuNoise{}, 0.05, OutputPredictor::FeedbackMode::CoupledCritical);
-  predictor.reset(initial, imu);
-
-  Estimate posterior = initial;
-  constexpr int64_t step_ns = 5000000LL;
-  for (int i = 1; i <= 100; ++i) {
-    posterior.x.stamp_ns += step_ns;
-    imu.stamp_ns = posterior.x.stamp_ns;
-    posterior.x.p.x() = 0.02 + i * 0.005;
-    posterior.x.v.x() = 1.0;
-    posterior.x.R = so3Exp(Eigen::Vector3d(0.0, 0.0, 0.01 + i * 0.001));
-    ASSERT_TRUE(predictor.advance(imu, posterior));
-    if (i == 1) {
-      Estimate corrected;
-      ImuSample held;
-      ASSERT_TRUE(predictor.at(imu.stamp_ns, corrected, held));
-      EXPECT_GT(corrected.x.v.x(), posterior.x.v.x());
-      EXPECT_GT(corrected.x.p.x(), initial.x.p.x() + 0.005);
-    }
-  }
-
-  Estimate settled;
-  ImuSample held;
-  ASSERT_TRUE(predictor.at(posterior.x.stamp_ns, settled, held));
-  EXPECT_LT(std::abs(settled.x.p.x() - posterior.x.p.x()), 1e-5);
-  EXPECT_LT(std::abs(settled.x.v.x() - posterior.x.v.x()), 1e-4);
-  EXPECT_LT(so3Log(settled.x.R.transpose() * posterior.x.R).norm(), 1e-4);
-  EXPECT_LT((settled.x.R.transpose() * settled.x.R - Eigen::Matrix3d::Identity()).norm(), 1e-12);
+  estimator.observeGlobalInitScan(imu.stamp_ns);
+  StateEstimator::RelocalizationRequest request;
+  request.p_base.x() = 2.0;
+  request.pose_stamp_ns = request.now_ns = wheel.stamp_ns;
+  request.steady_now = now;
+  request.stationary_confirmed = true;
+  std::string reason;
+  ASSERT_TRUE(estimator.relocalize(request, reason)) << reason;
+  const auto reset = estimator.outputSnapshot();
+  EXPECT_TRUE(reset.matchesImuHeader(imu.stamp_ns));
+  EXPECT_EQ(reset.held.omega, imu.omega);
+  EXPECT_EQ(reset.estimate.x.p, request.p_base);
+  EXPECT_EQ(reset.estimate.P, initialCovariance());
 }
 
 TEST(Replay, HistoricalQueryDoesNotCommit)
@@ -1304,7 +1384,9 @@ TEST(Modes, AutoIsRoadSegmentAndHealth)
   EXPECT_TRUE(m.gnssEnabled(4, 680., true));
   EXPECT_TRUE(m.gnssEnabled(4, 2640., true));
   EXPECT_FALSE(m.gnssEnabled(4, 2640.1, true));
-  EXPECT_TRUE(m.gnssEnabled(5, 100, true));
+  EXPECT_FALSE(m.gnssEnabled(5, 1000, true));
+  EXPECT_FALSE(m.gnssEnabled(4, NAN, true));
+  EXPECT_TRUE(m.gnssEnabled(4, 1000, true));
   EXPECT_FALSE(m.gnssEnabled(4, 1000, false));
   s.use_gnss = 1;
   ASSERT_TRUE(m.set(s, why));
@@ -1404,7 +1486,7 @@ TEST(FilterSafety, OverflowDoesNotCommitPropagationOrUpdate)
   EXPECT_EQ(e.P, prior.P);
 }
 
-TEST(FilterSafety, InvalidInputsCannotPoisonHeldSampleOrPredictor)
+TEST(FilterSafety, InvalidInputsCannotPoisonHeldSample)
 {
   Estimate e;
   ImuSample imu;
@@ -1416,22 +1498,12 @@ TEST(FilterSafety, InvalidInputsCannotPoisonHeldSampleOrPredictor)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  OutputPredictor predictor(ImuNoise{});
-  predictor.reset(e, imu);
   imu.stamp_ns += 10000000;
   e.x.stamp_ns = imu.stamp_ns;
   imu.omega.x() = std::numeric_limits<double>::quiet_NaN();
   EXPECT_FALSE(replay.ingest({imu.stamp_ns, 1, imu}).accepted);
-  EXPECT_FALSE(predictor.advance(imu, e));
   imu.omega.setZero();
   EXPECT_TRUE(replay.ingest({imu.stamp_ns, 1, imu}).accepted);
-  e.x.ba.y() = std::numeric_limits<double>::infinity();
-  EXPECT_FALSE(predictor.advance(imu, e));
-  e.x.ba.setZero();
-  e.x.R(2, 2) = -1.;
-  EXPECT_FALSE(predictor.advance(imu, e));
-  e.x.R.setIdentity();
-  EXPECT_TRUE(predictor.advance(imu, e));
 }
 
 TEST(Initialization, SingleFuturePoseWaitsForCoverageAndCanBeReplaced)

@@ -1,72 +1,74 @@
 /**:
   ros__parameters:
-    use_lidar_pose: true
-    use_gnss: 0
+    use_lidar_pose: true  # 融合已通过检查的在线 NDT 位姿。
+    use_gnss: 0  # GNSS 位置融合：0=关闭，1=开启，2=AUTO。与 Global Init 是否用 GPS 初值无关。
     gnss:
-      auto_region:
-        enabled: true
-        trajectory_id: 4.0
-        minimum_station_m: 680.0
-        maximum_station_m: 2640.0
-    use_kistler: true
-    use_wheel_fallback: true
-    use_legacy_wheel_twist: false
-    use_vectornav_fallback: true
+      header_delay_ms: 0.0  # 观测时刻 = Header 减去独立标定的接收延迟。上游已对齐时保持 0。
+      time_std_ms: 0.0  # 对齐后时延标准差，按天线速度投影到水平位置协方差。
+      auto_region:  # 仅 AUTO 使用的路线限制；关闭区域限制不等于关闭 GNSS 健康检查。
+        enabled: true  # 是否启用 AUTO 路线区间限制。
+        trajectory_id: 4.0  # 规划消息中的轨迹 ID。
+        minimum_station_m: 680.0  # AUTO 路线区间下界，m。
+        maximum_station_m: 2640.0  # AUTO 路线区间上界，m。
+    use_kistler: true  # 允许状态有效的 Kistler 参与平面速度融合。
+    use_wheel_fallback: true  # 允许轮速提供纵向后备，不提供横向速度。
+    use_legacy_wheel_twist: false  # 仅旧车兼容配置开启：使用旧轮速运算链并核验原始轮速身份。
+    use_vectornav_fallback: true  # 允许通过配对校准的 VectorNav IMU 作为 Bosch 后备。
     output:
-      mode: A
-      formal_100hz: true
+      formal_100hz: true  # 正式里程计按 10 ms 状态时间槽发布；实际频率受有效输入限制，不靠重复 Header 补频。
     lidar:
-      mode: legacy_fixed
-      diagnostics: false
-      position_variance_m2: [0.25, 0.25, 0.25]
-      attitude_stddev_deg: [1.0, 1.0, 1.0]
-      position_floor_m2: 0.0001
-      position_ceiling_m2: 25.0
-      attitude_floor_rad2: 0.00000001
-      attitude_ceiling_rad2: 0.1
-      degraded_scale: 3.0
-      maximum_scale: 5.0
-      recovery_scale: 1.0
-      position_in_body: false
-      enable_subspace: false
-      enable_direction_weights: false
-      fixed_reference_gate: true
-      fitness_backend: ""
-      fitness_good_max_m2: 4.0
-      fitness_suspect_min_m2: 10.0
-      interruption_ms: 500.0
-      recovery_confirmations: 0
-      rejected_good_request: 3
+      mode: legacy_fixed  # 部署保留 legacy_fixed：位置方差 0.25 m²，姿态标准差 1°。不以 NDT fitness 设置 R。
+      diagnostics: false  # 额外逐观测 ROS 诊断；不是常驻 /diagnostics，也不会自动写 CSV。
+      position_variance_m2: [0.25, 0.25, 0.25]  # 非 legacy 模式的位置基准方差，XYZ，m²。
+      attitude_stddev_deg: [1.0, 1.0, 1.0]  # 非 legacy 模式的姿态基准标准差，roll/pitch/yaw，°。
+      position_floor_m2: 0.0001  # 非 legacy 位置方差下限，m²。
+      position_ceiling_m2: 25.0  # 非 legacy 位置方差上限，m²。
+      attitude_floor_rad2: 0.00000001  # 非 legacy 姿态方差下限，rad²。
+      attitude_ceiling_rad2: 0.1  # 非 legacy 姿态方差上限，rad²。
+      degraded_scale: 3.0  # 质量降级时的 R 膨胀倍率，仅自适应策略使用。
+      maximum_scale: 5.0  # 允许的质量与方向联合膨胀上限。
+      recovery_scale: 1.0  # 恢复阶段的 R 膨胀倍率。
+      position_in_body: false  # 非 legacy 模式：位置权重按车体轴定义，再旋到 map。
+      enable_subspace: false  # 试验：由观测元数据选取可靠残差子空间。
+      enable_direction_weights: false  # 试验：允许观测元数据按方向膨胀方差。
+      fixed_reference_gate: true  # 保留基准观测的门控检查，不把调大 R 当作接收理由。
+      fitness_backend: ""  # 允许解释 fitness 的指定后端 ID；空串不做该分类。
+      fitness_good_max_m2: 4.0  # 指定且匹配的后端上判为良好的 fitness 上界，m²。
+      fitness_suspect_min_m2: 10.0  # 指定且匹配的后端上判为可疑的 fitness 下界，m²。
+      interruption_ms: 500.0  # 观测管理器判断中断的时间间隔，ms；不是整车 LOST 门槛。
+      recovery_confirmations: 0  # 恢复确认所需帧数；0 不额外等待。
+      rejected_good_request: 3  # 高质量观测连续被拒达到此数时提出内部恢复请求；不是直接重定位。
     imu:
-      bosch_timeout_ms: 50.0
-      pair_window_ms: 10.0
-      calibration_min_pairs: 20
-      bosch_fir: [1.0]
-      vectornav_fir: [1.0]
+      bosch_timeout_ms: 50.0  # Bosch 选源超时，ms。
+      pair_window_ms: 10.0  # 双 IMU 配对允许的 Header 时间差，ms。
+      calibration_min_pairs: 20  # VectorNav 后备生效前所需的最少校准配对。
+      bosch_fir: [1.0]  # Bosch FIR 系数；[1.0] 不做平滑。
+      vectornav_fir: [1.0]  # VectorNav FIR 系数；[1.0] 不做平滑。
+    # 部署接线。只有话题端点不同时才改，正式话题与下游约定保持一致。
     topics:
-      bosch_imu: /sensor/bosch/imu
-      vectornav_imu: /vectornav/raw/imu
-      kistler: /sensor/kistler/measurement
-      kistler_status: /sensor/kistler/status
-      wheel: /vehicle/eav26_bsu/wheels_speed
-      legacy_wheel_twist: /localization/wheel_velocity
-      legacy_wheel_source: /flyeagle/a2rl/eav25_bsu/wheels_speed_01
-      steering: /vehicle/eav26_bsu/psa_status
-      gnss: /vectornav/raw/gps
-      lidar_pose: /localization/ndt_pose
-      initial_pose: /initialpose3d
-      output_candidate: /localization/eskf/output_candidate
-      planner_s: /flyeagle/a2rl/planner/reference_s_distance
-      odom: /localization/pose_twist_fusion_filter/kinematic_state
-      seed_odom: /localization/eskf/seed_odom
-      pose_prediction: /localization/eskf/prediction
-      twist_compat: /localization/twist_estimator/twist_from_ins
-      acc_compat: /localization/acc_lowpass
+      bosch_imu: /sensor/bosch/imu  # Bosch 主 IMU。
+      vectornav_imu: /vectornav/raw/imu  # VectorNav 后备 IMU。
+      kistler: /sensor/kistler/measurement  # Kistler 光学 vx、vy 测量。
+      kistler_status: /sensor/kistler/status  # 判定光学速度可用性的状态字。
+      wheel: /vehicle/eav26_bsu/wheels_speed  # EAV26 原始轮速输入。
+      legacy_wheel_twist: /localization/wheel_velocity  # 旧车兼容的派生轮速。
+      legacy_wheel_source: /flyeagle/a2rl/eav25_bsu/wheels_speed_01  # EAV25 原始轮速，用于核验旧派生输入。
+      steering: /vehicle/eav26_bsu/psa_status  # EAV26 转向输入。
+      gnss: /vectornav/raw/gps  # 卫星定位置输入，仅在配置允许时融合。
+      lidar_pose: /localization/ndt_pose  # NDT 位姿输入，不是点云。
+      initial_pose: /initialpose3d  # Global Init 初值输入。
+      planner_s: /flyeagle/a2rl/planner/reference_s_distance  # GNSS AUTO 使用的规划轨迹和里程。
+      odom: /localization/pose_twist_fusion_filter/kinematic_state  # 正式 map/base_link 定位，提供给 Observer。
+      seed_odom: /localization/eskf/seed_odom  # 独立 NDT 初值流，不替代正式里程计。
+      pose_prediction: /localization/eskf/prediction  # 供约定消费者使用的预测位姿，不是正式里程计。
+      twist_compat: /localization/twist_estimator/twist_from_ins  # 兼容辅助速度接口，不是 ESKF 模式下 Observer 的横速源。
+      acc_compat: /localization/acc_lowpass  # 辅助 IMU 比力（保留 IMU Header），不是质心线加速度。
+    # TF 优先。YAML 仅作 base_link → 传感器回退：[x, y, z, qx, qy, qz, qw]；平移单位 m。
     extrinsics:
-      imu_bosch: [1.465, 0.172, 0.0403, 0.0, 0.0, 1.0, 0.0]
-      kistler: [3.066, 0.0, 0.189, 0.0, 0.0, 0.0, 1.0]
-      vectornav_ant1: [3.247, 0.0, 0.583, 0.0, 0.0, 0.0, 1.0]
-      vectornav: [1.677, 0.0, 0.056, 1.0, 0.0, 0.0, 0.0]
-      lidar_front: [2.308, 0.0, 0.666, -0.7019102036, -0.0008611177, -0.7122609284, 0.0023862871]
-      lidar_left: [1.640, 0.190, 0.737, -0.3516801814, -0.6105421494, -0.3522360302, 0.6160268767]
-      lidar_right: [1.640, -0.190, 0.737, 0.3546162544, -0.6098349929, 0.3542029976, 0.6139127219]
+      imu_bosch: [1.465, 0.172, 0.0403, 0.0, 0.0, 1.0, 0.0]  # 主 IMU 安装位姿，也是滤波状态参考原点。
+      kistler: [3.066, 0.0, 0.189, 0.0, 0.0, 0.0, 1.0]  # 光学速度传感器安装位姿。
+      vectornav_ant1: [3.247, 0.0, 0.583, 0.0, 0.0, 0.0, 1.0]  # 主天线安装位姿，GNSS 杆臂。
+      vectornav: [1.677, 0.0, 0.056, 1.0, 0.0, 0.0, 0.0]  # 备用 IMU 安装位姿。
+      lidar_front: [2.308, 0.0, 0.666, -0.7019102036, -0.0008611177, -0.7122609284, 0.0023862871]  # 前雷达外参缓存；在线 NDT 位姿已在 base_link，不再换点。
+      lidar_left: [1.640, 0.190, 0.737, -0.3516801814, -0.6105421494, -0.3522360302, 0.6160268767]  # 左雷达外参缓存，不替代点云前端标定。
+      lidar_right: [1.640, -0.190, 0.737, 0.3546162544, -0.6098349929, 0.3542029976, 0.6139127219]  # 右雷达外参缓存，不替代点云前端标定。

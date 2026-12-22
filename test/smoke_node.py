@@ -159,9 +159,6 @@ def main():
         gps.group_fields = GpsGroup.GPSGROUP_POSLLA | GpsGroup.GPSGROUP_POSU
         gps.fix = 8
         gps.poslla.x = 24.4710399
-        # Approximately 17 m east of the test ENU origin, matching the
-        # synthetic filter state when GNSS is enabled after the no-fix period.
-        gps.poslla.y = 54.605714
         gps.poslla.z = 0.0
         gps.posu.x = gps.posu.y = gps.posu.z = 1.0
         wheel = WheelSpeed()
@@ -194,10 +191,24 @@ def main():
         assert future.done() and future.result().success, future.result().message if future.done() else 'activation timeout'
         maintain_live_inputs(3.2, lidar_enabled=False)
         assert state_messages[-1].data == 'LOST', 'active filter without first position fix must time out'
+        assert any(s.data == 'DEGRADED' for s in state_messages)
+        previous = poses[-1].header.stamp
+        maintain_live_inputs(0.25, lidar_enabled=False)
+        assert state_messages[-1].data == 'LOST'
+        assert poses[-1].header.stamp != previous, 'LOST must not close an active publication gate'
+        overall = next(s for s in diagnostics[-1].status if s.name == 'eskf_localizer/state')
+        fields = {v.key: v.value for v in overall.values}
+        assert overall.message == 'LOST' and fields['publication_active'] == 'true'
+        # Recover from NDT alone before GNSS can mask a broken LiDAR path.
+        maintain_live_inputs(0.45)
+        assert state_messages[-1].data == 'TRACKING', 'NDT-only recovery failed'
         req.use_gnss = 1
         future = client.call_async(req)
         rclpy.spin_until_future_complete(node, future, timeout_sec=3)
         assert future.done() and future.result().success
+        # This synthetic fix is at the antenna, 3.247 m ahead of the moving rear axle.
+        east_m = 10.0 + 2.0 * (time.monotonic() - velocity_origin) + 3.247
+        gps.poslla.y = 54.605548 + east_m / (111320.0 * math.cos(math.radians(gps.poslla.x)))
         stamp(gps, time.time_ns())
         gnss_pub.publish(gps)
         maintain_live_inputs(1.2)

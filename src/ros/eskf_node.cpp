@@ -60,9 +60,6 @@ void EskfNode::createSubscriptions()
                              "LEGACY_WHEEL_TWIST",
                              "LEGACY_WHEEL_RAW"}) {
     estimator_->expectSource(source);
-    if (shadow_estimator_) {
-      shadow_estimator_->expectSource(source);
-    }
   }
   // At 200 Hz, the default sensor depth of five covers only 25 ms. A busy
   // registration callback can otherwise drop IMU samples from an intact bag.
@@ -82,9 +79,6 @@ void EskfNode::createSubscriptions()
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
         const auto received = std::chrono::steady_clock::now();
         estimator_->recordReceived("IMU_BOSCH", received);
-        if (shadow_estimator_) {
-          shadow_estimator_->recordReceived("IMU_BOSCH", received);
-        }
         if (x->header.frame_id == "imu_bosch") {
           enqueueImu(bosch_adapter_->bosch(*x), true, epoch);
         } else {
@@ -94,9 +88,6 @@ void EskfNode::createSubscriptions()
               [this, stamp] {
                 std::lock_guard<std::mutex> lock(mutex_);
                 estimator_->record("IMU_BOSCH", false, stamp, "FRAME_INVALID");
-                if (shadow_estimator_) {
-                  shadow_estimator_->record("IMU_BOSCH", false, stamp, "FRAME_INVALID");
-                }
               },
               false,
               nullptr);
@@ -110,9 +101,6 @@ void EskfNode::createSubscriptions()
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
         const auto received = std::chrono::steady_clock::now();
         estimator_->recordReceived("IMU_VECTORNAV", received);
-        if (shadow_estimator_) {
-          shadow_estimator_->recordReceived("IMU_VECTORNAV", received);
-        }
         if (x->header.frame_id == "vectornav") {
           enqueueImu(vectornav_adapter_->vectorNav(*x), false, epoch);
         } else {
@@ -122,9 +110,6 @@ void EskfNode::createSubscriptions()
               [this, stamp] {
                 std::lock_guard<std::mutex> lock(mutex_);
                 estimator_->record("IMU_VECTORNAV", false, stamp, "FRAME_INVALID");
-                if (shadow_estimator_) {
-                  shadow_estimator_->record("IMU_VECTORNAV", false, stamp, "FRAME_INVALID");
-                }
               },
               false,
               nullptr);
@@ -206,13 +191,16 @@ void EskfNode::createSubscriptions()
       10,
       [this](std_msgs::msg::Float32MultiArray::SharedPtr x) {
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        if (x->data.size() < 4) {
-          return;
-        }
+        const auto received_ns = now().nanoseconds();
         enqueueInput(
             epoch,
-            [this, x] {
+            [this, x, received_ns] {
               std::lock_guard<std::mutex> l(mutex_);
+              if (x->data.size() < 4) {
+                planner_received_ns_ = 0;
+                return;
+              }
+              planner_received_ns_ = received_ns;
               planner_traj_ = x->data[1];
               planner_s_ = x->data[3];
             },
@@ -289,8 +277,11 @@ void EskfNode::createServices()
       "set_sensor_modes",
       [this](const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
              std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res) {
-        auto m = estimator_->modes();
-        const auto old_modes = m;
+        const auto old_modes = [this] {
+          std::lock_guard<std::mutex> lock(mutex_);
+          return estimator_->modes();
+        }();
+        auto m = old_modes;
         m.use_lidar_pose = req->use_lidar_pose;
         m.use_gnss = req->use_gnss;
         // Use the same transaction as parameter clients. Never acquire the
@@ -362,10 +353,6 @@ void EskfNode::createServices()
 void EskfNode::tryInitialize()
 {
   estimator_->initializeIfReady();
-  if (shadow_estimator_) {
-    shadow_estimator_->initializeIfReady();
-    compareShadowState("INITIALIZE");
-  }
   logInitializationReport();
   if (activation_requested_) {
     tryActivate();
@@ -389,7 +376,7 @@ bool EskfNode::tryActivate()
   const auto steady_now = std::chrono::steady_clock::now();
   const bool sim_paused = updateSimulationClockState(now_ns, steady_now);
   const auto activation = estimator_->activationDecision(
-      now_ns, steady_now, active_, 0, sim_paused, planner_traj_, planner_s_);
+      now_ns, steady_now, active_, 0, sim_paused, plannerTrajectory(now_ns), planner_s_);
   if (!activation.allowed) {
     std::ostringstream reason;
     reason << "state=" << trackingStateName(activation.state)
@@ -405,9 +392,10 @@ bool EskfNode::tryActivate()
   active_since_ros_ns_ = now_ns;
   output_->setPublishingEnabled(true);
   activation_wait_reason_.clear();
-  output_->publishEstimate(estimator_->current(), estimator_->currentImu());
+  const auto snapshot = estimator_->outputSnapshot();
+  output_->publishEstimate(snapshot.estimate, snapshot.held);
   if (formal_100hz_) {
-    last_formal_output_ns_ = estimator_->current().x.stamp_ns;
+    last_formal_output_ns_ = snapshot.estimate.x.stamp_ns;
   }
   RCLCPP_INFO(
       get_logger(), "ESKF publication activated state=%s", trackingStateName(activation.state));
@@ -450,20 +438,7 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   if (!estimator_->relocalize(request, reason)) {
     return false;
   }
-  if (shadow_estimator_) {
-    std::string shadow_reason;
-    if (!shadow_estimator_->relocalize(request, shadow_reason)) {
-      ++shadow_mismatch_count_;
-      if (shadow_first_mismatch_.empty()) {
-        shadow_first_mismatch_ = "RELOCALIZE:" + shadow_reason;
-      }
-    }
-    compareShadowState("RELOCALIZE", static_cast<uint64_t>(request.pose_stamp_ns));
-  }
-  if (output_predictor_) {
-    output_predictor_->reset(estimator_->current(), estimator_->currentImu());
-  }
-  next_output_ns_ = 0;
+  const auto snapshot = estimator_->outputSnapshot();
   velocity_adapter_ = {};
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
@@ -475,14 +450,14 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
     active_since_steady_ = request.steady_now;
     active_since_ros_ns_ = request.now_ns;
   }
-  output_->publishEstimate(estimator_->current(), estimator_->selectedImu());
+  output_->publishEstimate(snapshot.estimate, snapshot.held);
   if (formal_100hz_) {
-    last_formal_output_ns_ = estimator_->current().x.stamp_ns;
+    last_formal_output_ns_ = snapshot.estimate.x.stamp_ns;
   }
   RCLCPP_WARN(get_logger(),
               "ESKF_RELOCALIZED pose_header_ns=%ld epoch_imu_ns=%ld pending_cleared=1",
               static_cast<long>(request.pose_stamp_ns),
-              static_cast<long>(estimator_->current().x.stamp_ns));
+              static_cast<long>(snapshot.estimate.x.stamp_ns));
   return true;
 }
 
@@ -517,7 +492,7 @@ TrackingState EskfNode::trackingState(int64_t now_ns) const
   return estimator_->trackingState(now_ns,
                                    active_,
                                    activeElapsedNs(now_ns, std::chrono::steady_clock::now()),
-                                   planner_traj_,
+                                   plannerTrajectory(now_ns),
                                    planner_s_);
 }
 
@@ -536,28 +511,7 @@ bool EskfNode::updateSimulationClockState(int64_t now_ns,
 
 bool EskfNode::addEvent(const SensorEvent& event, const std::string& source)
 {
-  return addEvent(event, source, event);
-}
-
-bool EskfNode::addEvent(const SensorEvent& event,
-                        const std::string& source,
-                        const SensorEvent& shadow_override)
-{
   auto report = estimator_->submit(event, source);
-  if (shadow_estimator_) {
-    auto shadow_event = shadow_override;
-    const auto shadow_id = shadow_estimator_->nextEventId();
-    const bool id_matches = shadow_id == event.id;
-    shadow_event.id = event.id;
-    const auto shadow_report = shadow_estimator_->submit(shadow_event, source);
-    compareShadowSubmissions(source, {report}, {shadow_report});
-    if (!id_matches) {
-      ++shadow_mismatch_count_;
-      if (shadow_first_mismatch_.empty()) {
-        shadow_first_mismatch_ = source + ":generated event id mismatch";
-      }
-    }
-  }
   consumeSubmission(report);
   return report.accepted;
 }
@@ -602,9 +556,6 @@ void EskfNode::enqueueInput(
   const auto received = std::chrono::steady_clock::now();
   if (source != nullptr) {
     estimator_->recordReceived(source, received);
-  }
-  if (source != nullptr && shadow_estimator_) {
-    shadow_estimator_->recordReceived(source, received);
   }
   // A callback queued before a pose reset belongs to the previous estimator epoch.
   {
@@ -664,9 +615,6 @@ void EskfNode::processQueuedInputs()
     if (estimator_->expireInitialPose(started, rewind)) {
       logInitializationReport();
     }
-    if (shadow_estimator_) {
-      shadow_estimator_->expireInitialPose(started, rewind);
-    }
   }
   for (size_t processed = 0; processed < kMaxInputsPerTick; ++processed) {
     QueuedInput queued;
@@ -710,27 +658,6 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto selection = estimator_->selectImuSource(sample, bosch);
-  ImuSelection shadow_selection;
-  if (shadow_estimator_) {
-    shadow_selection = shadow_estimator_->selectImuSource(sample, bosch);
-    bool same_selection = selection.source == shadow_selection.source &&
-                          selection.switched == shadow_selection.switched &&
-                          selection.reason == shadow_selection.reason &&
-                          selection.samples.size() == shadow_selection.samples.size();
-    const size_t sample_count = std::min(selection.samples.size(), shadow_selection.samples.size());
-    for (size_t i = 0; i < sample_count; ++i) {
-      same_selection =
-          same_selection && selection.samples[i].stamp_ns == shadow_selection.samples[i].stamp_ns &&
-          (selection.samples[i].omega - shadow_selection.samples[i].omega).norm() == 0.0 &&
-          (selection.samples[i].force - shadow_selection.samples[i].force).norm() == 0.0;
-    }
-    if (!same_selection) {
-      ++shadow_mismatch_count_;
-      if (shadow_first_mismatch_.empty()) {
-        shadow_first_mismatch_ = "IMU_SOURCE_SELECTION_MISMATCH";
-      }
-    }
-  }
   if (selection.switched) {
     RCLCPP_WARN(get_logger(),
                 "IMU source changed to %s at Header %.9f (%s, calibrated pairs=%d)",
@@ -739,25 +666,9 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
                 selection.reason.c_str(),
                 estimator_->imuCalibrationPairs());
   }
-  for (size_t selected_index = 0; selected_index < selection.samples.size(); ++selected_index) {
-    const auto& selected = selection.samples[selected_index];
+  for (const auto& selected : selection.samples) {
     const auto event_steady = event_received_;
     const auto step = estimator_->processSelectedImu(selected, event_steady);
-    StateEstimator::ImuStep shadow_step;
-    if (shadow_estimator_ && selected_index < shadow_selection.samples.size()) {
-      shadow_step = shadow_estimator_->processSelectedImu(shadow_selection.samples[selected_index],
-                                                          event_steady);
-      compareShadowSubmissions("IMU", step.submissions, shadow_step.submissions);
-      if (step.processed != shadow_step.processed ||
-          step.initialized_now != shadow_step.initialized_now) {
-        ++shadow_mismatch_count_;
-        if (shadow_first_mismatch_.empty()) {
-          shadow_first_mismatch_ = "IMU_STEP_MISMATCH";
-        }
-      }
-      compareShadowState(
-          "IMU", selected.stamp_ns, step.processed, step.processed ? "COMMITTED" : "NOT_COMMITTED");
-    }
     if (step.initialized_now) {
       logInitializationReport();
     }
@@ -769,17 +680,9 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     }
     if (!step.submissions.empty() && step.submissions.front().accepted) {
       const auto primary_retry = estimator_->retryDeferredAfterImu();
-      if (shadow_estimator_) {
-        const auto shadow_retry = shadow_estimator_->retryDeferredAfterImu();
-        compareShadowSubmissions("IMU_RETRY", {primary_retry}, {shadow_retry});
-      }
       consumeSubmission(primary_retry);
     }
     const auto primary_drain = estimator_->drainVelocity(selected.stamp_ns);
-    if (shadow_estimator_) {
-      const auto shadow_drain = shadow_estimator_->drainVelocity(selected.stamp_ns);
-      compareShadowSubmissions("VELOCITY_DRAIN", primary_drain.reports, shadow_drain.reports);
-    }
     publishVelocityReports(primary_drain);
     const auto motion = estimator_->rawMotion(selected.stamp_ns);
     if (motion.velocity_valid) {
@@ -788,40 +691,25 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
       output_->publishRawMotion(step.selected, nullptr, 0.0);
     }
     if (estimator_->initialized()) {
-      const auto current = estimator_->current();
+      // A committed observation can advance the posterior beyond this IMU.
+      // Keep its state time and held rate together. Only Seed requires exact alignment.
+      const auto snapshot = estimator_->outputSnapshot();
+      const auto& current = snapshot.estimate;
       constexpr int64_t period_ns = 10000000LL;
-      if (current.x.stamp_ns == selected.stamp_ns &&
+      if (snapshot.matchesImuHeader(selected.stamp_ns) &&
           (last_seed_output_ns_ == 0 ||
            current.x.stamp_ns / period_ns > last_seed_output_ns_ / period_ns)) {
         // Internal state is available to the NDT seed consumer independently of
         // the formal-publication gate.
-        output_->publishSeed(current, step.selected);
-        if (seed_trace_file_.is_open() && seed_trace_file_) {
-          const auto wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                   std::chrono::system_clock::now().time_since_epoch())
-                                   .count();
-          const Eigen::Quaterniond q(current.x.R);
-          seed_trace_file_ << std::setprecision(17) << ++seed_trace_sequence_ << ',' << wall_ns
-                           << ',' << now().nanoseconds() << ',' << current.x.stamp_ns << ','
-                           << step.selected.stamp_ns << ',' << current.x.p.x() << ','
-                           << current.x.p.y() << ',' << current.x.p.z() << ',' << q.x() << ','
-                           << q.y() << ',' << q.z() << ',' << q.w();
-          for (int i = 0; i < 15; ++i) {
-            for (int j = 0; j < 15; ++j) {
-              seed_trace_file_ << ',' << current.P(i, j);
-            }
-          }
-          seed_trace_file_ << '\n';
-        }
+        output_->publishSeed(current, snapshot.held);
         last_seed_output_ns_ = current.x.stamp_ns;
       }
       if (formal_100hz_ && (last_formal_output_ns_ == 0 ||
                             current.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
-        output_->publishEstimate(current, selected);
+        output_->publishEstimate(current, snapshot.held);
         last_formal_output_ns_ = current.x.stamp_ns;
       }
     }
-    publishScheduledCandidate(step.selected, selection.switched);
   }
   if (activation_requested_) {
     tryActivate();
@@ -897,18 +785,6 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
         Q.toRotationMatrix(),
         pose_stamp_ns,
         event_received_);
-    if (shadow_estimator_) {
-      const bool accepted = shadow_estimator_->acceptInitialPose(
-          Eigen::Vector3d(
-              m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
-          Q.toRotationMatrix(),
-          pose_stamp_ns,
-          event_received_);
-      compareShadowState("INITIAL_POSE",
-                         static_cast<uint64_t>(pose_stamp_ns),
-                         accepted,
-                         accepted ? "ACCEPT" : "REJECT");
-    }
     RCLCPP_INFO(get_logger(),
                 "INITIAL_POSE_ACCEPTED stamp_ns=%ld frame=%s position=[%.3f %.3f %.3f]",
                 static_cast<long>(pose_stamp_ns),
@@ -933,18 +809,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   }
   std::lock_guard<std::mutex> l(mutex_);
   const uint64_t input_id = estimator_->nextEventId();
-  const auto reserve_shadow_id = [&]() {
-    if (!shadow_estimator_) {
-      return;
-    }
-    const auto shadow_id = shadow_estimator_->nextEventId();
-    if (shadow_id != input_id) {
-      ++shadow_mismatch_count_;
-      if (shadow_first_mismatch_.empty()) {
-        shadow_first_mismatch_ = "LIDAR_EVENT_ID_RESERVATION";
-      }
-    }
-  };
   const auto rejected_diagnostic = [&](const std::string& rejection) {
     if (!lidar_observation_pub_) {
       return;
@@ -987,11 +851,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   };
   if (!estimator_->initialized()) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
-    if (shadow_estimator_) {
-      reserve_shadow_id();
-      shadow_estimator_->record(
-          "LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
-    }
     RCLCPP_DEBUG(get_logger(),
                  "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=INITIALIZATION reason=NOT_READY",
                  static_cast<unsigned long>(input_id),
@@ -1004,10 +863,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   std::string reason;
   if (!lidar_adapter_.convert(*m, z, reason)) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), reason);
-    if (shadow_estimator_) {
-      reserve_shadow_id();
-      shadow_estimator_->record("LIDAR", false, stampNs(m->header.stamp), reason);
-    }
     RCLCPP_DEBUG(get_logger(),
                  "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=ADAPTER accepted=0 reason=%s "
                  "frame=%s covariance=[%.6g %.6g %.6g %.6g %.6g %.6g]",
@@ -1044,17 +899,30 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 
+double EskfNode::plannerTrajectory(int64_t now_ns) const
+{
+  // The planner array has no Header. Fail closed on missing, stale or rewound ROS time.
+  return planner_received_ns_ > 0 && now_ns >= planner_received_ns_ &&
+                 now_ns - planner_received_ns_ <= 500000000LL
+             ? planner_traj_
+             : std::numeric_limits<double>::quiet_NaN();
+}
+
 /** @brief Convert raw VectorNav GNSS and enqueue only when mode and fix permit. */
 void EskfNode::onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr m)
 {
+  const auto now_ns = now().nanoseconds();
   auto z = gnss_adapter_.convert(*m);
+  z.time_std_s = gnss_time_std_s_;
+  if (z.stamp_ns <= gnss_delay_ns_) {
+    z.fix_valid = false;
+  } else {
+    z.stamp_ns -= gnss_delay_ns_;
+  }
   std::lock_guard<std::mutex> l(mutex_);
-  const auto rejection = estimator_->gnssRejection(z, planner_traj_, planner_s_);
+  const auto rejection = estimator_->gnssRejection(z, plannerTrajectory(now_ns), planner_s_);
   if (!rejection.empty()) {
     estimator_->record("GNSS", false, z.stamp_ns, rejection);
-    if (shadow_estimator_) {
-      shadow_estimator_->record("GNSS", false, z.stamp_ns, rejection);
-    }
     return;
   }
   addEvent({z.stamp_ns, estimator_->nextEventId(), z}, "GNSS");
@@ -1072,9 +940,6 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
   std::lock_guard<std::mutex> l(mutex_);
   if (m->header.frame_id != "kistler") {
     estimator_->record("KISTLER", false, stampNs(m->header.stamp), "FRAME_INVALID");
-    if (shadow_estimator_) {
-      shadow_estimator_->record("KISTLER", false, stampNs(m->header.stamp), "FRAME_INVALID");
-    }
     return;
   }
   const double wheel_speed = estimator_->wheelSpeedAt(stampNs(m->header.stamp));
@@ -1084,22 +949,11 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
   z.variance_y = kistler_axis_variance_m2s2_[1];
   if (!z.status_good) {
     estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
-    if (shadow_estimator_) {
-      shadow_estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
-    }
     return;
   }
   const auto primary = estimator_->processOptical(z);
-  if (shadow_estimator_) {
-    const auto shadow = shadow_estimator_->processOptical(z);
-    compareShadowSubmissions("KISTLER", primary.reports, shadow.reports);
-  }
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);
-  if (shadow_estimator_) {
-    const auto shadow_drain = shadow_estimator_->drainVelocity(z.stamp_ns);
-    compareShadowSubmissions("KISTLER_DRAIN", primary_drain.reports, shadow_drain.reports);
-  }
   publishVelocityReports(primary_drain);
 }
 
@@ -1115,9 +969,6 @@ void EskfNode::onGlobalInitFinalPose(const geometry_msgs::msg::PoseStamped::Shar
   }
   std::lock_guard<std::mutex> lock(mutex_);
   estimator_->observeGlobalInitScan(scan_stamp_ns);
-  if (shadow_estimator_) {
-    shadow_estimator_->observeGlobalInitScan(scan_stamp_ns);
-  }
 }
 
 /** @brief Convert EAV26 raw wheel rates and use them only as longitudinal fallback. */
@@ -1133,22 +984,11 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
   auto z = velocity_adapter_.wheel(*m, steering_rad_);
   if (!z.valid) {
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
-    if (shadow_estimator_) {
-      shadow_estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
-    }
     return;
   }
   const auto primary = estimator_->processWheel(z, true);
-  if (shadow_estimator_) {
-    const auto shadow = shadow_estimator_->processWheel(z, true);
-    compareShadowSubmissions("WHEEL", primary.reports, shadow.reports);
-  }
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);
-  if (shadow_estimator_) {
-    const auto shadow_drain = shadow_estimator_->drainVelocity(z.stamp_ns);
-    compareShadowSubmissions("WHEEL_DRAIN", primary_drain.reports, shadow_drain.reports);
-  }
   publishVelocityReports(primary_drain);
 }
 
@@ -1168,19 +1008,9 @@ void EskfNode::onLegacyWheelTwist(
   const auto callback_steady = event_received_;
   const auto reports = estimator_->processLegacyWheel(
       measurement, message->header.frame_id == "base_link", callback_steady);
-  StateEstimator::VelocityReports shadow_reports;
-  if (shadow_estimator_) {
-    shadow_reports = shadow_estimator_->processLegacyWheel(
-        measurement, message->header.frame_id == "base_link", callback_steady);
-    compareShadowSubmissions("LEGACY_WHEEL", reports.reports, shadow_reports.reports);
-  }
   publishVelocityReports(reports);
   if (reports.should_drain) {
     const auto primary_drain = estimator_->drainVelocity(measurement.stamp_ns);
-    if (shadow_estimator_) {
-      const auto shadow_drain = shadow_estimator_->drainVelocity(measurement.stamp_ns);
-      compareShadowSubmissions("LEGACY_WHEEL_DRAIN", primary_drain.reports, shadow_drain.reports);
-    }
     publishVelocityReports(primary_drain);
   }
 }
@@ -1195,10 +1025,6 @@ void EskfNode::onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::S
   const auto callback_steady = event_received_;
   estimator_->observeLegacyWheelRaw(
       message->timestamp.nanoseconds, message->wss_speed_fl_rad_s, callback_steady);
-  if (shadow_estimator_) {
-    shadow_estimator_->observeLegacyWheelRaw(
-        message->timestamp.nanoseconds, message->wss_speed_fl_rad_s, callback_steady);
-  }
 }
 
 } // namespace eskf_localizer

@@ -39,7 +39,7 @@ public:
   /** @param kistler_x_fused A Kistler vx was actually fused within the window,
    *         not merely that the adapter marked its status healthy. */
   VelocitySelection
-  ingestWheel(const WheelVelocityMeasurement& sample, bool kistler_x_fused, bool native_wheel);
+  ingestWheel(const WheelVelocityMeasurement& sample, bool kistler_x_fused);
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
   int64_t lastKistlerStamp() const

@@ -1,0 +1,5 @@
+geometry_msgs/PoseWithCovarianceStamped pose
+bool stationary_confirmed
+---
+bool success
+string reason

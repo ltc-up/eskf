@@ -147,6 +147,24 @@ public:
   /** @brief Return the IMU sample committed with the newest retained snapshot. */
   ImuSample currentImu() const;
 
+  /** The posterior and its zero-order-held IMU can have different Header times. */
+  struct OutputSnapshot
+  {
+    Estimate estimate;
+    ImuSample held;
+
+    bool matchesImuHeader(int64_t stamp_ns) const
+    {
+      return stamp_ns > 0 && estimate.x.stamp_ns == stamp_ns && held.stamp_ns == stamp_ns;
+    }
+  };
+
+  OutputSnapshot outputSnapshot() const
+  {
+    const auto& latest = snapshots_.empty() ? base_ : snapshots_.back();
+    return {latest.estimate, latest.held};
+  }
+
   /** Final decision for an event still inside the rollback horizon. */
   std::optional<ReplayDecision> finalDecision(uint64_t event_id) const;
 

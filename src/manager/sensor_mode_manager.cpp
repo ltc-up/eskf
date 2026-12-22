@@ -41,8 +41,8 @@ bool SensorModeManager::gnssEnabled(double traj, double s, bool fix_healthy) con
   }
 
   const auto& region = *gnss_auto_region_;
-  return !(traj == region.trajectory_id &&
-           (s < region.minimum_station_m || s > region.maximum_station_m));
+  return traj == region.trajectory_id && s >= region.minimum_station_m &&
+         s <= region.maximum_station_m;
 }
 
 void SensorModeManager::configureGnssAutoRegion(std::optional<GnssAutoRegion> region)

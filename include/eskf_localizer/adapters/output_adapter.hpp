@@ -8,7 +8,6 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <atomic>
-#include <array>
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
@@ -30,14 +29,6 @@ public:
 
   /** @brief Publish map/base_link Odometry at the estimate Header time. */
   void publishEstimate(const Estimate& e, const ImuSample& imu);
-  /** Candidate stream is isolated from production Odometry and NDT Seed. */
-  void publishCandidate(const Estimate& e, const ImuSample& imu, bool covariance_available);
-  /** Publish one isolated I7 comparison stream; stream ordering is fixed in the node. */
-  void publishComparisonCandidate(size_t stream,
-                                  const Estimate& e,
-                                  const ImuSample& imu,
-                                  bool covariance_available);
-
   /** @brief Gate formal localization and compatibility output independently of filtering. */
   void setPublishingEnabled(bool enabled)
   {
@@ -65,8 +56,6 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr filtered_twist_cov_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr candidate_;
-  std::array<rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr, 11> comparison_candidates_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
@@ -76,8 +65,6 @@ private:
   std::atomic_bool publishing_enabled_{false};
   void publishOdometry(const Estimate& e,
                        const ImuSample& imu,
-                       bool candidate,
-                       bool covariance_available,
                        const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {});
 };
 } // namespace eskf_localizer

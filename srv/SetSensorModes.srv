@@ -1,0 +1,6 @@
+bool use_lidar_pose
+uint8 use_gnss
+---
+bool success
+string message
+string current_state

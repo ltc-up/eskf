@@ -45,7 +45,12 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   const auto& event = completed.event;
   const auto& source = completed.source;
   const auto& result = completed.result;
-  recordResearchEvent(completed);
+  if (source == "GNSS") {
+    RCLCPP_INFO(get_logger(),
+                "GNSS target_ns=%ld fused=%d reason=%s nis=%.6f limit=%.6f",
+                event.stamp_ns, completed.fused, result.reason.c_str(),
+                result.update.nis, result.update.nis_limit);
+  }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
     if (lidar_observation_pub_) {

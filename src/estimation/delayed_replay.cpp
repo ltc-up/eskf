@@ -179,7 +179,7 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "GNSS_UNAVAILABLE";
       return true;
     }
-    o = gnss_.linearize(s.estimate.x, *p);
+    o = gnss_.linearize(s.estimate.x, *p, s.held.omega);
   } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
     if (!optical_.valid(*p)) {
       reason = "KISTLER_INVALID";
@@ -459,6 +459,13 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     if (i == index) {
       inserted_reason = reason;
       inserted_update = std::move(step_update);
+      // A rejected optional fix must not split an IMU interval or advance the frontier.
+      if (std::holds_alternative<GnssMeasurement>(e.data) && !inserted_update.accepted) {
+        events_.erase(events_.begin() + index);
+        snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+        decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
+        return {false, reason, 0, std::move(inserted_update)};
+      }
     }
     decisions_.push_back(
         decision_of(events_[i], reason, i == index ? inserted_update : step_update));

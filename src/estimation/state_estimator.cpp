@@ -1,4 +1,4 @@
-#include "../kalman_filter/nominal_validity.hpp"
+#include "eskf_localizer/kalman_filter/nominal_validity.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
 
 #include <algorithm>
@@ -429,7 +429,7 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
       fusion_.have_velocity && !fusion_.velocity_from_wheel && fusion_.velocity_stamp_ns > 0 &&
       std::abs(sample.stamp_ns - fusion_.velocity_stamp_ns) <= VelocityInputManager::kWindowNs;
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestWheel(sample, kistler_x_fused, native_wheel);
+  const auto selected = velocity_input_.ingestWheel(sample, kistler_x_fused);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
   if (reports.wheel_suppressed_by_kistler) {
     if (native_wheel) {
@@ -670,6 +670,18 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
                                 ? (rev.reason == "IN_ORDER" || rev.reason == "REPROPAGATED")
                                 : rev.measurement_accepted;
     health_.revise(it->source, it->health_accepted, health_now, rev.stamp_ns, rev.reason);
+    // Activation reads the per-axis records created in complete(). Revise only
+    // the axes carried by this event, before replacing its previous decision.
+    if (it->source == "KISTLER") {
+      if (it->use_x) {
+        health_.revise("KISTLER_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+      }
+      if (it->use_y) {
+        health_.revise("KISTLER_VY", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+      }
+    } else if (it->source == "WHEEL") {
+      health_.revise("WHEEL_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+    }
     it->health_accepted = health_now;
     it->fused = rev.measurement_accepted;
     if (it->source == "LIDAR") {
@@ -727,6 +739,7 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
       fusion_.have_velocity = true;
     } else {
       fusion_.have_velocity = false;
+      fusion_.velocity_stamp_ns = 0;
     }
   }
   if (lateral_touched) {
@@ -738,6 +751,7 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
       fusion_.have_lateral = true;
     } else {
       fusion_.have_lateral = false;
+      fusion_.lateral_stamp_ns = 0;
     }
   }
   if (lidar_touched) {

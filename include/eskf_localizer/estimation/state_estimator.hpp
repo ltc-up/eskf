@@ -76,6 +76,11 @@ public:
     return replay_.currentImu();
   }
 
+  DelayedReplay::OutputSnapshot outputSnapshot() const
+  {
+    return replay_.outputSnapshot();
+  }
+
   bool at(int64_t stamp_ns, Estimate& out) const
   {
     return replay_.at(stamp_ns, out);
