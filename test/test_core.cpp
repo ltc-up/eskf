@@ -982,6 +982,32 @@ TEST(OutputPredictor, DelayedCorrectionUsesFinalAlignedPosteriorOnSO3)
   EXPECT_EQ(delayed_imu.stamp_ns, initial.x.stamp_ns);
 }
 
+TEST(OutputPredictor, GridResumesAfterAlignedStartAndInternalReset)
+{
+  constexpr int64_t start = 1000000000LL;
+  constexpr int64_t period = 10000000LL;
+  Estimate posterior;
+  ImuSample imu;
+  imu.force.z() = 9.80665;
+  OutputPredictor predictor(ImuNoise{});
+  posterior.x.stamp_ns = imu.stamp_ns = start;
+  predictor.reset(posterior, imu);
+  EXPECT_EQ(predictor.reachableSlot(start, period, false), start);
+  const auto next = predictor.reachableSlot(start, period, true);
+  ASSERT_EQ(next, start + period);
+  posterior.x.stamp_ns = imu.stamp_ns = next;
+  ASSERT_TRUE(predictor.advance(imu, posterior));
+  Estimate output;
+  ImuSample held;
+  EXPECT_TRUE(predictor.correctedAt(next, posterior, output, held));
+
+  posterior.x.stamp_ns = imu.stamp_ns = start + 8 * period + 1;
+  ASSERT_TRUE(predictor.advance(imu, posterior));
+  EXPECT_EQ(predictor.reachableSlot(next, period, false), start + 9 * period);
+  EXPECT_EQ(predictor.reachableSlot(next, period, true), start + 9 * period);
+  EXPECT_EQ(predictor.reachableSlot(start + 10 * period, period, true), start + 10 * period);
+}
+
 TEST(OutputPredictor, ResetStartsFreshPoseEpoch)
 {
   Estimate first;

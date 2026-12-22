@@ -43,8 +43,9 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
     if (source_switched || input_epoch_reset || pose_epoch_reset || !output_predictor_->ready()) {
       output_predictor_->reset(posterior, imu);
       next_output_ns_ = 0;
-    } else {
-      output_predictor_->advance(imu, posterior);
+    } else if (!output_predictor_->advance(imu, posterior)) {
+      output_predictor_->reset(Estimate{}, ImuSample{});
+      next_output_ns_ = 0;
     }
     if (!output_predictor_->ready()) {
       return;
@@ -79,12 +80,12 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
       comparison_next_ns_.fill(0);
     } else {
       for (auto& predictor : comparison_predictors_) {
-        if (predictor) {
-          predictor->advance(imu, posterior);
+        if (predictor && !predictor->advance(imu, posterior)) {
+          predictor->reset(Estimate{}, ImuSample{});
         }
       }
-      if (joint_comparison_predictor_) {
-        joint_comparison_predictor_->advance(imu, posterior);
+      if (joint_comparison_predictor_ && !joint_comparison_predictor_->advance(imu, posterior)) {
+        joint_comparison_predictor_->reset(Estimate{}, ImuSample{});
       }
     }
     if (trackingState(imu.stamp_ns) == TrackingState::LOST) {
@@ -115,6 +116,9 @@ void EskfNode::publishScheduledCandidate(const ImuSample& imu, bool source_switc
   // One old slot may have become unreachable after a source gap or replay reset.
   if (imu.stamp_ns - next_output_ns_ > 50000000LL) {
     next_output_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  }
+  if (output_predictor_) {
+    next_output_ns_ = output_predictor_->reachableSlot(next_output_ns_, period_ns, false);
   }
   // Hold one output period so events with the same Header can reach the
   // compute queue before this slot is published. Late replay never republishes.
@@ -179,6 +183,14 @@ void EskfNode::publishComparisonCandidates(const ImuSample& imu, bool reset_epoc
     const bool delayed = (stream % 2) == 1;
     const int64_t delay_ns = delayed ? delayed_ns : 0;
     auto& next = comparison_next_ns_[stream];
+    if (is_c) {
+      const auto& predictor = stream == 10 ? joint_comparison_predictor_
+                                           : comparison_predictors_[(stream - 2) / 2];
+      if (!predictor || !predictor->ready()) {
+        return;
+      }
+      next = predictor->reachableSlot(next, period_ns, delayed);
+    }
     while (next <= imu.stamp_ns - delay_ns) {
       Estimate candidate;
       ImuSample held;

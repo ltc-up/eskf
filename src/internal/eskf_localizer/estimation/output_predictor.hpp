@@ -41,6 +41,20 @@ public:
                    Estimate& output,
                    ImuSample& held);
 
+  /** Skip expired grid slots. Delayed feedback requires a strictly earlier snapshot. */
+  int64_t reachableSlot(int64_t next, int64_t period_ns, bool delayed) const
+  {
+    if (history_.empty() || period_ns <= 0) {
+      return next;
+    }
+    const int64_t oldest = history_.front().estimate.x.stamp_ns;
+    if (next > oldest || (next == oldest && !delayed)) {
+      return next;
+    }
+    const int64_t gap = oldest - next;
+    return oldest - gap % period_ns + ((delayed || gap % period_ns != 0) ? period_ns : 0);
+  }
+
   bool ready() const
   {
     return !history_.empty();
