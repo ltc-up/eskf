@@ -18,6 +18,19 @@ ament_auto_find_build_dependencies(REQUIRED
   diagnostic_msgs tf2 tf2_ros tf2_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs builtin_interfaces
 )
 
+# Jazzy rosidl_adapter splits non-ASCII build paths in file(STRINGS).
+# Keep its service generation, but read the generated path list as UTF-8.
+if(CMAKE_CURRENT_BINARY_DIR MATCHES "[^ -~]")
+  find_package(rosidl_adapter REQUIRED)
+  function(rosidl_adapt_interfaces output arguments)
+    _rosidl_adapt_interfaces(tuples "${arguments}" ${ARGN})
+    cmake_parse_arguments(adapter "" "TARGET" "" ${ARGN})
+    file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/rosidl_adapter/${adapter_TARGET}.idls"
+         tuples ENCODING UTF-8)
+    set(${output} ${tuples} PARENT_SCOPE)
+  endfunction()
+endif()
+
 # Only the ROS interfaces, executable and deployment files are installed.
 rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.srv" "srv/GetHistoricalPose.srv"
   "srv/Relocalize.srv"
