@@ -114,6 +114,7 @@ public:
     bool activation_requested = false;
     std::string activation_wait_reason;
     bool kistler_enabled = true;
+    bool radar_enabled = false;
     bool wheel_enabled = true;
     bool legacy_wheel_input = false;
     bool gnss_enabled = false;

@@ -311,7 +311,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
   const auto result = replay_.ingest(event, source == "LIDAR" ? &header_update : nullptr);
   report.max_replay_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-  if (source != "IMU" &&
+  if (source != "IMU" && source != "RADAR" &&
       (result.reason == "DEFERRED_IMU_GAP" || result.reason == "FORWARD_HORIZON")) {
     const bool duplicate = std::any_of(
         pending_observations_.begin(), pending_observations_.end(), [&](const auto& pending) {
@@ -1156,6 +1156,7 @@ StateEstimator::status(int64_t now_ns,
   input.activation_requested = activation_requested;
   input.activation_wait_reason = activation_wait_reason;
   input.kistler_enabled = modes.use_kistler;
+  input.radar_enabled = radar_enabled_;
   input.wheel_enabled = modes.use_wheel_fallback;
   input.legacy_wheel_input = legacy_wheel_input;
   input.gnss_enabled = gnss_enabled;

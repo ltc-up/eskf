@@ -34,6 +34,8 @@ void EskfNode::declareParameters()
   declare_startup("topics.kistler_status", std::string("/sensor/kistler/status"));
   declare_startup("kistler.axis_variance_m2s2", std::vector<double>{0.26, 0.26});
   declare_startup("kistler.reliability_first_low_speed", false);
+  declare_startup("radar.enabled", false);
+  declare_startup("radar.lateral_stddev_mps", .1);
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
@@ -185,6 +187,14 @@ void EskfNode::configureCore()
                                                 antenna.translation() - imu.translation(),
                                                 optical.translation() - imu.translation(),
                                                 optical.rotation());
+  radar_enabled_=get_parameter("radar.enabled").as_bool();
+  radar_lateral_stddev_=get_parameter("radar.lateral_stddev_mps").as_double();
+  if(!std::isfinite(radar_lateral_stddev_)||radar_lateral_stddev_<.05||
+      radar_lateral_stddev_>1.) throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
+  if(radar_enabled_ && get_parameter("nhc.enabled").as_bool())
+    throw std::invalid_argument("Radar and NHC lateral observations must not overlap");
+  estimator_->configureRadar(radar_enabled_);
+  if(radar_enabled_) radar_adapter_=std::make_unique<RadarAdapter>();
   if (get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");

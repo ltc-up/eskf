@@ -18,6 +18,7 @@
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
+#include "eskf_localizer/measurements/radar_velocity.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -25,7 +26,8 @@ using EventData = std::variant<ImuSample,
                                LidarPoseMeasurement,
                                GnssMeasurement,
                                OpticalVelocityMeasurement,
-                               WheelVelocityMeasurement>;
+                               WheelVelocityMeasurement,
+                               RadarLateralMeasurement>;
 
 struct SensorEvent
 {
@@ -237,6 +239,7 @@ private:
     ImuSample held;
     LidarObservationManager::State lidar_state;
     LowSpeedGate rear{};
+    int64_t radar_last_kistler_y_ns = 0;
   };
 
   bool step(Snapshot& s,

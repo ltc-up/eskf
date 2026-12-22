@@ -94,6 +94,7 @@ public:
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
 
+  void configureRadar(bool enabled) { radar_enabled_=enabled; }
   bool initialized() const
   {
     return replay_.current().x.stamp_ns > 0;
@@ -393,6 +394,7 @@ private:
   std::deque<PendingObservation> pending_observations_;
 
   /** @brief Recent committed decisions, retained for late-replay revision repair. */
+  bool radar_enabled_ = false;
   struct DecisionRecord
   {
     uint64_t id = 0;

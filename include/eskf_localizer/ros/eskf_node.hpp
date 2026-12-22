@@ -40,6 +40,7 @@
 #include "eskf_localizer/adapters/lidar_pose_adapter.hpp"
 #include "eskf_localizer/adapters/output_adapter.hpp"
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
+#include "eskf_localizer/adapters/radar_adapter.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
 #include "eskf_localizer/ros/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
@@ -200,6 +201,16 @@ private:
   GnssAdapter gnss_adapter_;
   LidarPoseAdapter lidar_adapter_;
   VelocityAdapter velocity_adapter_;
+  bool radar_enabled_ = false;
+  double radar_lateral_stddev_ = .1;
+  int64_t last_healthy_kistler_y_ns_ = 0;
+  std::unique_ptr<RadarAdapter> radar_adapter_;
+  std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;
+  void onRadar(size_t index,const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud);
+  struct RadarWheelEvidence {int64_t stamp_ns;double median_mps;double max_mps;};
+  std::deque<RadarWheelEvidence> radar_wheel_history_;
+  void observeRadarWheel(int64_t t,std::array<double,4> rates);
   std::unique_ptr<OutputAdapter> output_;
 
   // Sensor subscriptions. Bosch retains depth 200; VectorNav retains its native-rate queue.

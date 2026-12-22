@@ -1,5 +1,7 @@
 /**:
   ros__parameters:
+    radar.enabled: false # Experimental lateral-only source; disabled by default.
+    radar.lateral_stddev_mps: 0.1
     use_lidar_pose: true  # 融合已通过检查的在线 NDT 位姿。
     use_gnss: 0  # GNSS 位置融合：0=关闭，1=开启，2=AUTO。与 Global Init 是否用 GPS 初值无关。
     gnss:

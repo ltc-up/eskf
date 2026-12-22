@@ -19,6 +19,7 @@
   <depend>diagnostic_msgs</depend>
   <depend>tf2</depend>
   <depend>tf2_ros</depend>
+  <depend>tf2_msgs</depend>
   <depend>vectornav_msgs</depend>
   <depend>eav25_bsu_msgs</depend>
   <depend>eav26_bsu_msgs</depend>

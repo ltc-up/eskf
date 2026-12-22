@@ -90,7 +90,8 @@ void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
 /** @brief Ensure IMU samples precede measurements when Header times are equal. */
 int DelayedReplay::priority(const EventData& d) const
 {
-  return std::holds_alternative<ImuSample>(d) ? 0 : 1;
+  return std::holds_alternative<ImuSample>(d) ? 0 :
+      std::holds_alternative<RadarLateralMeasurement>(d) ? 2 : 1;
 }
 
 /**
@@ -204,6 +205,19 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
+  } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+    if (p->stamp_ns != e.stamp_ns || !std::isfinite(p->vy_mps) || std::abs(p->vy_mps) > .5 ||
+        !std::isfinite(p->variance_m2s2) || p->variance_m2s2 < .0025 ||
+        e.stamp_ns - s.held.stamp_ns > 30000000LL) {
+      reason = "RADAR_INVALID"; return true;
+    }
+    if (s.radar_last_kistler_y_ns > 0 && e.stamp_ns-s.radar_last_kistler_y_ns<=100000000LL) {
+      reason = "RADAR_KISTLER_PRIORITY";return true;
+    }
+    const auto v_base=(s.estimate.x.R.transpose()*s.estimate.x.v-
+        (s.held.omega-s.estimate.x.bg).cross(imu_offset_)).eval();
+    if(v_base.head<2>().norm()>1.) {reason="RADAR_MOTION_GATE";return true;}
+    o=radarLateralObservation(s.estimate.x,s.held.omega,imu_offset_,*p);
   }
   if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
     reason = "INVALID_VIRTUAL_R_SCALE";
@@ -327,6 +341,10 @@ bool DelayedReplay::step(Snapshot& s,
   const Estimate update_before = s.estimate;
   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
+  if (r.accepted) {
+    const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
+    if (k && k->use_y) s.radar_last_kistler_y_ns=e.stamp_ns;
+  }
   if (update_trace) {
     update_trace->available = true;
     update_trace->before = update_before;
@@ -480,7 +498,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
       inserted_reason = reason;
       inserted_update = std::move(step_update);
       // A rejected optional fix must not split an IMU interval or advance the frontier.
-      if (std::holds_alternative<GnssMeasurement>(e.data) && !inserted_update.accepted) {
+      if ((std::holds_alternative<GnssMeasurement>(e.data) ||
+           std::holds_alternative<RadarLateralMeasurement>(e.data)) && !inserted_update.accepted) {
         events_.erase(events_.begin() + index);
         snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
         decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());

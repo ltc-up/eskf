@@ -122,3 +122,16 @@ colcon test-result --verbose
 - [算法与内部设计](media/design.md)
 
 当前版本用于工程集成与影子运行，实车正式接管须通过整车定位验收。
+
+### Experimental low-speed Radar lateral velocity (default OFF)
+
+`radar.enabled=false` preserves all original behavior. Enable only for isolated
+validation; no production acceptance is claimed. Four unique PointCloud2 frames
+are synchronized within 5 ms, transformed using /tf_static only, and fit robustly
+from the signed Doppler of static-scene returns. Radar vx is solely a motion
+guard; **only base_link vy is fused** at the group latest physical Header. The
+existing Wheel and Kistler longitudinal arbitration is unchanged. Valid Kistler
+lateral updates retain priority (also on delayed replay); missing, stale,
+ambiguous or poorly conditioned radar observations produce no extra update. The
+fixed provisional lateral sigma is 0.1 m/s. High-speed radar fusion is not
+implemented and simultaneous NHC is forbidden.

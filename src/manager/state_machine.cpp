@@ -310,7 +310,9 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.lidar_fresh = input.lidar_enabled && accepted_fresh("LIDAR", 3000000000LL);
   const bool position_fresh =
       out.lidar_fresh || (input.gnss_enabled && accepted_fresh("GNSS", 3000000000LL));
-  out.vy_fresh = input.kistler_enabled && accepted_fresh("KISTLER_VY", 100000000LL);
+  const bool kistler_y_fresh = input.kistler_enabled && accepted_fresh("KISTLER_VY", 100000000LL);
+  const bool radar_y_fresh = input.radar_enabled && accepted_fresh("RADAR", 250000000LL);
+  out.vy_fresh = kistler_y_fresh || radar_y_fresh;
   const auto vx_age = input.tracking.now_ns - input.fused_vx_ns;
   const bool vx_fresh = input.fused_vx_ns > 0 && vx_age >= -25000000LL && vx_age <= 100000000LL;
   const bool vx_enabled = input.fused_vx_from_wheel ? input.wheel_enabled : input.kistler_enabled;
@@ -320,10 +322,10 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
           ? (input.fused_vx_from_wheel ? "Wheel" : "Kistler")
           : "none";
   const auto vy_age = input.tracking.now_ns - input.fused_vy_ns;
-  out.vy_source = input.kistler_enabled && out.vy_fresh && input.fused_vy_ns > 0 &&
+  out.vy_source = kistler_y_fresh && input.fused_vy_ns > 0 &&
                           vy_age >= -25000000LL && vy_age <= 100000000LL
                       ? "Kistler"
-                      : "none";
+                      : radar_y_fresh ? "Radar" : "none";
   out.sensor_message = input.simulation_clock_paused                 ? "SIM_CLOCK_PAUSED"
                        : !out.imu_fresh                              ? "IMU_UNAVAILABLE"
                        : !input.lidar_enabled && !input.gnss_enabled ? "POSITION_DISABLED"
@@ -336,7 +338,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     if (name.rfind("IMU_", 0) == 0) {
       return 0.10;
     }
-    if (name == "LIDAR") {
+    if (name == "LIDAR" || name == "RADAR") {
       return 0.25;
     }
     if (name == "GNSS") {
@@ -429,6 +431,8 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
                    input.legacy_wheel_input ? "LEGACY_WHEEL_TWIST" : "WHEEL");
   out.source_status["LIDAR"] = source_state(
       "LIDAR", input.lidar_enabled, accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
+  if(input.radar_enabled) out.source_status["RADAR"] = source_state(
+      "RADAR",true,out.vy_source=="Radar",true,250000000LL);
   out.source_status["GNSS"] = source_state(
       "GNSS", input.gnss_enabled, accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
   for (const auto& item : sources_) {
@@ -499,7 +503,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
       if (name.rfind("IMU_", 0) == 0) {
         return 0.10;
       }
-      if (name == "LIDAR") {
+      if (name == "LIDAR" || name == "RADAR") {
         return 0.25;
       }
       if (name == "GNSS") {

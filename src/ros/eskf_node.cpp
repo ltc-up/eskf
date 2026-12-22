@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -151,6 +152,23 @@ void EskfNode::createSubscriptions()
             false,
             "KISTLER_STATUS");
       });
+  if (radar_enabled_) {
+    estimator_->expectSource("RADAR");
+    radar_tf_sub_=create_subscription<tf2_msgs::msg::TFMessage>(
+        "/tf_static",rclcpp::QoS(100).transient_local().reliable(),
+        [this](tf2_msgs::msg::TFMessage::ConstSharedPtr x){
+          const auto epoch=input_epoch_.load(std::memory_order_acquire);
+          enqueueInput(epoch,[this,x]{std::lock_guard<std::mutex> lock(mutex_);radar_adapter_->staticTransforms(*x);},false,nullptr);
+        });
+    for(size_t i=0;i<RadarAdapter::frames.size();++i){
+      radar_subs_[i]=create_subscription<sensor_msgs::msg::PointCloud2>(
+          std::string("/sensor/")+RadarAdapter::frames[i]+"/points",rclcpp::SensorDataQoS().keep_last(10),
+          [this,i](sensor_msgs::msg::PointCloud2::ConstSharedPtr x){
+            const auto epoch=input_epoch_.load(std::memory_order_acquire);
+            enqueueInput(epoch,[this,i,x]{onRadar(i,x);},false,"RADAR");
+          });
+    }
+  }
   wheel_sub_ = create_subscription<eav26_bsu_msgs::msg::WheelSpeed>(
       get_parameter("topics.wheel").as_string(),
       10,
@@ -440,6 +458,9 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   }
   const auto snapshot = estimator_->outputSnapshot();
   velocity_adapter_ = {};
+  if(radar_adapter_) radar_adapter_->resetFrames();
+  radar_wheel_history_.clear();
+  last_healthy_kistler_y_ns_=0;
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -608,6 +629,9 @@ void EskfNode::processQueuedInputs()
         imu_queue_.clear();
       }
       velocity_adapter_ = {};
+  if(radar_adapter_) radar_adapter_->resetFrames();
+  radar_wheel_history_.clear();
+  last_healthy_kistler_y_ns_=0;
       RCLCPP_ERROR(get_logger(), "CLOCK_REWIND: reinitialize cold node or restart running node");
       active_ = activation_requested_ = false;
       output_->setPublishingEnabled(false);
@@ -951,6 +975,7 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
     estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
     return;
   }
+  if(radar_enabled_) last_healthy_kistler_y_ns_=std::max(last_healthy_kistler_y_ns_,z.stamp_ns);
   const auto primary = estimator_->processOptical(z);
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);
@@ -982,6 +1007,7 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
   }
   std::lock_guard<std::mutex> l(mutex_);
   auto z = velocity_adapter_.wheel(*m, steering_rad_);
+  if(radar_enabled_) observeRadarWheel(z.stamp_ns,{m->fl_rad_s,m->fr_rad_s,m->rl_rad_s,m->rr_rad_s});
   if (!z.valid) {
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
@@ -1015,6 +1041,67 @@ void EskfNode::onLegacyWheelTwist(
   }
 }
 
+void EskfNode::observeRadarWheel(int64_t t,std::array<double,4> rates)
+{
+  if(t<=0 || (!radar_wheel_history_.empty() && t<=radar_wheel_history_.back().stamp_ns))return;
+  bool valid=std::all_of(rates.begin(),rates.end(),[](double x){return std::isfinite(x)&&std::abs(x)<=409.5;});
+  double median=std::numeric_limits<double>::quiet_NaN(),maximum=median;
+  if(valid) {
+    std::sort(rates.begin(),rates.end());
+    median=.30672*(rates[1]+rates[2])*.5;
+    maximum=.30672*std::max(std::abs(rates.front()),std::abs(rates.back()));
+  }
+  radar_wheel_history_.push_back({t,median,maximum});
+  while(!radar_wheel_history_.empty()&&radar_wheel_history_.front().stamp_ns<t-500000000LL)
+    radar_wheel_history_.pop_front();
+}
+
+/** Accept only a complete, unique, low-speed synchronized radar velocity observation.
+ * Header is the latest of the four physical headers, never arrival time. */
+void EskfNode::onRadar(size_t index,const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(!radar_enabled_||!estimator_->initialized())return;
+  std::string reason;
+  auto b=radar_adapter_->ingest(index,cloud,reason);
+  if(!b){
+    if(reason!="SYNC_WAIT") estimator_->record("RADAR",false,stampNs(cloud->header.stamp),reason);
+    return;
+  }
+  const auto t=b->stamp_ns;
+  const auto current=estimator_->current();
+  const auto reject=[&](const char* why){estimator_->record("RADAR",false,t,why);};
+  const auto ros_age=now().nanoseconds()-t;
+  if(ros_age<0||ros_age>250000000LL||current.x.stamp_ns-t>200000000LL||t>current.x.stamp_ns){
+    reject("RADAR_HEADER_STALE_OR_FUTURE");return;
+  }
+  Estimate prior,older; ImuSample held;
+  constexpr int64_t dt_ns=200000000LL;
+  if(!estimator_->outputAt(t,prior,&held)||!estimator_->at(t-dt_ns,older)||
+       held.stamp_ns>t||t-held.stamp_ns>30000000LL){
+    reject("RADAR_NO_CAUSAL_PRIOR");return;
+  }
+  auto w=std::find_if(radar_wheel_history_.rbegin(),radar_wheel_history_.rend(),
+                     [t](const auto& z){return z.stamp_ns<=t;});
+  if(w==radar_wheel_history_.rend()||t-w->stamp_ns>80000000LL||
+       !std::isfinite(w->max_mps)||w->max_mps>.8){
+    reject("RADAR_RAW_WHEEL_GUARD");return;
+  }
+  const auto omega=(held.omega-prior.x.bg).eval();
+  const auto v=(prior.x.R.transpose()*prior.x.v-omega.cross(imu_in_base_)).eval();
+  const auto p=(prior.x.p-prior.x.R*imu_in_base_).eval();
+  const auto q=(older.x.p-older.x.R*imu_in_base_).eval();
+  const bool kistler=estimator_->modes().use_kistler && last_healthy_kistler_y_ns_>0 &&
+                     last_healthy_kistler_y_ns_>=t-100000000LL;
+  if(!RadarAdapter::eligible(w->median_mps,v,(p-q).head<2>().norm(),dt_ns*1e-9,kistler)){
+    reject(kistler?"RADAR_KISTLER_PRIORITY":"RADAR_LOW_SPEED_GUARD");return;
+  }
+  auto fit=RadarAdapter::estimate(b->points,omega,w->median_mps,reason);
+  if(!fit){estimator_->record("RADAR",false,t,reason);return;}
+  RadarLateralMeasurement z{fit->velocity.y(),radar_lateral_stddev_*radar_lateral_stddev_,t};
+  addEvent({t,estimator_->nextEventId(),z},"RADAR");
+}
+
 /** Track EAV25 raw packet identity; conversion remains in the legacy node. */
 void EskfNode::onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::SharedPtr message)
 {
@@ -1025,6 +1112,9 @@ void EskfNode::onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::S
   const auto callback_steady = event_received_;
   estimator_->observeLegacyWheelRaw(
       message->timestamp.nanoseconds, message->wss_speed_fl_rad_s, callback_steady);
+  if(radar_enabled_) observeRadarWheel(message->timestamp.nanoseconds,
+      {message->wss_speed_fl_rad_s,message->wss_speed_fr_rad_s,
+       message->wss_speed_rl_rad_s,message->wss_speed_rr_rad_s});
 }
 
 } // namespace eskf_localizer

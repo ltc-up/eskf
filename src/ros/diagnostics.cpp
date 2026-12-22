@@ -149,6 +149,7 @@ void Diagnostics::publish(const DiagnosticsInput& input)
         : h.vx_source == "Kistler" ? "kistler"
                                    : "none");
   value(sensor, "vy_valid", h.vy_fresh ? "true" : "false");
+  if(h.receives.count("RADAR")) value(sensor,"vy_source",h.vy_source=="Radar"?"radar":h.vy_source=="Kistler"?"kistler":"none");
   value(sensor, "imu_valid", h.imu_fresh ? "true" : "false");
   value(sensor, "lidar_position_valid", h.lidar_fresh ? "true" : "false");
   value(sensor,

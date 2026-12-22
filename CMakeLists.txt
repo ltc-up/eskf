@@ -15,7 +15,7 @@ find_package(Eigen3 REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 ament_auto_find_build_dependencies(REQUIRED
   rclcpp rcl_interfaces std_srvs std_msgs sensor_msgs geometry_msgs nav_msgs
-  diagnostic_msgs tf2 tf2_ros vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs builtin_interfaces
+  diagnostic_msgs tf2 tf2_ros tf2_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs builtin_interfaces
 )
 
 # Only the ROS interfaces, executable and deployment files are installed.
@@ -47,6 +47,7 @@ add_library(eskf_ros STATIC
   src/adapters/gnss_adapter.cpp
   src/adapters/lidar_pose_adapter.cpp
   src/adapters/velocity_adapter.cpp
+  src/adapters/radar_adapter.cpp
   src/adapters/extrinsics_manager.cpp
   src/adapters/output_adapter.cpp
   src/ros/diagnostics.cpp
@@ -72,6 +73,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_core test/test_core.cpp)
   target_link_libraries(test_core eskf_core Eigen3::Eigen)
   ament_add_gtest(test_adapters test/test_adapters.cpp ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
+  ament_add_gtest(test_radar test/test_radar.cpp ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
+  target_link_libraries(test_radar eskf_ros Eigen3::Eigen)
+  ament_target_dependencies(test_radar sensor_msgs tf2_msgs tf2 geometry_msgs)
   target_link_libraries(test_adapters eskf_ros Eigen3::Eigen)
   ament_target_dependencies(test_adapters sensor_msgs geometry_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs)
 endif()
