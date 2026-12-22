@@ -115,3 +115,238 @@ TEST(Radar, DelayedHeaderKistlerPriorityAndIndependentWheel)
   EXPECT_FALSE(replay.ingest({later.stamp_ns,104,later}).accepted);
   EXPECT_EQ(replay.current().P.llt().info(),Eigen::Success);
 }
+
+TEST(RadarMotion, SignedPlanarAndSensorVelocity)
+{
+  using V = Eigen::Vector3d;
+  for (V v : {V(0, 0, 0), V(.25, 0, 0), V(-.2, 0, 0), V(0, -.2, 0), V(.2, .1, 0), V(9, .3, 0)}) {
+    for (double rate : {0., .18}) {
+      V w(0, 0, rate);
+      auto p = rays(v, w, true);
+      for (int mask : {15, 14, 13, 11, 7}) {
+        auto z = fitRadarMotion(p, mask);
+        ASSERT_EQ(z.axes, 3) << z.reason;
+        EXPECT_LT((z.motion - V(v.x(), v.y(), rate)).norm(), 1e-8);
+        EXPECT_EQ(z.inliers, mask == 15 ? 320 : 240);
+      }
+      for (int i = 0; i < 4; ++i) {
+        V l((i & 1) ? 1.5 : -.7, (i & 2) ? .3 : -.3, .6);
+        auto z = fitRadarMotion(p, 1 << i);
+        ASSERT_EQ(z.axes, 3);
+        EXPECT_LT((z.motion - v - w.cross(l)).norm(), 1e-8);
+      }
+    }
+  }
+}
+
+TEST(RadarMotion, GeometrySourceAndAliasing)
+{
+  auto p = rays({.1, .05, 0}, {0, 0, .1});
+  p[0].interval = 1;
+  EXPECT_EQ(fitRadarMotion(p, 15).reason, "ALIAS_RISK");
+  p[0].interval = 40;
+  p[0].stamp_ns = 6000000;
+  EXPECT_EQ(fitRadarMotion(p, 15).reason, "SYNC_GAP");
+  p.erase(p.begin(), p.begin() + 100);
+  EXPECT_EQ(fitRadarMotion(p, 15).reason, "MISSING_SOURCE");
+  EXPECT_EQ(fitRadarMotion(p, 14).axes, 3);
+  for (int j = 0; j < 2; ++j) {
+    for (auto& q : p) {
+      q.ray = Eigen::Vector3d::Unit(j);
+      q.lever_cross_ray = Eigen::Vector3d(0, 0, double(q.radar));
+      q.radial = -.2 + .01 * q.radar;
+    }
+    auto z = fitRadarMotion(p, 14);
+    ASSERT_EQ(z.axes, 1 << j) << z.reason;
+    EXPECT_NEAR(z.motion[j], -.2, 1e-8);
+    EXPECT_TRUE(std::isnan(z.motion[1 - j]));
+  }
+  for (auto& q : p) {
+    q.ray = {.6, .8, 0};
+  }
+  EXPECT_EQ(fitRadarMotion(p, 14).axes, 0);
+}
+
+TEST(RadarMotion, MajorityMovingClusterIsAmbiguousAndNeedsIndependentGuards)
+{
+  auto p = rays({0, 0, 0}, {0, 0, 0});
+  for (size_t i = 0; i < p.size(); ++i) {
+    if (i % 100 < 80) {
+      p[i].radial = p[i].ray.x() * 2.;
+    }
+  }
+  auto z = fitRadarMotion(p, 15);
+  ASSERT_EQ(z.axes, 3);
+  EXPECT_GT(z.motion.x(), 1.8);
+  RadarGate g;
+  RadarPolicy policy;
+  policy.mode = "F";
+  std::string why;
+  EXPECT_FALSE(g.select(policy, z, 1, .09, 0, {0, 0, 0}, 0, {0, 0, 0}, 0, false, why).research);
+  EXPECT_EQ(why, "RADAR_EXIT_SPEED");
+  for (int i = 0; i < 100; ++i) {
+    p[i].radial = 5.;
+  }
+  EXPECT_EQ(fitRadarMotion(p, 15).axes, 0);
+}
+
+TEST(RadarMotion, MarginalCovarianceAndIndependentGates)
+{
+  auto p = rays({-.1, .02, 0}, {0, 0, .03});
+  for (size_t i = 0; i < p.size(); ++i) {
+    p[i].radial += .01 * std::sin(double(i));
+  }
+  auto z = fitRadarMotion(p, 15);
+  ASSERT_EQ(z.axes, 3);
+  Eigen::Matrix3d M = Eigen::Matrix3d::Zero();
+  for (auto& s : z.support) {
+    M += s.information;
+  }
+  EXPECT_TRUE(z.covariance.isApprox(M.inverse() * (400 * z.rms * z.rms / 397), 1e-9));
+  EXPECT_EQ(z.covariance.llt().info(), Eigen::Success);
+  RadarGate g;
+  RadarPolicy policy;
+  policy.mode = "F";
+  policy.frames = 2;
+  policy.rho = .3;
+  policy.add_fit = true;
+  std::string why;
+  int64_t t = 0;
+  auto run = [&](double prior, bool k = false) {
+    return g.select(policy, z, t += 60000000, .09, 0, {prior, 0, 0}, 0, {0, 0, 0}, 0, k, why)
+        .research;
+  };
+  EXPECT_FALSE(run(4));
+  EXPECT_FALSE(run(0));
+  auto u = run(0);
+  ASSERT_TRUE(u);
+  EXPECT_EQ(u->axes, 3);
+  EXPECT_NEAR(u->covariance(0, 1), .003 + z.covariance(0, 1), 1e-10);
+  EXPECT_TRUE(run(.6));
+  EXPECT_FALSE(run(0, true));
+  EXPECT_FALSE(run(.6));
+  policy.frames = 1;
+  for (int bit : {1, 2}) {
+    z.axes = bit;
+    u = run(0);
+    ASSERT_TRUE(u);
+    EXPECT_EQ(u->axes, bit);
+  }
+  policy.mode = "D";
+  EXPECT_FALSE(run(0));
+  policy.exit = 10;
+  EXPECT_FALSE(policy.valid());
+}
+
+TEST(RadarMotion, FullInnovationAndRefittedBiasDerivative)
+{
+  using V = Eigen::Vector3d;
+  EskfState x;
+  x.R = so3Exp({.2, -.15, .45});
+  x.bg = {.02, -.01, .03};
+  x.v = {.21, -.12, .08};
+  V l(1.465, .172, .0403), w(.07, .06, .11), omega = w + x.bg, v(-.15, .08, .01);
+  auto p = rays(v, w, true);
+  std::string why;
+  double worst = 0;
+  for (int scene = 0; scene < 3; ++scene) {
+    if (scene) {
+      V a = scene == 1 ? V(.5, -.4, .3) : l;
+      for (auto& q : p) {
+        q.lever_cross_ray = a.cross(q.ray);
+        q.radial = q.ray.dot(v) + q.lever_cross_ray.dot(w);
+      }
+    }
+    auto fit = RadarAdapter::estimate(p, w, .6, why);
+    ASSERT_TRUE(fit) << why;
+    EXPECT_LT((fit->velocity - v).norm(), 1e-8);
+    RadarUpdate z;
+    z.reference_rate = w;
+    z.velocity = v.head<2>();
+    z.sensitivity = fit->dz_dbg.topRows<2>();
+    for (int axes : {1, 2, 3}) {
+      z.axes = axes;
+      auto o = radarObservation(x, omega, l, z);
+      EXPECT_DOUBLE_EQ(o.nis_limit, axes == 3 ? 13.815511 : 10.827566);
+      if (scene == 2) {
+        EXPECT_LT(o.H.middleCols(9, 3).norm(), 1e-10);
+      }
+      for (int j = 0; j < 15; ++j) {
+        Vector15 d = Vector15::Zero();
+        d[j] = 1e-6;
+        auto a = x, b = x;
+        inject(a, d);
+        inject(b, -d);
+        auto residual = [&](const EskfState& state, bool refit) {
+          RadarUpdate r = z;
+          if (refit) {
+            auto fit2 = RadarAdapter::estimate(p, omega - state.bg, .6, why);
+            r.velocity = fit2.value().velocity.head<2>();
+            r.sensitivity.setZero();
+          }
+          return radarObservation(state, omega, l, r).residual;
+        };
+        for (bool refit : {true, false}) {
+          double err = ((residual(b, refit) - residual(a, refit)) / 2e-6 - o.H.col(j)).norm();
+          worst = std::max(worst, err);
+          EXPECT_LT(err, 1e-7);
+        }
+      }
+    }
+  }
+  std::cout << "maximum H error " << worst << "\n";
+}
+
+TEST(RadarMotion, ReplayBiasKistlerWheelAndFrontier)
+{
+  using V = Eigen::Vector3d;
+  Estimate e;
+  e.x.stamp_ns = 1000000000;
+  e.P = initialCovariance();
+  ImuSample imu;
+  imu.stamp_ns = e.x.stamp_ns;
+  imu.force = {0, 0, 9.80665};
+  DelayedReplay a(e, imu, {}, V(1, .1, 0), V::Zero(), V::Zero(), Eigen::Matrix3d::Identity());
+  for (int i = 1; i <= 40; ++i) {
+    auto u = imu;
+    u.stamp_ns += 10000000LL * i;
+    ASSERT_TRUE(a.ingest({u.stamp_ns, uint64_t(i), u}).accepted);
+  }
+  auto b = a;
+  auto z = std::make_shared<RadarUpdate>();
+  z->policy.mode = "E";
+  z->axes = 3;
+  z->velocity = {.03, .02};
+  z->sensitivity(1, 2) = .7;
+  z->covariance *= .01;
+  SensorEvent r{1300000000, 101, RadarLateralMeasurement{.02, .01, 1300000000, z}};
+  SensorEvent wheel{1250000000, 102, WheelVelocityMeasurement{.1, .01, 1250000000, true}};
+  ASSERT_TRUE(a.ingest(r).accepted);
+  ASSERT_TRUE(a.ingest(wheel).accepted);
+  ASSERT_TRUE(b.ingest(wheel).accepted);
+  EXPECT_GT(b.current().x.bg.norm(), 1e-9);
+  ObservationUpdateTrace trace;
+  auto result = b.ingest(r, &trace);
+  ASSERT_TRUE(result.accepted) << result.reason;
+  EXPECT_EQ(trace.observation.H.rows(), 2);
+  EXPECT_EQ(result.update.kalman_gain.cols(), 2);
+  EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+  EXPECT_TRUE(a.current().x.v.isApprox(b.current().x.v, 1e-12));
+  EXPECT_EQ(a.current().x.stamp_ns, 1400000000);
+  auto later = wheel;
+  later.id = 103;
+  later.stamp_ns = 1320000000;
+  std::get<WheelVelocityMeasurement>(later.data).stamp_ns = later.stamp_ns;
+  EXPECT_EQ(a.ingest(later).reason, "WHEEL_RADAR_ONLY");
+  OpticalVelocityMeasurement k;
+  k.stamp_ns = 1290000000;
+  k.status_good = true;
+  k.use_x = true;
+  k.use_y = true;
+  k.xy.setZero();
+  ASSERT_TRUE(a.ingest({k.stamp_ns, 104, k}).update.accepted);
+  EXPECT_FALSE(a.finalDecision(101)->measurement_accepted);
+  EXPECT_TRUE(a.finalDecision(103)->measurement_accepted);
+  EXPECT_EQ(a.radarStamps().first, 0);
+  EXPECT_EQ(a.current().P.llt().info(), Eigen::Success);
+}
