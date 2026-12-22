@@ -34,6 +34,8 @@ void EskfNode::declareParameters()
   declare_startup("topics.kistler_status", std::string("/sensor/kistler/status"));
   declare_startup("kistler.axis_variance_m2s2", std::vector<double>{0.26, 0.26});
   declare_startup("kistler.reliability_first_low_speed", false);
+  declare_startup("nhc.enabled", false);
+  declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -183,6 +185,12 @@ void EskfNode::configureCore()
                                                 antenna.translation() - imu.translation(),
                                                 optical.translation() - imu.translation(),
                                                 optical.rotation());
+  if (get_parameter("nhc.enabled").as_bool()) {
+    const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
+    if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
+    estimator_->configureRearConstraint(sigma);
+    RCLCPP_INFO(get_logger(), "Rear axle NHC enabled, lateral sigma %.4f m/s", sigma);
+  }
   estimator_->setReliabilityFirstLowSpeed(
       get_parameter("kistler.reliability_first_low_speed").as_bool());
   const auto kistler_variance = get_parameter("kistler.axis_variance_m2s2").as_double_array();

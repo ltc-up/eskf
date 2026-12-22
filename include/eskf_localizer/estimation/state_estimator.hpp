@@ -37,6 +37,9 @@ public:
     replay_.configureLidar(c);
   }
 
+  void configureRearConstraint(double stddev_mps) { replay_.configureRearConstraint(stddev_mps); }
+  LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
+
   void setResearchKistlerGainZeroRows(uint16_t rows)
   {
     replay_.setResearchKistlerGainZeroRows(rows);

@@ -17,6 +17,7 @@
 #include "eskf_localizer/manager/lidar_observation_manager.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/measurements/low_speed.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -200,6 +201,19 @@ public:
     return lidar_manager_.phaseAt(lidarState(), now_ns);
   }
 
+  /// Enable only for a new replay epoch. Zero preserves the legacy model.
+  void configureRearConstraint(double stddev_mps)
+  {
+    if (!events_.empty()) throw std::logic_error("NHC requires empty replay epoch");
+    if (stddev_mps != 0. && (!std::isfinite(stddev_mps) || stddev_mps < .02 || stddev_mps > 1.))
+      throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
+    rear_stddev_mps_ = stddev_mps;
+  }
+  LowSpeedGate rearStatus() const
+  {
+    return snapshots_.empty() ? base_.rear : snapshots_.back().rear;
+  }
+
   /** @brief Set retained replay horizon in nanoseconds. */
   void setHorizon(int64_t ns)
   {
@@ -222,6 +236,7 @@ private:
     Estimate estimate;
     ImuSample held;
     LidarObservationManager::State lidar_state;
+    LowSpeedGate rear{};
   };
 
   bool step(Snapshot& s,
@@ -244,6 +259,8 @@ private:
   GnssPositionObservation gnss_;
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;
+  Eigen::Vector3d imu_offset_, optical_offset_;
+  double rear_stddev_mps_ = 0.;
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
 };

@@ -1565,3 +1565,86 @@ TEST(Initialization, StaleImuCannotAnchorManualPose)
   ASSERT_TRUE(estimator.processSelectedImu(imu).initialized_now);
   EXPECT_EQ(estimator.current().x.stamp_ns, imu.stamp_ns);
 }
+
+TEST(RearConstraint, LeverAndRightError)
+{
+  EskfState x;
+  x.R = so3Exp({0.13, -0.09, 1.3});
+  const Eigen::Vector3d offset(1.465, .172, .0403), w(.01, -.05, .42);
+  x.bg = {0.001, -.002, .003};
+  x.v = x.R * (Eigen::Vector3d(5, 0, .3) + (w - x.bg).cross(offset));
+  const auto z = rearConstraint(x, w, offset, .175);
+  EXPECT_NEAR(z.residual[0], 0., 1e-12);
+  EXPECT_GT(std::abs(rearConstraint(x, w, Eigen::Vector3d::Zero(), .175).residual[0]), .5);
+  for (int i = 0; i < 15; ++i) {
+    auto a = x, b = x;
+    inject(a, 1e-6 * Vector15::Unit(i));
+    inject(b, -1e-6 * Vector15::Unit(i));
+    const double h = (rearConstraint(b, w, offset, .175).residual[0] -
+                      rearConstraint(a, w, offset, .175).residual[0]) / 2e-6;
+    EXPECT_NEAR(h, z.H(0, i), 1e-8);
+  }
+  EXPECT_THROW(rearConstraint(x, w, offset, 0), std::invalid_argument);
+}
+
+TEST(RearConstraint, FreshnessAndConflict)
+{
+  LowSpeedGate g;
+  for (int j = 1; j <= 300; ++j) {
+    const int64_t t = j * 10000000LL;
+    if (j % 5 == 0) g.scan(t, {j * .04, 0});
+    g.longitudinal(t, j < 120 ? 0. : 4.);
+    const bool use = g.tick(t, 0.);
+    if (j < 120) EXPECT_FALSE(use);
+  }
+  EXPECT_EQ(g.reason, LowSpeedGate::Enabled);
+  EXPECT_FALSE(g.tick(3010000000LL, .35));
+  EXPECT_EQ(g.reason, LowSpeedGate::Turn);
+  EXPECT_FALSE(g.tick(3200000000LL, 0.));
+  EXPECT_EQ(g.reason, LowSpeedGate::Stale);
+}
+
+TEST(RearConstraint, DelayedScanRebuildsGate)
+{
+  Estimate e;
+  e.P = initialCovariance();
+  e.x.stamp_ns = 1000000000LL;
+  ImuSample held;
+  held.stamp_ns = e.x.stamp_ns;
+  held.force = {0, .04, 9.80665};
+  DelayedReplay a(e, held, {}, {1.465, .172, .0403}, {}, {}, Eigen::Matrix3d::Identity());
+  auto b = a, legacy = a;
+  a.configureRearConstraint(.175);
+  b.configureRearConstraint(.175);
+  for (int j = 1; j <= 120; ++j) {
+    const auto t = 1000000000LL + j * 10000000LL;
+    held.stamp_ns = t;
+    WheelVelocityMeasurement wheel{0., .01, t, true};
+    for (auto* r : {&a, &b, &legacy}) {
+      ASSERT_TRUE(r->ingest({t, uint64_t(3*j), held}).accepted);
+      ASSERT_TRUE(r->ingest({t, uint64_t(3*j+1), wheel}).accepted);
+    }
+    if (j % 5 == 0) {
+      LidarPoseMeasurement z;
+      z.p_base = {-1.465, -.172, -.0403};
+      z.stamp_ns = t;
+      ASSERT_TRUE(a.ingest({t, uint64_t(3*j+2), z}).accepted);
+      ASSERT_TRUE(legacy.ingest({t, uint64_t(3*j+2), z}).accepted);
+    }
+    if (j > 5 && j % 5 == 2) {
+      LidarPoseMeasurement z;
+      z.p_base = {-1.465, -.172, -.0403};
+      z.stamp_ns = t-20000000LL;
+      ASSERT_TRUE(b.ingest({z.stamp_ns, uint64_t(3*(j-2)+2), z}).accepted);
+    }
+  }
+  LidarPoseMeasurement z;
+  z.p_base = {-1.465, -.172, -.0403};
+  z.stamp_ns = held.stamp_ns;
+  ASSERT_TRUE(b.ingest({z.stamp_ns, 362, z}).accepted);
+  EXPECT_GT(a.rearStatus().applied, 0u);
+  EXPECT_EQ(legacy.rearStatus().applied, 0u);
+  EXPECT_EQ(a.rearStatus().applied, b.rearStatus().applied);
+  EXPECT_LT((a.current().P - b.current().P).norm(), 1e-10);
+  EXPECT_LT((a.current().x.v - b.current().x.v).norm(), 1e-10);
+}

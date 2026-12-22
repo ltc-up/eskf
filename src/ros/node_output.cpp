@@ -61,6 +61,12 @@ void EskfNode::runStatusTick()
                            steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);
     if (report.summary_ready) {
       last_diagnostics_summary_ = steady_now;
+      const auto rear = estimator_->rearStatus();
+      if (rear.imu) {
+        RCLCPP_INFO(get_logger(), "Rear NHC applied=%llu reason=%d last_ns=%lld",
+                    static_cast<unsigned long long>(rear.applied), int(rear.reason),
+                    static_cast<long long>(rear.last));
+      }
       report.lidar_fused = std::exchange(lidar_fused_window_, 0);
       report.lidar_rejected = std::exchange(lidar_rejected_window_, 0);
       report.lidar_deferred = std::exchange(lidar_deferred_window_, 0);

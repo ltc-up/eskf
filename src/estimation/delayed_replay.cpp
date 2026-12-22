@@ -72,7 +72,8 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
     : base_{e, held, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
-      optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base)
+      optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base),
+      imu_offset_(imu_in_base), optical_offset_(imu_in_base + optical_in_imu)
 {
 }
 
@@ -118,6 +119,11 @@ bool DelayedReplay::step(Snapshot& s,
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
     s.held = *p;
+    if (rear_stddev_mps_ > 0. && s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z())) {
+      const auto observation =
+          rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
+      if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
+    }
     return true;
   }
   LinearizedObservation o;
@@ -126,6 +132,7 @@ bool DelayedReplay::step(Snapshot& s,
       // Production policy ignores all virtual/robust research event controls.
       const auto before = s.estimate;
       auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
+      if (rear_stddev_mps_ > 0. && r.accepted) s.rear.scan(e.stamp_ns, p->p_base.head<2>());
       if (update) {
         *update = r;
       }
@@ -331,6 +338,19 @@ bool DelayedReplay::step(Snapshot& s,
     r.raw_nis = raw_nis;
     r.robust_distance = robust_distance;
     r.gate_measurement_covariance = gate_R;
+  }
+  if (rear_stddev_mps_ > 0. && r.accepted) {
+    if (auto z = std::get_if<LidarPoseMeasurement>(&e.data)) {
+      s.rear.scan(e.stamp_ns, z->p_base.head<2>());
+    } else if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+      s.rear.longitudinal(e.stamp_ns, z->speed_m_s);
+    } else if (auto z = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+      if (z->use_x) s.rear.longitudinal(e.stamp_ns, z->xy.x());
+      if (z->use_y) {
+        const auto rate = (s.held.omega - s.estimate.x.bg).eval();
+        s.rear.lateral(e.stamp_ns, z->xy.y() - rate.cross(optical_offset_).y());
+      }
+    }
   }
   if (o.source == "LIDAR") {
     const auto& z = std::get<LidarPoseMeasurement>(e.data);
