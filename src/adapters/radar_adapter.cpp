@@ -80,15 +80,27 @@ std::optional<RadarAdapter::Bundle> RadarAdapter::ingest(size_t i,const Cloud::C
           uint64_t(f->offset)+sizeof(float)>m.point_step){reason="CLOUD_FIELDS";return {};}
       off[j]=f->offset;
     }
+    result.total[k]=size_t(m.width)*m.height;
+    std::array<int,3> extra{-1,-1,-1};
+    const char* quality[]={"snr","rcs","confidence"};
+    for(const auto& field:m.fields)for(int j=0;j<3;++j)
+      if(field.name==quality[j]&&field.count==1&&field.datatype==field.FLOAT32&&
+         uint64_t(field.offset)+4<=m.point_step)extra[j]=field.offset;
     size_t count=0;
     for(uint32_t row=0;row<m.height;++row)for(uint32_t col=0;col<m.width;++col){
       const uint8_t* p=m.data.data()+size_t(row)*m.row_step+size_t(col)*m.point_step;
       float z[5]; for(size_t j=0;j<5;++j)std::memcpy(&z[j],p+off[j],sizeof(float));
-      if(!std::all_of(z,z+5,[](float a){return std::isfinite(a);}))continue;
+      if(!std::all_of(z,z+5,[](float a){return std::isfinite(a);})){++result.bad_quality[k];continue;}
       const Eigen::Vector3d raw(z[0],z[1],z[2]);
-      if(raw.norm()<=.5||z[4]<20.||std::abs(z[3])>z[4]*.50001)continue;
+      if(raw.norm()<=.5){++result.bad_quality[k];continue;}
+      if(z[4]<20.||std::abs(z[3])>z[4]*.50001){++result.alias[k];continue;}
       Eigen::Vector3d u=R*raw.normalized();
-      result.points.push_back({u,l.cross(u),-z[3],z[4],k});++count;
+      result.points.push_back({u,l.cross(u),-z[3],z[4],k});
+      auto& point=result.points.back();
+      point.origin=l;point.local_ray=raw.normalized();point.stamp_ns=stamp(m.header.stamp);
+      float* fields[]={&point.snr,&point.rcs,&point.confidence};
+      for(int j=0;j<3;++j)if(extra[j]>=0)std::memcpy(fields[j],p+extra[j],4);
+      ++count;
     }
     if(count<10){reason="RADAR_POINTS";return {};}
   }
@@ -110,6 +122,7 @@ std::optional<RadarAdapter::Fit> RadarAdapter::estimate(const std::vector<Point>
      std::abs(wheel)>.8){reason="MOTION_OR_POINT_GATE";return {};}
   const double tau=.12+.008726646259971648*std::abs(wheel);
   Eigen::Vector3d x(wheel,0.,0.);
+  Eigen::Matrix3d sensitivity=Eigen::Matrix3d::Zero();
   auto linear=[&](bool trim)->std::optional<Eigen::Vector3d>{
     Eigen::Matrix3d M=Eigen::Matrix3d::Zero();Eigen::Vector3d b=Eigen::Vector3d::Zero();
     for(const auto& p:points){
@@ -119,10 +132,12 @@ std::optional<RadarAdapter::Fit> RadarAdapter::estimate(const std::vector<Point>
       // unwrapped observations consistent with the independently bounded speed.
       const double y=p.radial-omega.dot(p.lever_cross_ray), e=p.ray.dot(x)-y;
       const double w=trim?double(std::abs(e)<=2*tau):std::min(1.,tau/std::max(1e-12,std::abs(e)));
+      if(trim)sensitivity.noalias()+=w*p.ray*p.lever_cross_ray.transpose();
       M.noalias()+=w*p.ray*p.ray.transpose();b.noalias()+=w*p.ray*y;
     }
     Eigen::LDLT<Eigen::Matrix3d> ld(M);
     if(ld.info()!=Eigen::Success||!ld.isPositive())return {};
+    if(trim)sensitivity=ld.solve(sensitivity).eval();
     Eigen::Vector3d z=ld.solve(b);if(!z.allFinite())return {};return z;
   };
   for(int i=0;i<12;++i){auto nx=linear(false);if(!nx){reason="SINGULAR";return {};}
@@ -137,6 +152,6 @@ std::optional<RadarAdapter::Fit> RadarAdapter::estimate(const std::vector<Point>
   if(n<30||double(n)/points.size()<.6||!std::isfinite(cond)||cond>=10.||
      std::abs(x.x())>.5||std::abs(x.y())>.5||std::abs(x.z())>.3){reason="FIT_QUALITY_OR_SPEED";return {};}
   for(size_t k=0;k<4;++k)if(cnt[k]<10||inl[k]<10||double(inl[k])/cnt[k]<.4){reason="PER_RADAR_INLIERS";return {};}
-  reason="QUALIFIED";return Fit{x,double(n)/points.size(),cond};
+  reason="QUALIFIED";return Fit{x,double(n)/points.size(),cond,sensitivity};
 }
 } // namespace eskf_localizer

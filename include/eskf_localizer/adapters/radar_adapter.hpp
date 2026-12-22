@@ -1,4 +1,5 @@
 #pragma once
+#include "eskf_localizer/estimation/radar_motion.hpp"
 #include <array>
 #include <map>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -22,24 +23,19 @@ public:
   inline static const std::array<const char*, 4> frames{
       "radar_front", "radar_back", "radar_left", "radar_right"};
   using Cloud = sensor_msgs::msg::PointCloud2;
-  struct Point
-  {
-    Eigen::Vector3d ray;
-    Eigen::Vector3d lever_cross_ray;
-    double radial;
-    double interval;
-    size_t radar;
-  };
+  using Point=RadarPoint;
   struct Bundle
   {
     int64_t stamp_ns = 0;
     std::vector<Point> points;
+    std::array<size_t,4> total{},bad_quality{},alias{};
   };
   struct Fit
   {
     Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
     double inlier_fraction = 0.0;
     double condition = 0.0;
+    Eigen::Matrix3d dz_dbg=Eigen::Matrix3d::Zero();
   };
 
   void staticTransforms(const tf2_msgs::msg::TFMessage& message);
