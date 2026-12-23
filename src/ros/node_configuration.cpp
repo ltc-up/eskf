@@ -68,7 +68,10 @@ void EskfNode::declareParameters()
   declare_startup("stationary.radar_freshness_ms", 300.0);
   declare_startup("stationary.radar_latency_ms", 90.0);
   declare_startup("stationary.enter_speed_mps", 0.03);
-  declare_startup("stationary.lidar_enter_speed_mps", 0.05);
+  declare_startup("stationary.lidar_enter_speed_mps", 0.24);
+  declare_startup("stationary.lidar_exit_speed_mps", 0.50);
+  declare_startup("stationary.lidar_motion_window_ms", 500.0);
+  declare_startup("stationary.lidar_motion_min_samples", 5);
   declare_startup("stationary.exit_speed_mps", 0.20);
   declare_startup("stationary.imu_enter_gyro_rad_s", 0.03);
   declare_startup("stationary.imu_static_gyro_rad_s", 0.015);
@@ -308,6 +311,13 @@ void EskfNode::configureCore()
     sc.radar_latency_ns = interval("stationary.radar_latency_ms");
     sc.enter_speed_mps = get_parameter("stationary.enter_speed_mps").as_double();
     sc.lidar_enter_speed_mps = get_parameter("stationary.lidar_enter_speed_mps").as_double();
+    sc.lidar_exit_speed_mps = get_parameter("stationary.lidar_exit_speed_mps").as_double();
+    sc.lidar_motion_window_ns = interval("stationary.lidar_motion_window_ms");
+    const auto lidar_min_samples = get_parameter("stationary.lidar_motion_min_samples").as_int();
+    if (lidar_min_samples < 2 || lidar_min_samples > std::numeric_limits<int>::max()) {
+      throw std::invalid_argument("invalid stationary.lidar_motion_min_samples");
+    }
+    sc.lidar_motion_min_samples = static_cast<int>(lidar_min_samples);
     sc.exit_speed_mps = get_parameter("stationary.exit_speed_mps").as_double();
     sc.imu_enter_gyro_rad_s = get_parameter("stationary.imu_enter_gyro_rad_s").as_double();
     sc.imu_static_gyro_rad_s = get_parameter("stationary.imu_static_gyro_rad_s").as_double();

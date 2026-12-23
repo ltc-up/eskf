@@ -14,7 +14,10 @@
       radar_freshness_ms: 300.0
       radar_latency_ms: 90.0
       enter_speed_mps: 0.03
-      lidar_enter_speed_mps: 0.05
+      lidar_enter_speed_mps: 0.24
+      lidar_exit_speed_mps: 0.50
+      lidar_motion_window_ms: 500.0
+      lidar_motion_min_samples: 5
       exit_speed_mps: 0.20
       imu_enter_gyro_rad_s: 0.03
       imu_static_gyro_rad_s: 0.015

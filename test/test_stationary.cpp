@@ -70,13 +70,21 @@ TEST(Stationary, ConservativeEnterFastExitAndTwoPhase)
   d.observeWheel(750000000LL, 0.0, true, true, c);
   d.observeKistler(750000000LL, true, 0.0, c);
   d.evaluate(750000000LL, c, g);
+  EXPECT_EQ(d.state(), StationaryState::TRANSLATION_STOPPED);
+  EXPECT_FALSE(d.staticUpdateActive());
+
+  // Static-quiet persistence reaches the configured 500 ms enter delay.
+  d.observeImu(stillImu(1000000000LL), c);
+  d.observeWheel(1000000000LL, 0.0, true, true, c);
+  d.observeKistler(1000000000LL, true, 0.0, c);
+  d.evaluate(1000000000LL, c, g);
   EXPECT_EQ(d.state(), StationaryState::INERTIALLY_STATIC);
   EXPECT_TRUE(d.staticUpdateActive());
 
   // Any fresh strong motion exits immediately.
-  d.observeKistler(760000000LL, true, 1.0, c);
-  d.observeImu(stillImu(760000000LL), c);
-  d.evaluate(760000000LL, c, g);
+  d.observeKistler(1010000000LL, true, 1.0, c);
+  d.observeImu(stillImu(1010000000LL), c);
+  d.evaluate(1010000000LL, c, g);
   EXPECT_EQ(d.state(), StationaryState::MOVING);
   EXPECT_FALSE(d.zuptActive());
 }
@@ -91,6 +99,35 @@ TEST(Stationary, InvalidKistlerAndStuckWheelDoNotTriggerStop)
   d.observeKistler(0LL, false, 0.0, c);
   d.evaluate(0LL, c, g);
   EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(Stationary, WindowedLidarRejectsFrameJitterButDetectsRealMotion)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  const double g = 9.80665;
+  const Eigen::Vector2d origin(100.0, 20.0);
+  int64_t t = 0;
+  for (int i = 0; i < 16; ++i, t += 50000000LL) {
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    const double jitter = (i % 2 == 0) ? 0.02 : -0.02;
+    d.observeLidarAccepted(t, origin + Eigen::Vector2d(jitter, -jitter), c);
+    d.evaluate(t, c, g);
+  }
+  EXPECT_EQ(d.state(), StationaryState::TRANSLATION_STOPPED);
+
+  // Real 1 m/s displacement over the window must exit even if wheel is stuck zero.
+  Eigen::Vector2d p = origin;
+  for (int i = 0; i < 16; ++i, t += 50000000LL) {
+    p.x() += 0.05;
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeLidarAccepted(t, p, c);
+    d.evaluate(t, c, g);
+  }
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  EXPECT_FALSE(d.zuptActive());
 }
 
 TEST(Stationary, ZuptAndInertialJacobiansMatchFiniteDifference)

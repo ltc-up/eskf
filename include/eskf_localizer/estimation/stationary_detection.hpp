@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <string>
 
@@ -36,9 +37,15 @@ struct StationaryConfig
   int64_t radar_latency_ns = 90000000LL;
   int64_t lidar_min_interval_ns = 50000000LL;
   int64_t lidar_max_interval_ns = 1000000000LL;
+  int64_t lidar_motion_window_ns = 500000000LL;
+  int lidar_motion_min_samples = 5;
 
   double enter_speed_mps = 0.03;
-  double lidar_enter_speed_mps = 0.05;
+  // Windowed LiDAR mean speeds: 0.12 m over the 0.5 s FA24 strict-stop
+  // displacement gate is 0.24 m/s; the higher exit threshold keeps normal
+  // NDT frame noise from creating false motion evidence.
+  double lidar_enter_speed_mps = 0.24;
+  double lidar_exit_speed_mps = 0.50;
   double exit_speed_mps = 0.20;
   double imu_enter_gyro_rad_s = 0.03;
   double imu_static_gyro_rad_s = 0.015;
@@ -144,6 +151,15 @@ private:
     bool valid = false;
     bool complete = false;
   };
+  struct LidarPoint
+  {
+    int64_t stamp_ns = 0;
+    Eigen::Vector2d xy = Eigen::Vector2d::Zero();
+  };
+  static bool windowSpeed(const std::deque<LidarPoint>& points,
+                          int64_t now_ns,
+                          const StationaryConfig& config,
+                          double* speed_mps);
 
   static bool fresh(int64_t now_ns, int64_t stamp_ns, int64_t life_ns)
   {
@@ -180,12 +196,9 @@ private:
 
   Evidence wheel_{};
   Evidence kistler_{};
-  Evidence lidar_{};
   Evidence radar_{};
-  int64_t lidar_raw_stamp_ns_ = -1;
-  Eigen::Vector2d lidar_raw_xy_ = Eigen::Vector2d::Zero();
-  int64_t lidar_accepted_stamp_ns_ = -1;
-  Eigen::Vector2d lidar_accepted_xy_ = Eigen::Vector2d::Zero();
+  std::deque<LidarPoint> lidar_raw_;
+  std::deque<LidarPoint> lidar_accepted_;
 
   int last_stop_sources_ = 0;
   bool last_fresh_ = false;

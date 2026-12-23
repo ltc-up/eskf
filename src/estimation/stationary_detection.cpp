@@ -52,9 +52,15 @@ bool StationaryConfig::valid(std::string* reason) const
   if (!(lidar_min_interval_ns > 0) || !(lidar_max_interval_ns > lidar_min_interval_ns)) {
     return fail("invalid stationary lidar scan interval");
   }
+  if (!(lidar_motion_window_ns >= lidar_min_interval_ns) ||
+      !(lidar_motion_window_ns <= lidar_max_interval_ns) ||
+      !(lidar_motion_min_samples >= 2)) {
+    return fail("invalid stationary lidar motion window");
+  }
   const auto positive = [](double v) { return std::isfinite(v) && v > 0.; };
   if (!positive(enter_speed_mps) || !positive(lidar_enter_speed_mps) ||
-      !positive(exit_speed_mps) || !(lidar_enter_speed_mps <= exit_speed_mps) ||
+      !positive(lidar_exit_speed_mps) || !positive(exit_speed_mps) ||
+      !(lidar_enter_speed_mps <= lidar_exit_speed_mps) ||
       !(enter_speed_mps <= exit_speed_mps)) {
     return fail("invalid stationary speed thresholds");
   }
@@ -128,8 +134,11 @@ void StationaryDetector::observeKistler(int64_t stamp_ns,
 
 void StationaryDetector::observeLidarRaw(int64_t stamp_ns, const Eigen::Vector2d& p_xy)
 {
-  lidar_raw_stamp_ns_ = stamp_ns;
-  lidar_raw_xy_ = p_xy;
+  if (!lidar_raw_.empty() && stamp_ns <= lidar_raw_.back().stamp_ns) {
+    return;
+  }
+  lidar_raw_.push_back({stamp_ns, p_xy});
+  while (lidar_raw_.size() > 128) lidar_raw_.pop_front();
 }
 
 void StationaryDetector::observeLidarAccepted(int64_t stamp_ns,
@@ -139,21 +148,46 @@ void StationaryDetector::observeLidarAccepted(int64_t stamp_ns,
   if (!config.enabled) {
     return;
   }
-  if (lidar_accepted_stamp_ns_ >= 0) {
-    const int64_t dt_ns = stamp_ns - lidar_accepted_stamp_ns_;
-    if (dt_ns >= config.lidar_min_interval_ns && dt_ns <= config.lidar_max_interval_ns) {
-      lidar_.stamp_ns = stamp_ns;
-      lidar_.speed_mps = (p_xy - lidar_accepted_xy_).norm() / (dt_ns * 1e-9);
-      lidar_.valid = std::isfinite(lidar_.speed_mps);
-      lidar_.complete = true;
-    } else {
-      lidar_.valid = false;
-    }
-  } else {
-    lidar_.valid = false;
+  if (!lidar_accepted_.empty() && stamp_ns <= lidar_accepted_.back().stamp_ns) {
+    return;
   }
-  lidar_accepted_stamp_ns_ = stamp_ns;
-  lidar_accepted_xy_ = p_xy;
+  if (!lidar_accepted_.empty() &&
+      stamp_ns - lidar_accepted_.back().stamp_ns > config.lidar_max_interval_ns) {
+    lidar_accepted_.clear();
+  }
+  lidar_accepted_.push_back({stamp_ns, p_xy});
+  while (lidar_accepted_.size() > 128) lidar_accepted_.pop_front();
+}
+
+bool StationaryDetector::windowSpeed(const std::deque<LidarPoint>& points,
+                                     int64_t now_ns,
+                                     const StationaryConfig& config,
+                                     double* speed_mps)
+{
+  if (points.size() < static_cast<size_t>(config.lidar_motion_min_samples)) {
+    return false;
+  }
+  const LidarPoint& newest = points.back();
+  if (!fresh(now_ns, newest.stamp_ns, config.lidar_freshness_ns)) {
+    return false;
+  }
+  const int64_t oldest_allowed = now_ns - config.lidar_motion_window_ns;
+  auto first = points.begin();
+  while (first != points.end() && first->stamp_ns < oldest_allowed) ++first;
+  const size_t count = static_cast<size_t>(points.end() - first);
+  if (count < static_cast<size_t>(config.lidar_motion_min_samples)) {
+    return false;
+  }
+  const int64_t span_ns = newest.stamp_ns - first->stamp_ns;
+  if (span_ns < config.lidar_motion_window_ns * 4 / 5) {
+    return false;
+  }
+  const double speed = (newest.xy - first->xy).norm() / (span_ns * 1e-9);
+  if (!std::isfinite(speed)) {
+    return false;
+  }
+  *speed_mps = speed;
+  return true;
 }
 
 void StationaryDetector::observeRadar(int64_t stamp_ns,
@@ -226,24 +260,24 @@ void StationaryDetector::evaluate(int64_t now_ns,
   };
   inspect(wheel_, config.wheel_freshness_ns, config.enter_speed_mps, true, 0);
   inspect(kistler_, config.kistler_freshness_ns, config.enter_speed_mps, true, 0);
-  inspect(lidar_, config.lidar_freshness_ns, config.lidar_enter_speed_mps, true, 0);
+  double lidar_speed = std::numeric_limits<double>::infinity();
+  if (windowSpeed(lidar_accepted_, now_ns, config, &lidar_speed)) {
+    if (lidar_speed > config.lidar_exit_speed_mps) {
+      motion = true;
+      conflict = true;
+    } else if (lidar_speed <= config.lidar_enter_speed_mps) {
+      ++stop_sources;
+    }
+  }
   inspect(radar_, config.radar_freshness_ns, config.enter_speed_mps, true,
           config.radar_latency_ns);
 
-  bool lidar_raw_motion = false;
-  if (lidar_raw_stamp_ns_ >= 0 && lidar_accepted_stamp_ns_ >= 0) {
-    const int64_t dt_ns = lidar_raw_stamp_ns_ - lidar_accepted_stamp_ns_;
-    if (dt_ns >= config.lidar_min_interval_ns && dt_ns <= config.lidar_max_interval_ns) {
-      const double speed =
-          (lidar_raw_xy_ - lidar_accepted_xy_).norm() / (dt_ns * 1e-9);
-      if (std::isfinite(speed) && speed > config.exit_speed_mps) {
-        motion = true;
-        conflict = true;
-        lidar_raw_motion = true;
-      }
-    }
+  double lidar_raw_speed = std::numeric_limits<double>::infinity();
+  if (windowSpeed(lidar_raw_, now_ns, config, &lidar_raw_speed) &&
+      lidar_raw_speed > config.lidar_exit_speed_mps) {
+    motion = true;
+    conflict = true;
   }
-  (void)lidar_raw_motion;
 
   const bool stop_evidence = stop_sources >= config.min_stop_sources && !motion;
   const bool candidate = imu_fresh && imu_quiet && stop_evidence;
