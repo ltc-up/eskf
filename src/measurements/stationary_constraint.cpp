@@ -9,7 +9,7 @@ namespace eskf_localizer {
 bool stationaryPropagate(Estimate& estimate,
                          int64_t target_ns,
                          const ImuNoise& noise,
-                         const StationaryConfig& config,
+                         const StationaryConfig&,
                          std::string* reason)
 {
   const auto fail = [&](const char* why) {

@@ -147,12 +147,12 @@ private:
 
   static bool fresh(int64_t now_ns, int64_t stamp_ns, int64_t life_ns)
   {
-    return stamp_ns > 0 && now_ns >= stamp_ns && now_ns - stamp_ns <= life_ns;
+    return stamp_ns >= 0 && now_ns >= stamp_ns && now_ns - stamp_ns <= life_ns;
   }
   void resetCandidate()
   {
-    candidate_since_ns_ = 0;
-    static_since_ns_ = 0;
+    candidate_since_ns_ = -1;
+    static_since_ns_ = -1;
   }
   void setState(StationaryState next, int64_t now_ns)
   {
@@ -164,16 +164,17 @@ private:
 
   StationaryState state_ = StationaryState::MOVING;
   int64_t state_since_ns_ = 0;
-  int64_t candidate_since_ns_ = 0;
-  int64_t static_since_ns_ = 0;
-  int64_t last_zupt_ns_ = 0;
-  int64_t last_static_ns_ = 0;
+  int64_t candidate_since_ns_ = -1;
+  int64_t static_since_ns_ = -1;
+  int64_t last_zupt_ns_ = -1;
+  int64_t last_static_ns_ = -1;
   uint64_t zupt_applied_ = 0;
   uint64_t static_applied_ = 0;
   uint64_t zupt_rejected_ = 0;
   uint64_t static_rejected_ = 0;
 
-  int64_t imu_stamp_ns_ = 0;
+  bool imu_seen_ = false;
+  int64_t imu_stamp_ns_ = -1;
   double gyro_norm_rad_s_ = std::numeric_limits<double>::infinity();
   double force_norm_mps2_ = std::numeric_limits<double>::quiet_NaN();
 
@@ -181,9 +182,9 @@ private:
   Evidence kistler_{};
   Evidence lidar_{};
   Evidence radar_{};
-  int64_t lidar_raw_stamp_ns_ = 0;
+  int64_t lidar_raw_stamp_ns_ = -1;
   Eigen::Vector2d lidar_raw_xy_ = Eigen::Vector2d::Zero();
-  int64_t lidar_accepted_stamp_ns_ = 0;
+  int64_t lidar_accepted_stamp_ns_ = -1;
   Eigen::Vector2d lidar_accepted_xy_ = Eigen::Vector2d::Zero();
 
   int last_stop_sources_ = 0;

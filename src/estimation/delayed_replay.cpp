@@ -150,7 +150,7 @@ bool DelayedReplay::step(Snapshot& s,
       s.stationary.observeImu(*p, stationary_config_);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
       if (s.stationary.staticUpdateActive()) {
-        const double dt = previous_held.stamp_ns > 0 && e.stamp_ns > previous_held.stamp_ns
+        const double dt = previous_held.stamp_ns >= 0 && e.stamp_ns > previous_held.stamp_ns
                               ? (e.stamp_ns - previous_held.stamp_ns) * 1e-9
                               : 0.0;
         if (dt > 0.0 && noise_.max_interval_s > 0.0 && dt <= 2.0 * noise_.max_interval_s) {

@@ -91,6 +91,7 @@ void StationaryDetector::observeImu(const ImuSample& sample, const StationaryCon
   if (!config.enabled) {
     return;
   }
+  imu_seen_ = true;
   imu_stamp_ns_ = sample.stamp_ns;
   gyro_norm_rad_s_ = sample.omega.norm();
   force_norm_mps2_ = sample.force.norm();
@@ -138,14 +139,14 @@ void StationaryDetector::observeLidarAccepted(int64_t stamp_ns,
   if (!config.enabled) {
     return;
   }
-  if (lidar_accepted_stamp_ns_ > 0) {
+  if (lidar_accepted_stamp_ns_ >= 0) {
     const int64_t dt_ns = stamp_ns - lidar_accepted_stamp_ns_;
     if (dt_ns >= config.lidar_min_interval_ns && dt_ns <= config.lidar_max_interval_ns) {
       lidar_.stamp_ns = stamp_ns;
       lidar_.speed_mps = (p_xy - lidar_accepted_xy_).norm() / (dt_ns * 1e-9);
       lidar_.valid = std::isfinite(lidar_.speed_mps);
       lidar_.complete = true;
-    } else if (dt_ns > config.lidar_max_interval_ns || dt_ns < 0) {
+    } else {
       lidar_.valid = false;
     }
   } else {
@@ -180,7 +181,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
     resetCandidate();
     return;
   }
-  const bool imu_fresh = fresh(now_ns, imu_stamp_ns_, config.imu_freshness_ns);
+  const bool imu_fresh = imu_seen_ && fresh(now_ns, imu_stamp_ns_, config.imu_freshness_ns);
   const bool force_valid = std::isfinite(force_norm_mps2_) && force_norm_mps2_ > 0.;
   const double gyro = std::isfinite(gyro_norm_rad_s_) ? gyro_norm_rad_s_
                                                        : std::numeric_limits<double>::infinity();
@@ -202,7 +203,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
                            double enter_threshold,
                            bool require_complete,
                            int64_t latency_ns) {
-    if (!(evidence.valid && evidence.stamp_ns > 0 && std::isfinite(evidence.speed_mps))) {
+    if (!(evidence.valid && evidence.stamp_ns >= 0 && std::isfinite(evidence.speed_mps))) {
       return;
     }
     if (now_ns < evidence.stamp_ns + latency_ns) {
@@ -230,7 +231,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
           config.radar_latency_ns);
 
   bool lidar_raw_motion = false;
-  if (lidar_raw_stamp_ns_ > 0 && lidar_accepted_stamp_ns_ > 0) {
+  if (lidar_raw_stamp_ns_ >= 0 && lidar_accepted_stamp_ns_ >= 0) {
     const int64_t dt_ns = lidar_raw_stamp_ns_ - lidar_accepted_stamp_ns_;
     if (dt_ns >= config.lidar_min_interval_ns && dt_ns <= config.lidar_max_interval_ns) {
       const double speed =
@@ -287,14 +288,14 @@ void StationaryDetector::evaluate(int64_t now_ns,
         break;
       }
       if (imu_static_quiet) {
-        if (static_since_ns_ == 0) {
+        if (static_since_ns_ < 0) {
           static_since_ns_ = now_ns;
         }
         if (now_ns - static_since_ns_ >= config.static_enter_duration_ns) {
           setState(StationaryState::INERTIALLY_STATIC, now_ns);
         }
       } else {
-        static_since_ns_ = 0;
+        static_since_ns_ = -1;
       }
       break;
     case StationaryState::INERTIALLY_STATIC:
@@ -306,7 +307,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
       if (!imu_static_quiet) {
         if (imu_quiet) {
           setState(StationaryState::TRANSLATION_STOPPED, now_ns);
-          static_since_ns_ = 0;
+          static_since_ns_ = -1;
         } else {
           setState(StationaryState::UNCERTAIN, now_ns);
           resetCandidate();
@@ -315,7 +316,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
       break;
     case StationaryState::UNCERTAIN:
       if (candidate) {
-        if (candidate_since_ns_ == 0) {
+        if (candidate_since_ns_ < 0) {
           candidate_since_ns_ = now_ns;
         }
         if (now_ns - candidate_since_ns_ >= config.enter_duration_ns) {
@@ -323,7 +324,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
           resetCandidate();
         }
       } else {
-        candidate_since_ns_ = 0;
+        candidate_since_ns_ = -1;
       }
       break;
   }
@@ -331,7 +332,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
 
 bool StationaryDetector::zuptDue(int64_t now_ns, const StationaryConfig& config) const
 {
-  return zuptActive() && (last_zupt_ns_ == 0 || now_ns < last_zupt_ns_ ||
+  return zuptActive() && (last_zupt_ns_ < 0 || now_ns < last_zupt_ns_ ||
                           now_ns - last_zupt_ns_ >= config.zupt_interval_ns);
 }
 
@@ -369,8 +370,8 @@ StationaryStatus StationaryDetector::status(const StationaryConfig& config) cons
   out.static_applied = static_applied_;
   out.zupt_rejected = zupt_rejected_;
   out.static_rejected = static_rejected_;
-  out.last_zupt_ns = last_zupt_ns_;
-  out.last_static_ns = last_static_ns_;
+  out.last_zupt_ns = last_zupt_ns_ < 0 ? 0 : last_zupt_ns_;
+  out.last_static_ns = last_static_ns_ < 0 ? 0 : last_static_ns_;
   return out;
 }
 
