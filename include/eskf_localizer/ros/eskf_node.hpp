@@ -42,6 +42,7 @@
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/adapters/radar_adapter.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
+#include "eskf_localizer/estimation/output_predictor.hpp"
 #include "eskf_localizer/ros/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
 #include "eskf_localizer/srv/relocalize.hpp"
@@ -122,6 +123,10 @@ private:
   int64_t activeElapsedNs(int64_t now_ns, std::chrono::steady_clock::time_point steady_now) const;
   bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void runStatusTick();
+  // Independent FA20 shadow output. No filter/Seed feedback.
+  void publishC20Shadow(const ImuSample& imu, bool source_switched);
+  std::unique_ptr<OutputPredictor> c20_shadow_;
+  int64_t shadow_next_ns_ = 0, shadow_last_imu_ns_ = 0, shadow_pose_epoch_ns_ = 0;
 
   // Callback synchronization and event identity.
   // Protects the estimator plus publication/epoch state. If both locks are needed,

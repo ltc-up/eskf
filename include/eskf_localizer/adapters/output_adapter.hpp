@@ -44,6 +44,9 @@ public:
   /** @brief Publish the internal initialization seed for NDT cold start.
    *  Deliberately independent of the formal publication gate. */
   void publishSeed(const Estimate& e, const ImuSample& imu);
+  /// Read-only, trigger-gated research visualization.
+  void publishC20Shadow(const Estimate& b, const ImuSample& b_imu,
+                       const Estimate& c, const ImuSample& c_imu);
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
   void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, double variance);
@@ -56,6 +59,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr filtered_twist_cov_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr shadow_b_, shadow_c20_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
@@ -65,6 +69,7 @@ private:
   std::atomic_bool publishing_enabled_{false};
   void publishOdometry(const Estimate& e,
                        const ImuSample& imu,
-                       const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {});
+                       const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {},
+                       bool covariance_available = true);
 };
 } // namespace eskf_localizer

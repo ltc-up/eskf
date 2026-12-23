@@ -6,6 +6,51 @@
 
 namespace eskf_localizer {
 
+/** FA20 independent first-order 20ms feedback, zero-slot-delay B/C20 pair.
+ *  Advance only from selected IMU and its aligned posterior; do not modify posterior.
+ */
+void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched)
+{
+  constexpr int64_t period_ns = 10000000LL;
+  const bool gap = shadow_last_imu_ns_ > 0 &&
+      (imu.stamp_ns <= shadow_last_imu_ns_ || imu.stamp_ns - shadow_last_imu_ns_ > 50000000LL);
+  const auto pose_epoch = estimator_->lastRelocalizedPose();
+  const bool pose_reset = pose_epoch > 0 && pose_epoch != shadow_pose_epoch_ns_;
+  shadow_last_imu_ns_ = imu.stamp_ns;
+  shadow_pose_epoch_ns_ = pose_epoch;
+  Estimate posterior;
+  if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
+    c20_shadow_->reset(Estimate{}, ImuSample{});
+    shadow_next_ns_ = 0;
+    return;
+  }
+  if (source_switched || gap || pose_reset || !c20_shadow_->ready()) {
+    c20_shadow_->reset(posterior, imu);
+    shadow_next_ns_ = 0;
+  } else if (!c20_shadow_->advance(imu, posterior)) {
+    c20_shadow_->reset(Estimate{}, ImuSample{});
+    shadow_next_ns_ = 0;
+    return;
+  }
+  if (!active_ || trackingState(imu.stamp_ns) == TrackingState::LOST) {
+    c20_shadow_->reset(posterior, imu);
+    shadow_next_ns_ = 0;
+    return;
+  }
+  if (!c20_shadow_->ready()) return;
+  if (!shadow_next_ns_) shadow_next_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
+  shadow_next_ns_ = c20_shadow_->reachableSlot(shadow_next_ns_, period_ns, false);
+  while (shadow_next_ns_ <= imu.stamp_ns) {
+    Estimate b, c;
+    ImuSample b_imu, c_imu;
+    if (!estimator_->outputAt(shadow_next_ns_, b, &b_imu) ||
+        !c20_shadow_->at(shadow_next_ns_, c, c_imu)) break;
+    output_->publishC20Shadow(b, b_imu, c, c_imu);
+    shadow_next_ns_ += period_ns;
+  }
+}
+
+
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {

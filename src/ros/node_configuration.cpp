@@ -111,6 +111,7 @@ void EskfNode::declareParameters()
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_startup("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
   declare_startup("output.formal_100hz", true);
+  declare_startup("shadow.c20_enabled", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -200,6 +201,9 @@ void EskfNode::configureCore()
   imu_config.vectornav_fir = get_parameter("imu.vectornav_fir").as_double_array();
 
   output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_);
+  if (get_parameter("shadow.c20_enabled").as_bool()) {
+    c20_shadow_ = std::make_unique<OutputPredictor>(ImuNoise{}, 0.02);
+  }
   estimator_ = std::make_unique<StateEstimator>(imu_config,
                                                 ImuNoise{},
                                                 imu_in_base_,

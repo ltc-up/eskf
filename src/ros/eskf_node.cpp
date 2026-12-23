@@ -732,6 +732,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         output_->publishEstimate(current, snapshot.held);
         last_formal_output_ns_ = current.x.stamp_ns;
       }
+      if (c20_shadow_) publishC20Shadow(step.selected, selection.switched);
     }
   }
   if (activation_requested_) {

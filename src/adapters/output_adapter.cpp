@@ -1,4 +1,5 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
+#include <limits>
 
 namespace eskf_localizer {
 
@@ -35,6 +36,10 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.get_parameter("topics.filtered_twist_with_covariance").as_string(), 1);
   seed_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.seed_odom").as_string(), 10);
+  if (n.get_parameter("shadow.c20_enabled").as_bool()) {
+    shadow_b_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/B", 10);
+    shadow_c20_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/C20", 10);
+  }
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
       n.get_parameter("topics.pose_prediction").as_string(), rclcpp::QoS(200).best_effort());
   twist_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -63,10 +68,19 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
   publishOdometry(e, imu, seed_);
 }
 
+void OutputAdapter::publishC20Shadow(const Estimate& b, const ImuSample& b_imu,
+                                    const Estimate& c, const ImuSample& c_imu)
+{
+  if (publishing_enabled_.load() && shadow_b_ && shadow_c20_) {
+    publishOdometry(b, b_imu, shadow_b_);
+    publishOdometry(c, c_imu, shadow_c20_, false);
+  }
+}
+
 void OutputAdapter::publishOdometry(
     const Estimate& e,
     const ImuSample& imu,
-    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target)
+    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target, bool covariance_available)
 {
   nav_msgs::msg::Odometry m;
   m.header.stamp = toStamp(e.x.stamp_ns);
@@ -125,6 +139,10 @@ void OutputAdapter::publishOdometry(
     for (int j = 0; j < 6; ++j) {
       m.twist.covariance[i * 6 + j] = twist_cov(i, j);
     }
+  }
+  if (!covariance_available) {
+    m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+    m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
   }
   if (target) {
     target->publish(m);
