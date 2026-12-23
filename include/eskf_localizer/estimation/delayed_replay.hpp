@@ -19,6 +19,8 @@
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
 #include "eskf_localizer/measurements/radar_velocity.hpp"
+#include "eskf_localizer/measurements/stationary_constraint.hpp"
+#include "eskf_localizer/estimation/stationary_detection.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -220,6 +222,19 @@ public:
     return snapshots_.empty() ? base_.rear : snapshots_.back().rear;
   }
 
+  /** @brief Configure the multi-source stationary detector for a new replay epoch. */
+  void configureStationary(const StationaryConfig& config);
+  StationaryStatus stationaryStatus() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    return s.stationary.status(stationary_config_);
+  }
+  StationaryState stationaryState() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    return s.stationary.state();
+  }
+
   /** @brief Set retained replay horizon in nanoseconds. */
   void setHorizon(int64_t ns)
   {
@@ -245,6 +260,7 @@ private:
     LowSpeedGate rear{};
     int64_t radar_last_kistler_y_ns = 0;
     int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0, radar_only_until=0;
+    StationaryDetector stationary{};
   };
 
   bool step(Snapshot& s,
@@ -269,6 +285,7 @@ private:
   WheelVelocityObservation wheel_;
   Eigen::Vector3d imu_offset_, optical_offset_;
   double rear_stddev_mps_ = 0.;
+  StationaryConfig stationary_config_{};
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
 };

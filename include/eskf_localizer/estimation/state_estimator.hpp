@@ -39,6 +39,12 @@ public:
 
   void configureRearConstraint(double stddev_mps) { replay_.configureRearConstraint(stddev_mps); }
   LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
+  void configureStationary(const StationaryConfig& config)
+  {
+    replay_.configureStationary(config);
+  }
+  StationaryStatus stationaryStatus() const { return replay_.stationaryStatus(); }
+  StationaryState stationaryState() const { return replay_.stationaryState(); }
 
   void setResearchKistlerGainZeroRows(uint16_t rows)
   {

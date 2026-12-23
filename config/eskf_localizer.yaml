@@ -2,6 +2,32 @@
   ros__parameters:
     radar.enabled: false # Experimental Radar. Mode B retains FA25 lateral fusion.
     radar.lateral_stddev_mps: 0.1
+    stationary:
+      enabled: false  # FA35 stationary FSM/D1 ZUPT/D2 static update; default off preserves FA21 path.
+      min_stop_sources: 2
+      enter_duration_ms: 250.0
+      static_enter_duration_ms: 500.0
+      imu_freshness_ms: 50.0
+      wheel_freshness_ms: 150.0
+      kistler_freshness_ms: 250.0
+      lidar_freshness_ms: 300.0
+      radar_freshness_ms: 300.0
+      radar_latency_ms: 90.0
+      enter_speed_mps: 0.03
+      lidar_enter_speed_mps: 0.05
+      exit_speed_mps: 0.20
+      imu_enter_gyro_rad_s: 0.03
+      imu_static_gyro_rad_s: 0.015
+      imu_exit_gyro_rad_s: 0.10
+      imu_enter_accel_dev_mps2: 0.20
+      imu_static_accel_dev_mps2: 0.10
+      imu_exit_accel_dev_mps2: 0.60
+      zupt_stddev_mps: 0.01
+      zupt_interval_ms: 50.0
+      zupt_nis_limit: 5.991464
+      static_noise_multiplier: 1.0
+      static_nis_limit: 12.591587
+      lidar_isolation: false
     use_lidar_pose: true  # 融合已通过检查的在线 NDT 位姿。
     use_gnss: 0  # GNSS 位置融合：0=关闭，1=开启，2=AUTO。与 Global Init 是否用 GPS 初值无关。
     gnss:

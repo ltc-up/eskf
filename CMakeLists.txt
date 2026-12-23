@@ -43,6 +43,8 @@ add_library(eskf_core STATIC
   src/kalman_filter/covariance.cpp
   src/kalman_filter/eskf_filter.cpp
   src/estimation/delayed_replay.cpp
+  src/estimation/stationary_detection.cpp
+  src/measurements/stationary_constraint.cpp
   src/measurements/lidar_pose.cpp
   src/measurements/gnss_position.cpp
   src/measurements/optical_velocity.cpp
@@ -93,6 +95,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_lidar_manager eskf_core Eigen3::Eigen)
   ament_add_gtest(test_core test/test_core.cpp)
   target_link_libraries(test_core eskf_core Eigen3::Eigen)
+  ament_add_gtest(test_stationary test/test_stationary.cpp)
+  target_link_libraries(test_stationary eskf_core Eigen3::Eigen)
   ament_add_gtest(test_adapters test/test_adapters.cpp ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
   ament_add_gtest(test_radar test/test_radar.cpp ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
   target_link_libraries(test_radar eskf_ros Eigen3::Eigen)

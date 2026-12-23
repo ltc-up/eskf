@@ -87,6 +87,22 @@ void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
   seen_.clear();
 }
 
+void DelayedReplay::configureStationary(const StationaryConfig& config)
+{
+  if (!events_.empty()) {
+    throw std::logic_error("stationary policy requires empty replay epoch");
+  }
+  std::string why;
+  if (!config.valid(&why)) {
+    throw std::invalid_argument("stationary config: " + why);
+  }
+  if (config.enabled && config.lidar_isolation &&
+      lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
+    throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
+  }
+  stationary_config_ = config;
+}
+
 /** @brief Ensure IMU samples precede measurements when Header times are equal. */
 int DelayedReplay::priority(const EventData& d) const
 {
@@ -115,12 +131,60 @@ bool DelayedReplay::step(Snapshot& s,
     reason = "LATE";
     return false;
   }
-  if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
+  const double gravity_norm = noise_.gravity_map_m_s2.norm();
+  const bool was_static = stationary_config_.enabled &&
+                          s.stationary.state() == StationaryState::INERTIALLY_STATIC;
+  if (was_static) {
+    if (!stationaryPropagate(s.estimate, e.stamp_ns, noise_, stationary_config_, &reason)) {
+      return false;
+    }
+  } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
     return false;
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
+    const ImuSample previous_held = s.held;
     s.held = *p;
-    if (rear_stddev_mps_ > 0. && s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z())) {
+    UpdateResult stationary_update;
+    bool stationary_attempted = false;
+    if (stationary_config_.enabled) {
+      s.stationary.observeImu(*p, stationary_config_);
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+      if (s.stationary.staticUpdateActive()) {
+        const double dt = previous_held.stamp_ns > 0 && e.stamp_ns > previous_held.stamp_ns
+                              ? (e.stamp_ns - previous_held.stamp_ns) * 1e-9
+                              : 0.0;
+        if (dt > 0.0 && noise_.max_interval_s > 0.0 && dt <= 2.0 * noise_.max_interval_s) {
+          const auto observation = stationaryInertialObservation(
+              s.estimate.x, *p, noise_, dt, stationary_config_);
+          auto r = josephUpdate(s.estimate, observation);
+          if (r.accepted) {
+            s.stationary.noteStaticApplied(e.stamp_ns);
+          } else {
+            s.stationary.noteStaticRejected(e.stamp_ns);
+          }
+          stationary_update = std::move(r);
+          stationary_attempted = true;
+        }
+      }
+      if (s.stationary.zuptDue(e.stamp_ns, stationary_config_)) {
+        const auto observation =
+            rearAxleHorizontalZupt(s.estimate.x, p->omega, imu_offset_, stationary_config_);
+        auto r = josephUpdate(s.estimate, observation);
+        if (r.accepted) {
+          s.stationary.noteZuptApplied(e.stamp_ns);
+        } else {
+          s.stationary.noteZuptRejected(e.stamp_ns);
+        }
+        stationary_update = std::move(r);
+        stationary_attempted = true;
+      }
+      if (update && stationary_attempted) {
+        *update = stationary_update;
+      }
+    }
+    const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
+    if (rear_stddev_mps_ > 0. && !zupt_active &&
+        s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z())) {
       const auto observation =
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
       if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
@@ -129,11 +193,19 @@ bool DelayedReplay::step(Snapshot& s,
   }
   LinearizedObservation o;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
+    if (stationary_config_.enabled) {
+      s.stationary.observeLidarRaw(e.stamp_ns, p->p_base.head<2>());
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
     if (lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
       // Production policy ignores all virtual/robust research event controls.
       const auto before = s.estimate;
       auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
       if (rear_stddev_mps_ > 0. && r.accepted) s.rear.scan(e.stamp_ns, p->p_base.head<2>());
+      if (r.accepted && stationary_config_.enabled) {
+        s.stationary.observeLidarAccepted(e.stamp_ns, p->p_base.head<2>(), stationary_config_);
+        s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+      }
       if (update) {
         *update = r;
       }
@@ -182,6 +254,25 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "LIDAR_PHYSICAL_GATE";
       return true;
     }
+    if (stationary_config_.enabled && stationary_config_.lidar_isolation &&
+        s.stationary.zuptActive()) {
+      s.stationary.observeLidarAccepted(e.stamp_ns, p->p_base.head<2>(), stationary_config_);
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+      reason = "LIDAR_STATIONARY_ISOLATED";
+      if (update) {
+        UpdateResult isolated;
+        isolated.reason = "STATIONARY_ISOLATED";
+        isolated.raw_innovation = isolated.innovation = o.residual;
+        isolated.measurement_covariance = isolated.base_measurement_covariance = o.R;
+        isolated.gate_measurement_covariance = o.R;
+        isolated.nis_limit = o.nis_limit;
+        isolated.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
+        isolated.innovation_covariance = isolated.projected_state_covariance + o.R;
+        isolated.observation_dimension = 6;
+        *update = std::move(isolated);
+      }
+      return true;
+    }
   } else if (auto p = std::get_if<GnssMeasurement>(&e.data)) {
     if (!gnss_.valid(*p)) {
       reason = "GNSS_UNAVAILABLE";
@@ -189,7 +280,15 @@ bool DelayedReplay::step(Snapshot& s,
     }
     o = gnss_.linearize(s.estimate.x, *p, s.held.omega);
   } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
-    if (!optical_.valid(*p)) {
+    const bool optical_valid = optical_.valid(*p);
+    if (stationary_config_.enabled) {
+      s.stationary.observeKistler(
+          e.stamp_ns, optical_valid,
+          optical_valid ? p->xy.norm() : std::numeric_limits<double>::quiet_NaN(),
+          stationary_config_);
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
+    if (!optical_valid) {
       reason = "KISTLER_INVALID";
       return true;
     }
@@ -200,6 +299,15 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
   } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (stationary_config_.enabled) {
+      const bool raw_valid = p->valid && std::isfinite(p->speed_m_s) &&
+                             std::isfinite(p->variance) && p->variance >= 0.;
+      const bool semantic_valid =
+          raw_valid && wheel_.valid(s.estimate.x, s.held.omega, *p);
+      s.stationary.observeWheel(
+          e.stamp_ns, p->speed_m_s, raw_valid, semantic_valid, stationary_config_);
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
     if (s.radar_only_until > 0 && e.stamp_ns <= s.radar_only_until &&
         std::abs(p->speed_m_s) <= .8 && s.estimate.x.v.norm() <= 1.) {
       reason = "WHEEL_RADAR_ONLY";
@@ -211,6 +319,26 @@ bool DelayedReplay::step(Snapshot& s,
     }
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+    if (stationary_config_.enabled) {
+      bool radar_valid = false;
+      bool complete = false;
+      double speed = std::numeric_limits<double>::quiet_NaN();
+      if (p->research) {
+        const auto& z = *p->research;
+        if (z.policy.valid() && z.velocity.allFinite() && p->stamp_ns == e.stamp_ns &&
+            z.axes >= 1 && z.axes <= 3) {
+          radar_valid = true;
+          speed = z.velocity.norm();
+          complete = (z.axes & 3) == 3;
+        }
+      } else if (p->stamp_ns == e.stamp_ns && std::isfinite(p->vy_mps)) {
+        radar_valid = true;
+        speed = std::abs(p->vy_mps);
+      }
+      s.stationary.observeRadar(
+          e.stamp_ns, radar_valid, complete, speed, stationary_config_);
+      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
     if (p->research) {
       const auto& z = *p->research;
       const auto& cfg = z.policy;
@@ -417,6 +545,12 @@ bool DelayedReplay::step(Snapshot& s,
     }
     if (k && k->use_y) {
       s.radar_last_kistler_y_ns = e.stamp_ns;
+    }
+    if (stationary_config_.enabled) {
+      if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {
+        s.stationary.observeLidarAccepted(e.stamp_ns, z->p_base.head<2>(), stationary_config_);
+        s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+      }
     }
   }
   if (update_trace) {
@@ -692,12 +826,21 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         return true;
       }
       std::string why;
+      if (stationary_config_.enabled &&
+          snapshots_[last].stationary.state() == StationaryState::INERTIALLY_STATIC) {
+        return stationaryPropagate(out, t, noise_, stationary_config_, &why);
+      }
       return advanceWithHeld(out, snapshots_[last].held, t, noise_, why);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
       std::string why;
-      if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
+      if (stationary_config_.enabled &&
+          prev.stationary.state() == StationaryState::INERTIALLY_STATIC) {
+        if (!stationaryPropagate(prev.estimate, t, noise_, stationary_config_, &why)) {
+          return false;
+        }
+      } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
         return false;
       }
       out = prev.estimate;

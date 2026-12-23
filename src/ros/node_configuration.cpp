@@ -57,6 +57,31 @@ void EskfNode::declareParameters()
   declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
+  declare_startup("stationary.enabled", false);
+  declare_startup("stationary.min_stop_sources", 2);
+  declare_startup("stationary.enter_duration_ms", 250.0);
+  declare_startup("stationary.static_enter_duration_ms", 500.0);
+  declare_startup("stationary.imu_freshness_ms", 50.0);
+  declare_startup("stationary.wheel_freshness_ms", 150.0);
+  declare_startup("stationary.kistler_freshness_ms", 250.0);
+  declare_startup("stationary.lidar_freshness_ms", 300.0);
+  declare_startup("stationary.radar_freshness_ms", 300.0);
+  declare_startup("stationary.radar_latency_ms", 90.0);
+  declare_startup("stationary.enter_speed_mps", 0.03);
+  declare_startup("stationary.lidar_enter_speed_mps", 0.05);
+  declare_startup("stationary.exit_speed_mps", 0.20);
+  declare_startup("stationary.imu_enter_gyro_rad_s", 0.03);
+  declare_startup("stationary.imu_static_gyro_rad_s", 0.015);
+  declare_startup("stationary.imu_exit_gyro_rad_s", 0.10);
+  declare_startup("stationary.imu_enter_accel_dev_mps2", 0.20);
+  declare_startup("stationary.imu_static_accel_dev_mps2", 0.10);
+  declare_startup("stationary.imu_exit_accel_dev_mps2", 0.60);
+  declare_startup("stationary.zupt_stddev_mps", 0.01);
+  declare_startup("stationary.zupt_interval_ms", 50.0);
+  declare_startup("stationary.zupt_nis_limit", 5.991464);
+  declare_startup("stationary.static_noise_multiplier", 1.0);
+  declare_startup("stationary.static_nis_limit", 12.591587);
+  declare_startup("stationary.lidar_isolation", false);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -258,6 +283,57 @@ void EskfNode::configureCore()
     estimator_->configureRearConstraint(sigma);
     RCLCPP_INFO(get_logger(), "Rear axle NHC enabled, lateral sigma %.4f m/s", sigma);
   }
+  {
+    StationaryConfig sc;
+    const auto interval = [this](const char* name) {
+      const double ms = get_parameter(name).as_double();
+      if (!std::isfinite(ms) || ms < 0. || ms > 1e7) {
+        throw std::invalid_argument(std::string("invalid stationary interval: ") + name);
+      }
+      return static_cast<int64_t>(std::llround(ms * 1e6));
+    };
+    sc.enabled = get_parameter("stationary.enabled").as_bool();
+    const auto min_sources = get_parameter("stationary.min_stop_sources").as_int();
+    if (min_sources < 0 || min_sources > std::numeric_limits<int>::max()) {
+      throw std::invalid_argument("invalid stationary.min_stop_sources");
+    }
+    sc.min_stop_sources = static_cast<int>(min_sources);
+    sc.enter_duration_ns = interval("stationary.enter_duration_ms");
+    sc.static_enter_duration_ns = interval("stationary.static_enter_duration_ms");
+    sc.imu_freshness_ns = interval("stationary.imu_freshness_ms");
+    sc.wheel_freshness_ns = interval("stationary.wheel_freshness_ms");
+    sc.kistler_freshness_ns = interval("stationary.kistler_freshness_ms");
+    sc.lidar_freshness_ns = interval("stationary.lidar_freshness_ms");
+    sc.radar_freshness_ns = interval("stationary.radar_freshness_ms");
+    sc.radar_latency_ns = interval("stationary.radar_latency_ms");
+    sc.enter_speed_mps = get_parameter("stationary.enter_speed_mps").as_double();
+    sc.lidar_enter_speed_mps = get_parameter("stationary.lidar_enter_speed_mps").as_double();
+    sc.exit_speed_mps = get_parameter("stationary.exit_speed_mps").as_double();
+    sc.imu_enter_gyro_rad_s = get_parameter("stationary.imu_enter_gyro_rad_s").as_double();
+    sc.imu_static_gyro_rad_s = get_parameter("stationary.imu_static_gyro_rad_s").as_double();
+    sc.imu_exit_gyro_rad_s = get_parameter("stationary.imu_exit_gyro_rad_s").as_double();
+    sc.imu_enter_accel_dev_mps2 =
+        get_parameter("stationary.imu_enter_accel_dev_mps2").as_double();
+    sc.imu_static_accel_dev_mps2 =
+        get_parameter("stationary.imu_static_accel_dev_mps2").as_double();
+    sc.imu_exit_accel_dev_mps2 = get_parameter("stationary.imu_exit_accel_dev_mps2").as_double();
+    sc.zupt_stddev_mps = get_parameter("stationary.zupt_stddev_mps").as_double();
+    sc.zupt_interval_ns = interval("stationary.zupt_interval_ms");
+    sc.zupt_nis_limit = get_parameter("stationary.zupt_nis_limit").as_double();
+    sc.static_noise_multiplier = get_parameter("stationary.static_noise_multiplier").as_double();
+    sc.static_nis_limit = get_parameter("stationary.static_nis_limit").as_double();
+    sc.lidar_isolation = get_parameter("stationary.lidar_isolation").as_bool();
+    estimator_->configureStationary(sc);
+    if (sc.enabled) {
+      RCLCPP_INFO(get_logger(),
+                  "Stationary detector enabled: min_sources=%d enter_ms=%.1f static_ms=%.1f "
+                  "zupt_sigma=%.4f",
+                  sc.min_stop_sources,
+                  sc.enter_duration_ns * 1e-6,
+                  sc.static_enter_duration_ns * 1e-6,
+                  sc.zupt_stddev_mps);
+    }
+  }
   estimator_->setReliabilityFirstLowSpeed(
       get_parameter("kistler.reliability_first_low_speed").as_bool());
   const auto kistler_variance = get_parameter("kistler.axis_variance_m2s2").as_double_array();
@@ -371,6 +447,11 @@ void EskfNode::configureCore()
           : std::nullopt;
   estimator_->configureGnssAutoRegion(gnss_auto_region);
   estimator_->configureLidar(lc);
+  if (get_parameter("stationary.enabled").as_bool() &&
+      get_parameter("stationary.lidar_isolation").as_bool() &&
+      lc.mode != LidarObservationManager::Mode::LegacyFixed) {
+    throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
+  }
   lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
     lidar_observation_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
