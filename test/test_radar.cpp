@@ -405,3 +405,14 @@ TEST(RadarMotion, DirectionalSpeedEnvelopeAndNumericalNis)
     EXPECT_EQ(e.P.llt().info(), Eigen::Success);
   }
 }
+
+TEST(Radar, Fa24R0SignedPlanarHuber)
+{
+  const Eigen::Vector3d motion(-.18, .04, .025);
+  auto points = rays(Eigen::Vector3d(motion.x(),motion.y(),0.), Eigen::Vector3d::Zero());
+  for (size_t i=0; i<points.size(); ++i)
+    points[i].radial += motion.z()*points[i].lever_cross_ray.z() + (i%5==0 ? 2. : 0.);
+  const auto fit = fitRadarFa24R0(points);
+  ASSERT_EQ(fit.axes,3) << fit.reason;
+  EXPECT_LT((fit.motion-motion).norm(),1e-8);
+}

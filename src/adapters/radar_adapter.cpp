@@ -55,7 +55,7 @@ void RadarAdapter::resetFrames()
 }
 
 std::optional<RadarAdapter::Bundle>
-RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask)
+RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask, bool fa24_r0)
 {
   if (i >= 4 || mask < 1 || mask > 15 || !(mask & (1 << i)) || !cloud ||
       cloud->header.frame_id != frames[i]) {
@@ -169,7 +169,7 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
           ++result.bad_quality[k];
           continue;
         }
-        if (z[4] < 20. || std::abs(z[3]) > z[4] * .50001) {
+        if (!fa24_r0 && (z[4] < 20. || std::abs(z[3]) > z[4] * .50001)) {
           ++result.alias[k];
           continue;
         }
@@ -188,7 +188,7 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
         ++count;
       }
     }
-    if (count < 10) {
+    if (!fa24_r0 && count < 10) {
       reason = "RADAR_POINTS";
       return {};
     }

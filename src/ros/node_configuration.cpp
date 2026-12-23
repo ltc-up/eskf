@@ -41,6 +41,7 @@ void EskfNode::declareParameters()
   declare_startup("radar.frames", 1);
   declare_startup("radar.add_fit", false);
   declare_startup("radar.corrected_m0", false);
+  declare_startup("radar.fa24_r0", false);
   declare_startup("radar.enter", .5);
   declare_startup("radar.exit", .8);
   declare_startup("radar.max_x", .5);
@@ -220,6 +221,10 @@ void EskfNode::configureCore()
   radar_policy_.frames = get_parameter("radar.frames").as_int();
   radar_policy_.add_fit = get_parameter("radar.add_fit").as_bool();
   radar_corrected_ = get_parameter("radar.corrected_m0").as_bool();
+  radar_fa24_r0_ = get_parameter("radar.fa24_r0").as_bool();
+  if (radar_fa24_r0_ && (radar_policy_.mode != "B" || radar_corrected_)) {
+    throw std::invalid_argument("FA24 R0 requires legacy lateral mode B");
+  }
   radar_policy_.enter = get_parameter("radar.enter").as_double();
   radar_policy_.exit = get_parameter("radar.exit").as_double();
   radar_policy_.max_x = get_parameter("radar.max_x").as_double();

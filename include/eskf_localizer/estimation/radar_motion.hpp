@@ -39,6 +39,9 @@ struct RadarFitOptions
 };
 
 // One bit selects M1. Multiple bits select M2. No IMU, wheel or filter seed.
+// Historical FA24 R0 planar Huber fit, with yaw rate estimated jointly.
+RadarMotion fitRadarFa24R0(const std::vector<RadarPoint>&);
+
 RadarMotion
 fitRadarMotion(const std::vector<RadarPoint>&, int mask, const RadarFitOptions& options = {});
 } // namespace eskf_localizer

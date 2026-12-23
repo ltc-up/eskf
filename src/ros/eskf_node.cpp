@@ -1074,7 +1074,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   std::string reason;
-  auto b = radar_adapter_->ingest(index, cloud, reason);
+  auto b = radar_adapter_->ingest(index, cloud, reason, 15, radar_fa24_r0_);
   if (!b) {
     if (reason != "SYNC_WAIT" && reason != "DUPLICATE_OR_OLD") {
       radar_gate_ = {};
@@ -1170,6 +1170,16 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
   }
   if (!RadarAdapter::eligible(w->median_mps, v, (p - q).head<2>().norm(), dt_ns * 1e-9, kistler)) {
     reject(kistler ? "RADAR_KISTLER_PRIORITY" : "RADAR_LOW_SPEED_GUARD");
+    return;
+  }
+  if (radar_fa24_r0_) {
+    const auto fit = fitRadarFa24R0(b->points);
+    if (fit.axes != 3) {
+      estimator_->record("RADAR", false, t, fit.reason);
+      return;
+    }
+    RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
+    addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
   auto fit = RadarAdapter::estimate(b->points, omega, w->median_mps, reason);
