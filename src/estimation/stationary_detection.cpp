@@ -246,7 +246,8 @@ void StationaryDetector::evaluate(int64_t now_ns,
     if (!fresh(now_ns, evidence.stamp_ns, std::max(life_ns, latency_ns))) {
       return;
     }
-    if (evidence.speed_mps > config.exit_speed_mps) {
+    const double speed = std::abs(evidence.speed_mps);
+    if (speed > config.exit_speed_mps) {
       motion = true;
       conflict = true;
       return;
@@ -254,7 +255,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
     if (require_complete && !evidence.complete) {
       return;
     }
-    if (evidence.speed_mps <= enter_threshold) {
+    if (speed <= enter_threshold) {
       ++stop_sources;
     }
   };

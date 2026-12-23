@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <functional>
+#include <vector>
 
+#include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/estimation/stationary_detection.hpp"
 #include "eskf_localizer/measurements/stationary_constraint.hpp"
 
@@ -16,6 +19,48 @@ StationaryConfig enabledConfig()
 }
 
 ImuSample stillImu(int64_t stamp_ns)
+{
+  ImuSample s;
+  s.stamp_ns = stamp_ns;
+  s.force = Eigen::Vector3d(0.0, 0.0, 9.80665);
+  return s;
+}
+
+void feedStill(StationaryDetector& d,
+               const StationaryConfig& c,
+               int64_t t,
+               double wheel_speed = 0.0,
+               double kistler_speed = 0.0)
+{
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, wheel_speed, true, true, c);
+  d.observeKistler(t, true, kistler_speed, c);
+  d.evaluate(t, c, 9.80665);
+}
+
+int64_t makeStatic(StationaryDetector& d, const StationaryConfig& c, bool with_lidar = false)
+{
+  int64_t t = 0;
+  for (int i = 0; i <= 20; ++i, t += 50000000LL) {
+    if (with_lidar) {
+      const double jitter = (i % 2 == 0) ? 0.01 : -0.01;
+      d.observeLidarAccepted(t, Eigen::Vector2d(10.0 + jitter, -5.0 - jitter), c);
+    }
+    feedStill(d, c, t);
+  }
+  EXPECT_EQ(d.state(), StationaryState::INERTIALLY_STATIC);
+  return t - 50000000LL;
+}
+
+Estimate replayEstimate(int64_t stamp_ns)
+{
+  Estimate e;
+  e.x.stamp_ns = stamp_ns;
+  e.P = Eigen::Matrix<double, 15, 15>::Identity();
+  return e;
+}
+
+ImuSample replayStill(int64_t stamp_ns)
 {
   ImuSample s;
   s.stamp_ns = stamp_ns;
@@ -177,4 +222,346 @@ TEST(Stationary, ZuptAndInertialJacobiansMatchFiniteDifference)
     h.tail<3>() = s.R * (sample.force - s.ba) + noise.gravity_map_m_s2;
     return h;
   });
+}
+
+TEST(StationaryFaults, WheelStuckZeroWhileSlidingDoesNotLock)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = 0;
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, 0.0, true, true, c);
+  d.observeKistler(t, true, 0.8, c);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+
+  // Wheel zero plus moving NDT with no Kistler is also rejected.
+  StationaryDetector lidar_only;
+  for (int i = 0; i < 20; ++i, t += 50000000LL) {
+    lidar_only.observeImu(stillImu(t), c);
+    lidar_only.observeWheel(t, 0.0, true, true, c);
+    lidar_only.observeLidarAccepted(t, Eigen::Vector2d(0.05 * i, 0.0), c);
+    lidar_only.evaluate(t, c, 9.80665);
+  }
+  EXPECT_EQ(lidar_only.state(), StationaryState::MOVING);
+  EXPECT_FALSE(lidar_only.zuptActive());
+}
+
+TEST(StationaryFaults, ConstantLowSpeedWithQuietImuIsNotStopped)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = 0;
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, 0.6, true, true, c);
+  d.observeKistler(t, true, 0.6, c);
+  d.observeRadar(t, true, true, 0.6, c);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  EXPECT_FALSE(d.zuptActive());
+}
+
+TEST(StationaryFaults, BrakePitchReboundBlocksStaticBiasLearning)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = 0;
+  feedStill(d, c, 0);
+  feedStill(d, c, 250000000LL);
+  EXPECT_EQ(d.state(), StationaryState::TRANSLATION_STOPPED);
+  for (t = 300000000LL; t <= 1200000000LL; t += 50000000LL) {
+    ImuSample imu = stillImu(t);
+    imu.force.z() += 0.30; // pitch/vertical rebound above quiet gate, below exit
+    d.observeImu(imu, c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeKistler(t, true, 0.0, c);
+    d.evaluate(t, c, 9.80665);
+    EXPECT_NE(d.state(), StationaryState::INERTIALLY_STATIC);
+    EXPECT_FALSE(d.staticUpdateActive());
+  }
+  // Only after rebound settles for the full static-quiet delay may D2 enter.
+  for (t = 1250000000LL; t <= 2300000000LL; t += 50000000LL) feedStill(d, c, t);
+  EXPECT_EQ(d.state(), StationaryState::INERTIALLY_STATIC);
+}
+
+TEST(StationaryFaults, VibrationDuringStopLeavesStaticMode)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  const int64_t t = makeStatic(d, c);
+  ImuSample vibr = stillImu(t + 50000000LL);
+  vibr.force.z() += 0.30;
+  d.observeImu(vibr, c);
+  d.observeWheel(t + 50000000LL, 0.0, true, true, c);
+  d.observeKistler(t + 50000000LL, true, 0.0, c);
+  d.evaluate(t + 50000000LL, c, 9.80665);
+  EXPECT_FALSE(d.staticUpdateActive());
+  EXPECT_FALSE(d.zuptActive());
+}
+
+TEST(StationaryFaults, SensorDropoutAndRadarLatencyNeverFillZero)
+{
+  StationaryConfig c = enabledConfig();
+  StationaryDetector d;
+  const int64_t t0 = 1000000000LL;
+  d.observeImu(stillImu(t0), c);
+  d.observeWheel(t0, 0.0, true, true, c);
+  d.observeKistler(t0, false, 0.0, c);
+  d.observeRadar(t0, true, true, 0.0, c);
+  d.evaluate(t0, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  EXPECT_EQ(d.status(c).stop_sources, 1);
+
+  // Radar latency: physical stamp t0 is not usable until t0 + 90 ms.
+  d.observeImu(stillImu(t0 + 50000000LL), c);
+  d.observeWheel(t0 + 50000000LL, 0.0, true, true, c);
+  d.evaluate(t0 + 50000000LL, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+
+  d.observeImu(stillImu(t0 + 90000000LL), c);
+  d.observeWheel(t0 + 90000000LL, 0.0, true, true, c);
+  d.evaluate(t0 + 90000000LL, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::STOP_CANDIDATE);
+
+  // Stale Wheel/Radar cannot keep a stop alive.
+  d.observeImu(stillImu(t0 + 600000000LL), c);
+  d.evaluate(t0 + 600000000LL, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(StationaryFaults, RadarStaticConsensusCannotOverrideMotion)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  bool ever_active = false;
+  int64_t t = 0;
+  for (int i = 0; i < 20; ++i, t += 50000000LL) {
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeRadar(t, true, true, 0.0, c);
+    d.observeLidarAccepted(t, Eigen::Vector2d(0.05 * i, 0.0), c);
+    d.evaluate(t, c, 9.80665);
+    ever_active = ever_active || d.zuptActive();
+  }
+  EXPECT_FALSE(ever_active);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(StationaryFaults, SuddenAccelerationExitsStaticImmediately)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = makeStatic(d, c) + 50000000LL;
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, 1.0, true, true, c);
+  d.observeKistler(t, true, 1.0, c);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  EXPECT_FALSE(d.staticUpdateActive());
+  EXPECT_FALSE(d.zuptActive());
+  for (int i = 0; i < 4; ++i) {
+    t += 50000000LL;
+    feedStill(d, c, t, 1.0, 1.0);
+    EXPECT_EQ(d.state(), StationaryState::MOVING);
+  }
+}
+
+TEST(StationaryFaults, ReverseCreepIsNotTreatedAsSignedStop)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = makeStatic(d, c, true);
+  t += 50000000LL;
+  // Wheel is signed: reverse creep is a magnitude > enter_speed and must not
+  // count as a stop vote just because the signed value is negative.
+  d.observeLidarAccepted(t, Eigen::Vector2d(10.0, -5.0), c);
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, -0.08, true, true, c);
+  d.observeKistler(t, true, 0.08, c);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_FALSE(d.staticUpdateActive());
+  EXPECT_FALSE(d.zuptActive());
+
+  d.observeImu(stillImu(t + 50000000LL), c);
+  d.observeWheel(t + 50000000LL, -0.25, true, true, c);
+  d.evaluate(t + 50000000LL, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(StationaryFaults, LongStationaryThenRestartRecoversAndDoesNotRelock)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = 1000000000LL;
+  feedStill(d, c, t);
+  for (int i = 0; i < 340; ++i, t += 50000000LL) feedStill(d, c, t);
+  EXPECT_EQ(d.state(), StationaryState::INERTIALLY_STATIC);
+  const uint64_t before = d.status(c).static_applied;
+  feedStill(d, c, t, 0.8, 0.8);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  for (int i = 0; i < 40; ++i, t += 50000000LL) {
+    feedStill(d, c, t, 0.8, 0.8);
+    EXPECT_EQ(d.state(), StationaryState::MOVING);
+    EXPECT_FALSE(d.zuptActive());
+  }
+  EXPECT_EQ(d.status(c).static_applied, before);
+  // Re-entering requires fresh persistent candidate evidence.
+  feedStill(d, c, t, 0.0, 0.0);
+  EXPECT_EQ(d.state(), StationaryState::STOP_CANDIDATE);
+}
+
+TEST(StationaryFaults, ImuSwitchGapInvalidatesStopUntilRequalified)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  int64_t t = makeStatic(d, c) + 50000000LL;
+  const int64_t stale = t + 200000000LL;
+  d.observeWheel(stale, 0.0, true, true, c);
+  d.observeKistler(stale, true, 0.0, c);
+  d.evaluate(stale, c, 9.80665); // TS is stale by 150 ms > 50 ms
+  EXPECT_FALSE(d.status(c).imu_fresh);
+  EXPECT_FALSE(d.zuptActive());
+  EXPECT_FALSE(d.staticUpdateActive());
+
+  t = stale;
+  for (int i = 0; i < 22; ++i, t += 50000000LL) feedStill(d, c, t);
+  EXPECT_EQ(d.state(), StationaryState::INERTIALLY_STATIC);
+}
+
+TEST(StationaryFaults, NdtAbsoluteOffsetAndAbnormalJumpDuringStop)
+{
+  const auto c = enabledConfig();
+  StationaryDetector d;
+  const Eigen::Vector2d offset(1000.0, -500.0);
+  int64_t t = 0;
+  for (int i = 0; i < 15; ++i, t += 50000000LL) {
+    const double jitter = (i % 2 == 0) ? 0.01 : -0.01;
+    d.observeLidarAccepted(t, offset + Eigen::Vector2d(jitter, -jitter), c);
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_EQ(d.state(), StationaryState::TRANSLATION_STOPPED);
+
+  // A 0.5 m single-scan jump is nonphysical motion evidence and withdraws ZUPT.
+  t += 50000000LL;
+  d.observeLidarAccepted(t, offset + Eigen::Vector2d(0.5, 0.0), c);
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, 0.0, true, true, c);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  EXPECT_FALSE(d.zuptActive());
+
+  // Stable new absolute coordinate re-enters only after window + enter delay.
+  const Eigen::Vector2d moved = offset + Eigen::Vector2d(0.5, 0.0);
+  for (int i = 0; i < 40; ++i, t += 50000000LL) {
+    const double jitter = (i % 2 == 0) ? 0.01 : -0.01;
+    d.observeLidarAccepted(t, moved + Eigen::Vector2d(jitter, -jitter), c);
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_TRUE(d.state() == StationaryState::TRANSLATION_STOPPED ||
+              d.state() == StationaryState::INERTIALLY_STATIC);
+}
+
+TEST(StationaryConstraint, StationaryPropagateHoldsStateAndRejectsLateOrGap)
+{
+  Estimate e = replayEstimate(1000000000LL);
+  e.x.p = Eigen::Vector3d(1.0, -2.0, 0.3);
+  e.x.v = Eigen::Vector3d(0.4, -0.1, 0.0);
+  e.x.R = so3Exp(Eigen::Vector3d(0.01, 0.02, 0.3));
+  e.x.bg = Eigen::Vector3d(0.001, -0.002, 0.003);
+  e.x.ba = Eigen::Vector3d(0.01, -0.02, 0.03);
+  const Estimate before = e;
+  const ImuNoise noise;
+  StationaryConfig c;
+  std::string why;
+  ASSERT_TRUE(stationaryPropagate(e, 1050000000LL, noise, c, &why)) << why;
+  EXPECT_EQ(e.x.stamp_ns, 1050000000LL);
+  EXPECT_EQ(e.x.p, before.x.p);
+  EXPECT_EQ(e.x.v, before.x.v);
+  EXPECT_EQ(e.x.R, before.x.R);
+  EXPECT_EQ(e.x.bg, before.x.bg);
+  EXPECT_EQ(e.x.ba, before.x.ba);
+  EXPECT_GT(e.P(9, 9), before.P(9, 9));
+  EXPECT_GT(e.P(12, 12), before.P(12, 12));
+  EXPECT_TRUE(e.P.llt().info() == Eigen::Success);
+  EXPECT_FALSE(stationaryPropagate(e, 1049000000LL, noise, c, &why));
+  EXPECT_EQ(why, "LATE");
+  EXPECT_FALSE(stationaryPropagate(e, 1200000000LL, noise, c, &why));
+  EXPECT_EQ(why, "IMU_INTERVAL");
+}
+
+TEST(ReplayStationary, LateMotionEvidenceWithdrawsStopAndMatchesOrderedReplay)
+{
+  const int64_t base_ns = 1000000000LL;
+  const auto noise = ImuNoise{};
+  StationaryConfig c = enabledConfig();
+  c.enter_duration_ns = 250000000LL;
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+
+  std::vector<SensorEvent> events;
+  uint64_t id = 1;
+  for (int i = 1; i <= 10; ++i) {
+    const int64_t t = base_ns + i * 50000000LL;
+    ImuSample imu = replayStill(t);
+    events.emplace_back(t, id++, imu);
+    WheelVelocityMeasurement w;
+    w.stamp_ns = t;
+    w.valid = true;
+    w.speed_m_s = 0.0;
+    events.emplace_back(t, id++, w);
+    OpticalVelocityMeasurement k;
+    k.stamp_ns = t;
+    k.xy = Eigen::Vector2d::Zero();
+    k.use_x = true;
+    k.use_y = true;
+    k.status_good = true;
+    events.emplace_back(t, id++, k);
+  }
+
+  DelayedReplay replay(replayEstimate(base_ns), replayStill(base_ns), noise, zero, zero, zero,
+                       Eigen::Matrix3d::Identity());
+  replay.configureStationary(c);
+  replay.setHorizon(1000000000LL);
+  for (const auto& e : events) {
+    ASSERT_TRUE(replay.ingest(e).accepted);
+  }
+  EXPECT_TRUE(replay.stationaryState() == StationaryState::TRANSLATION_STOPPED ||
+              replay.stationaryState() == StationaryState::INERTIALLY_STATIC);
+
+  // Late high-speed Kistler event physically precedes the current frontier.
+  OpticalVelocityMeasurement late;
+  late.stamp_ns = base_ns + 460000000LL;
+  late.xy = Eigen::Vector2d(1.0, 0.0);
+  late.use_x = true;
+  late.use_y = true;
+  late.status_good = true;
+  const auto late_result = replay.ingest({late.stamp_ns, 999, late});
+  ASSERT_TRUE(late_result.accepted) << late_result.reason;
+  EXPECT_GT(late_result.replayed, 0u);
+  EXPECT_GT(late_result.replayed, 0u);
+  EXPECT_EQ(replay.stationaryState(), StationaryState::STOP_CANDIDATE);
+
+  // The same final event set in order must produce the same posterior.
+  DelayedReplay ordered(replayEstimate(base_ns), replayStill(base_ns), noise, zero, zero, zero,
+                        Eigen::Matrix3d::Identity());
+  ordered.configureStationary(c);
+  ordered.setHorizon(1000000000LL);
+  for (const auto& e : events) {
+    ASSERT_TRUE(ordered.ingest(e).accepted);
+  }
+  ASSERT_TRUE(ordered.ingest({late.stamp_ns, 999, late}).accepted);
+  const Estimate a = replay.current();
+  const Estimate b = ordered.current();
+  EXPECT_NEAR((a.x.p - b.x.p).norm(), 0.0, 1e-10);
+  EXPECT_NEAR((a.x.v - b.x.v).norm(), 0.0, 1e-10);
+  EXPECT_NEAR((a.x.bg - b.x.bg).norm(), 0.0, 1e-10);
+  EXPECT_NEAR((a.P - b.P).norm(), 0.0, 1e-10);
+  EXPECT_EQ(replay.stationaryState(), ordered.stationaryState());
+
+  // Duplicate identity/stamp and out-of-horizon insertions are rejected.
+  EXPECT_EQ(replay.ingest({late.stamp_ns, 999, late}).reason, "DUPLICATE");
+  EXPECT_EQ(replay.ingest({late.stamp_ns, 1000, late}).reason, "DUPLICATE_HEADER_STAMP");
 }
