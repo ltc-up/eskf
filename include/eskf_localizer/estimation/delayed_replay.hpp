@@ -196,7 +196,9 @@ public:
     if (!events_.empty()) {
       throw std::logic_error("lidar policy requires empty replay epoch");
     }
-    if (stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
+    if ((stationary_config_.ndt_horizontal_variance_scale > 1.0 ||
+         (stationary_config_.creep_ndt_lateral_variance_scale > 1.0 ||
+          stationary_config_.first_zupt_half_information)) &&
         config.mode != LidarObservationManager::Mode::LegacyFixed) {
       throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
     }

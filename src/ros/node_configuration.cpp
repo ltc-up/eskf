@@ -90,6 +90,8 @@ void EskfNode::declareParameters()
   declare_startup("stationary.static_nis_limit", 12.591587);
   declare_startup("stationary.lidar_isolation", false);
   declare_startup("stationary.ndt_horizontal_variance_scale", 1.0);
+  declare_startup("stationary.first_zupt_half_information", false);
+  declare_startup("stationary.creep_ndt_lateral_variance_scale", 1.0);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -358,6 +360,10 @@ void EskfNode::configureCore()
     sc.lidar_isolation = get_parameter("stationary.lidar_isolation").as_bool();
     sc.ndt_horizontal_variance_scale =
         get_parameter("stationary.ndt_horizontal_variance_scale").as_double();
+    sc.first_zupt_half_information =
+        get_parameter("stationary.first_zupt_half_information").as_bool();
+    sc.creep_ndt_lateral_variance_scale =
+        get_parameter("stationary.creep_ndt_lateral_variance_scale").as_double();
     estimator_->configureStationary(sc);
     if (sc.enabled) {
       RCLCPP_INFO(get_logger(),

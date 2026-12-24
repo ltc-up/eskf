@@ -96,7 +96,8 @@ void DelayedReplay::configureStationary(const StationaryConfig& config)
   if (!config.valid(&why)) {
     throw std::invalid_argument("stationary config: " + why);
   }
-  if (config.ndt_horizontal_variance_scale > 1.0 &&
+  if ((config.ndt_horizontal_variance_scale > 1.0 ||
+       (config.creep_ndt_lateral_variance_scale > 1.0 || config.first_zupt_half_information)) &&
       lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
     throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
   }
@@ -171,13 +172,40 @@ bool DelayedReplay::step(Snapshot& s,
         }
       }
       if (s.stationary.zuptDue(e.stamp_ns, stationary_config_)) {
-        const auto observation =
+        auto observation =
             rearAxleHorizontalZupt(s.estimate.x, p->omega, imu_offset_, stationary_config_);
-        auto r = josephUpdate(s.estimate, observation);
+        const bool first = s.stationary.firstZuptInLock();
+        const bool half = stationary_config_.first_zupt_half_information && first;
+        const Estimate before_zupt = s.estimate;
+        UpdateResult base;
+        if (half) {
+          Estimate probe = s.estimate;
+          base = josephUpdate(probe, observation);
+          if (base.accepted) {
+            const Eigen::MatrixXd S = observation.H * s.estimate.P * observation.H.transpose() +
+                                      observation.R;
+            observation.R += S;
+            observation.nis_limit = 0.;
+          }
+        }
+        // Do not use stationary_attempted here: a separate static inertial
+        // update may already have run and must not suppress the legacy ZUPT.
+        auto r = half && !base.accepted ? base : josephUpdate(s.estimate, observation);
         if (r.accepted) {
+          if (first) {
+            const Eigen::Vector3d dp =
+                (s.estimate.x.p - s.estimate.x.R * imu_offset_) -
+                (before_zupt.x.p - before_zupt.x.R * imu_offset_);
+            s.stationary.noteFirstZupt(e.stamp_ns, half, half ? base.nis : r.nis,
+                                       r.nis, dp);
+          }
           s.stationary.noteZuptApplied(e.stamp_ns);
         } else {
           s.stationary.noteZuptRejected(e.stamp_ns);
+        }
+        if (half) {
+          r.raw_nis = base.nis;
+          r.gate_measurement_covariance = base.measurement_covariance;
         }
         stationary_update = std::move(r);
         stationary_attempted = true;
@@ -197,7 +225,8 @@ bool DelayedReplay::step(Snapshot& s,
   }
   LinearizedObservation o;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
-    if (stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
+    if ((stationary_config_.ndt_horizontal_variance_scale > 1.0 ||
+         stationary_config_.creep_ndt_lateral_variance_scale > 1.0) &&
         e.robust_mode != SensorEvent::RobustMode::None) {
       reason = "STATIONARY_NDT_ROBUST_MODE_CONFLICT";
       return true;
@@ -470,8 +499,12 @@ bool DelayedReplay::step(Snapshot& s,
   const bool stationary_ndt_scale = o.source == "LIDAR" &&
       stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
       s.stationary.zuptActive();
-  const Eigen::MatrixXd stationary_base_R = stationary_ndt_scale ? o.R : Eigen::MatrixXd{};
-  const double stationary_base_nis_limit = stationary_ndt_scale ? o.nis_limit : 0.;
+  const bool creep_ndt_scale = o.source == "LIDAR" && !stationary_ndt_scale &&
+      stationary_config_.creep_ndt_lateral_variance_scale > 1.0 &&
+      s.stationary.qualifiedCreep(e.stamp_ns, stationary_config_);
+  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale;
+  const Eigen::MatrixXd stationary_base_R = ndt_scale ? o.R : Eigen::MatrixXd{};
+  const double stationary_base_nis_limit = ndt_scale ? o.nis_limit : 0.;
   Eigen::VectorXd raw;
   double robust_distance = 0.;
   double raw_nis = 0.;
@@ -547,7 +580,7 @@ bool DelayedReplay::step(Snapshot& s,
     raw_observation.R = gate_R;
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
-  if (stationary_ndt_scale) {
+  if (ndt_scale) {
     // Check the unchanged physical innovation against the original NIS gate.
     // The probe is disposable; a rejected observation cannot alter the state.
     Estimate probe = s.estimate;
@@ -563,9 +596,20 @@ bool DelayedReplay::step(Snapshot& s,
       reason = o.source + ":" + base_result.reason;
       return true;
     }
-    const double root_scale = std::sqrt(stationary_config_.ndt_horizontal_variance_scale);
-    o.R.topRows(2) *= root_scale;
-    o.R.leftCols(2) *= root_scale;
+    if (stationary_ndt_scale) {
+      const double root_scale = std::sqrt(stationary_config_.ndt_horizontal_variance_scale);
+      o.R.topRows(2) *= root_scale;
+      o.R.leftCols(2) *= root_scale;
+    } else {
+      const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
+      const Eigen::Vector2d lateral(-forward.y(), forward.x());
+      const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
+          (std::sqrt(stationary_config_.creep_ndt_lateral_variance_scale) - 1.) *
+          lateral * lateral.transpose();
+      Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
+      transform.topLeftCorner<2, 2>() = D;
+      o.R = transform * o.R * transform.transpose();
+    }
     o.nis_limit = 0.; // acceptance was decided under the base covariance
     raw_nis = base_result.nis;
   }
@@ -640,13 +684,16 @@ bool DelayedReplay::step(Snapshot& s,
     }
     if (e.robust_mode == SensorEvent::RobustMode::None) {
       r.raw_innovation = o.residual;
-      r.raw_nis = stationary_ndt_scale ? raw_nis : r.nis;
-      r.gate_measurement_covariance = stationary_ndt_scale ? stationary_base_R : o.R;
+      r.raw_nis = ndt_scale ? raw_nis : r.nis;
+      r.gate_measurement_covariance = ndt_scale ? stationary_base_R : o.R;
     }
     r.stationary_ndt_horizontal_variance_scale = stationary_ndt_scale ?
-        stationary_config_.ndt_horizontal_variance_scale : 1.0;
+        stationary_config_.ndt_horizontal_variance_scale :
+        (creep_ndt_scale ? stationary_config_.creep_ndt_lateral_variance_scale : 1.0);
+    r.stationary_ndt_scale_mode = stationary_ndt_scale ? "strict_xy" :
+                                  (creep_ndt_scale ? "creep_lateral" : "none");
     r.stationary_state_at_observation = stationaryStateName(s.stationary.state());
-    if (stationary_ndt_scale) {
+    if (ndt_scale) {
       r.raw_model_nis = raw_nis;
       r.nis_limit = stationary_base_nis_limit;
     }

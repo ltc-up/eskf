@@ -36,6 +36,14 @@ bool StationaryConfig::valid(std::string* reason) const
        (!enabled || !strict_radar_stop || lidar_isolation))) {
     return fail("NDT horizontal variance scale requires strict Radar stop without isolation");
   }
+  if ((first_zupt_half_information || creep_ndt_lateral_variance_scale > 1.0) &&
+      (!enabled || !strict_radar_stop || lidar_isolation)) {
+    return fail("stationary research options require strict Radar stop without isolation");
+  }
+  if (!std::isfinite(creep_ndt_lateral_variance_scale) ||
+      creep_ndt_lateral_variance_scale < 1.0) {
+    return fail("invalid creep NDT lateral variance scale");
+  }
   if (!(enter_duration_ns >= 0) || !(static_enter_duration_ns >= 0)) {
     return fail("negative stationary duration");
   }
@@ -442,6 +450,51 @@ void StationaryDetector::evaluate(int64_t now_ns,
   }
 }
 
+bool StationaryDetector::qualifiedCreep(int64_t now_ns, const StationaryConfig& config) const
+{
+  if (!config.enabled || !config.strict_radar_stop || zuptActive() ||
+      !last_imu_fresh_ || !last_imu_quiet_) return false;
+  const auto fast_lidar = [&](const std::deque<LidarPoint>& points) {
+    double speed = 0.;
+    if (windowSpeed(points, now_ns, config, &speed) &&
+        speed > config.lidar_exit_speed_mps) return true;
+    if (points.size() < 4 ||
+        !fresh(now_ns, points.back().stamp_ns, config.lidar_freshness_ns)) return false;
+    for (size_t i = points.size() - 3; i < points.size(); ++i) {
+      const auto& a = points[i - 1];
+      const auto& b = points[i];
+      const int64_t dt = b.stamp_ns - a.stamp_ns;
+      if (dt < config.lidar_min_interval_ns || dt > config.lidar_max_interval_ns ||
+          (b.xy - a.xy).norm() / (dt * 1e-9) <= config.lidar_exit_speed_mps)
+        return false;
+    }
+    return true;
+  };
+  if (fast_lidar(lidar_raw_) || fast_lidar(lidar_accepted_)) return false;
+  const auto eligible = [&](const Evidence& e, int64_t life) {
+    return e.valid && e.complete && fresh(now_ns, e.stamp_ns, life) &&
+           std::abs(e.speed_mps) <= config.enter_speed_mps;
+  };
+  bool radar = false;
+  for (auto it = radar_history_.rbegin(); it != radar_history_.rend(); ++it) {
+    if (it->stamp_ns > now_ns || it->available_ns > now_ns) continue;
+    // Newly available high-speed evidence must veto even before maturation.
+    if (!it->valid || !it->complete || !fresh(now_ns, it->stamp_ns, config.radar_freshness_ns) ||
+        !std::isfinite(it->speed_mps) || std::abs(it->speed_mps) > config.enter_speed_mps) return false;
+    if (now_ns < it->stamp_ns + config.radar_latency_ns) continue;
+    radar = eligible(*it, config.radar_freshness_ns);
+    break;
+  }
+  const bool wheel_fresh = wheel_.valid && wheel_.complete &&
+      fresh(now_ns, wheel_.stamp_ns, config.wheel_freshness_ns);
+  const bool kistler_fresh = kistler_.valid && kistler_.complete &&
+      fresh(now_ns, kistler_.stamp_ns, config.kistler_freshness_ns);
+  if (wheel_fresh && std::abs(wheel_.speed_mps) > config.enter_speed_mps) return false;
+  if (kistler_fresh && std::abs(kistler_.speed_mps) > config.enter_speed_mps) return false;
+  return radar && (eligible(wheel_, config.wheel_freshness_ns) ||
+                   eligible(kistler_, config.kistler_freshness_ns));
+}
+
 bool StationaryDetector::zuptDue(int64_t now_ns, const StationaryConfig& config) const
 {
   return zuptActive() && (last_zupt_ns_ < 0 || now_ns < last_zupt_ns_ ||
@@ -487,6 +540,11 @@ StationaryStatus StationaryDetector::status(const StationaryConfig& config) cons
   out.static_rejected = static_rejected_;
   out.last_zupt_ns = last_zupt_ns_ < 0 ? 0 : last_zupt_ns_;
   out.last_static_ns = last_static_ns_ < 0 ? 0 : last_static_ns_;
+  out.first_zupt_header_ns = first_zupt_header_ns_;
+  out.first_zupt_half = first_zupt_half_;
+  out.first_zupt_base_nis = first_zupt_base_nis_;
+  out.first_zupt_update_nis = first_zupt_update_nis_;
+  out.first_zupt_base_delta_map = first_zupt_base_delta_map_;
   return out;
 }
 

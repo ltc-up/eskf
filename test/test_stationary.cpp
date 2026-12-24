@@ -793,3 +793,136 @@ TEST(Stationary, NdtHorizontalScaleRequiresStrictResearchConfiguration)
   c.ndt_horizontal_variance_scale = std::numeric_limits<double>::infinity();
   EXPECT_FALSE(c.valid());
 }
+
+TEST(Stationary, FirstZuptFlagResetsOnlyAfterLockExit)
+{
+  StationaryConfig c = enabledConfig();
+  c.strict_radar_stop = true;
+  c.enter_duration_ns = 0;
+  StationaryDetector d;
+  for (int i = 1; i <= 8; ++i) {
+    const int64_t t = i * 50000000LL;
+    feedStill(d, c, t);
+    d.observeRadar(t, true, true, 0., c, t);
+    d.evaluate(t, c, 9.80665);
+  }
+  ASSERT_TRUE(d.zuptActive());
+  EXPECT_TRUE(d.firstZuptInLock());
+  d.noteZuptApplied(400000000LL);
+  EXPECT_FALSE(d.firstZuptInLock());
+  const int64_t t = 450000000LL;
+  d.observeRadar(t, true, true, .1, c, t);
+  d.evaluate(t, c, 9.80665);
+  EXPECT_FALSE(d.zuptActive());
+  EXPECT_TRUE(d.firstZuptInLock());
+}
+
+TEST(Stationary, SignedCreepNeedsFreshIndependentEvidence)
+{
+  StationaryConfig c = enabledConfig();
+  c.strict_radar_stop = true;
+  StationaryDetector d;
+  const int64_t t = 1000000000LL;
+  d.observeImu(stillImu(t), c);
+  d.observeWheel(t, -.02, true, true, c);
+  d.observeRadar(t, true, true, .02, c, t);
+  d.observeImu(stillImu(t + c.radar_latency_ns), c);
+  d.evaluate(t + c.radar_latency_ns, c, 9.80665);
+  EXPECT_TRUE(d.qualifiedCreep(t + c.radar_latency_ns, c));
+  d.observeWheel(t + 1, .2, true, true, c);
+  EXPECT_FALSE(d.qualifiedCreep(t + c.radar_latency_ns, c));
+  d.observeWheel(t + 1, -.02, true, true, c);
+  EXPECT_FALSE(d.qualifiedCreep(t + c.radar_freshness_ns + 1, c));
+}
+
+TEST(StationaryDetector, CreepCannotUseFutureRadarArrival)
+{
+  auto c = enabledConfig(); c.strict_radar_stop = true;
+  StationaryDetector d;
+  const int64_t t = 1000000000LL, now = t + c.radar_latency_ns;
+  d.observeImu(stillImu(now), c);
+  d.observeWheel(now, .02, true, true, c);
+  d.observeRadar(t, true, true, .02, c, now + 100000000LL);
+  d.evaluate(now, c, 9.80665);
+  EXPECT_FALSE(d.qualifiedCreep(now, c));
+}
+
+TEST(ReplayStationary, FirstZuptHalfGainAndNextBaseUpdate)
+{
+  const int64_t base = 1000000000LL;
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  auto run = [&](bool half) {
+    auto initial = replayEstimate(base);
+    initial.P = .01 * Matrix15::Identity();
+    initial.P(1,4) = initial.P(4,1) = .004;
+    initial.x.v.y() = .02;
+    DelayedReplay r(initial, replayStill(base), {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    auto c = enabledConfig(); c.strict_radar_stop=true; c.enter_duration_ns=100000000LL;
+    c.first_zupt_half_information=half;
+    r.configureStationary(c); uint64_t id=1;
+    std::vector<UpdateResult> updates;
+    for(int i=1;i<=16;++i) {
+      const int64_t t=base+i*50000000LL;
+      auto u=r.ingest({t,id++,replayStill(t)});
+      EXPECT_TRUE(u.accepted);
+      if(u.update.accepted && u.update.measurement_covariance.rows()==2) updates.push_back(u.update);
+      WheelVelocityMeasurement w; w.stamp_ns=t; w.valid=true; w.variance=.25;
+      EXPECT_TRUE(r.ingest({t,id++,w}).accepted);
+      RadarLateralMeasurement radar; radar.stamp_ns=t; radar.planar_evidence_valid=true;
+      radar.planar_evidence_mps=Eigen::Vector2d::Zero(); radar.evidence_available_ns=t;
+      radar.evidence_only=true;
+      EXPECT_TRUE(r.ingest({t,id++,radar}).accepted);
+    }
+    EXPECT_GE(updates.size(), 2u);
+    EXPECT_EQ(r.stationaryStatus().first_zupt_half,half);
+    EXPECT_TRUE(r.current().P.llt().info()==Eigen::Success);
+    return updates;
+  };
+  auto b=run(false), h=run(true);
+  ASSERT_GE(b.size(),2u); ASSERT_GE(h.size(),2u);
+  EXPECT_LT((h[0].kalman_gain-.5*b[0].kalman_gain).norm(),1e-10);
+  EXPECT_NEAR(h[0].nis,.5*b[0].nis,1e-10);
+  EXPECT_NEAR(h[0].raw_nis,b[0].nis,1e-10);
+  EXPECT_NEAR((h[1].measurement_covariance-b[1].measurement_covariance).norm(),0.,1e-12);
+}
+
+TEST(ReplayStationary, CreepScaleLateralOnlyAndNoRadarBitwiseFallback)
+{
+  const int64_t base=1000000000LL;
+  const Eigen::Vector3d zero=Eigen::Vector3d::Zero();
+  auto run=[&](bool radar, double scale) {
+    auto initial=replayEstimate(base);
+    initial.P=.01*Matrix15::Identity();
+    initial.x.R=Eigen::AngleAxisd(.7,Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    DelayedReplay r(initial,replayStill(base),{},zero,zero,zero,Eigen::Matrix3d::Identity());
+    auto c=enabledConfig();c.strict_radar_stop=true;c.creep_ndt_lateral_variance_scale=scale;
+    r.configureStationary(c);
+    uint64_t id=1;
+    for(int i=1;i<=8;++i) {
+      int64_t t=base+i*50000000LL;
+      EXPECT_TRUE(r.ingest({t,id++,replayStill(t)}).accepted);
+      WheelVelocityMeasurement w;w.stamp_ns=t;w.valid=true;w.variance=.25;w.speed_m_s=.02;
+      EXPECT_TRUE(r.ingest({t,id++,w}).accepted);
+      if(radar) {
+        RadarLateralMeasurement z;z.stamp_ns=t;z.planar_evidence_valid=true;
+        z.planar_evidence_mps=Eigen::Vector2d(.02,0.);z.evidence_available_ns=t;z.evidence_only=true;
+        EXPECT_TRUE(r.ingest({t,id++,z}).accepted);
+      }
+    }
+    LidarPoseMeasurement z;z.stamp_ns=base+401000000LL;z.R_base=initial.x.R;z.p_base=Eigen::Vector3d(.01,.02,0.);
+    auto a=r.ingest({z.stamp_ns,id++,z});
+    EXPECT_TRUE(a.accepted);EXPECT_TRUE(a.update.accepted);
+    EXPECT_FALSE(r.stationaryStatus().state==StationaryState::TRANSLATION_STOPPED);
+    return std::make_pair(a.update,r.current());
+  };
+  auto plain=run(true,1.), scaled=run(true,10.), no_radar=run(false,10.), no_radar_ref=run(false,1.);
+  EXPECT_EQ(scaled.first.stationary_ndt_scale_mode,"creep_lateral");
+  EXPECT_EQ(no_radar.first.stationary_ndt_scale_mode,"none");
+  EXPECT_NEAR(scaled.first.raw_nis,plain.first.nis,1e-10);
+  Eigen::Vector2d f(std::cos(.7),std::sin(.7)), l(-f.y(),f.x());
+  Eigen::Matrix2d rr=scaled.first.measurement_covariance.topLeftCorner<2,2>();
+  EXPECT_NEAR(f.dot(rr*f),.25,1e-10);EXPECT_NEAR(l.dot(rr*l),2.5,1e-10);
+  EXPECT_TRUE(scaled.second.P.llt().info()==Eigen::Success);
+  EXPECT_EQ((no_radar.second.P-no_radar_ref.second.P).norm(),0.);
+  EXPECT_EQ((no_radar.second.x.p-no_radar_ref.second.x.p).norm(),0.);
+}

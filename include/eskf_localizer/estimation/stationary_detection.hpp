@@ -66,6 +66,8 @@ struct StationaryConfig
   bool lidar_isolation = false;
   // Research only: map-horizontal NDT variance multiplier while strict Radar stop is active.
   double ndt_horizontal_variance_scale = 1.0;
+  bool first_zupt_half_information = false;
+  double creep_ndt_lateral_variance_scale = 1.0;
 
   bool valid(std::string* reason = nullptr) const;
 };
@@ -94,6 +96,11 @@ struct StationaryStatus
   uint64_t static_rejected = 0;
   int64_t last_zupt_ns = 0;
   int64_t last_static_ns = 0;
+  int64_t first_zupt_header_ns = -1;
+  bool first_zupt_half = false;
+  double first_zupt_base_nis = 0.;
+  double first_zupt_update_nis = 0.;
+  Eigen::Vector3d first_zupt_base_delta_map = Eigen::Vector3d::Zero();
 };
 
 /**
@@ -115,6 +122,8 @@ public:
   }
   bool staticUpdateActive() const { return state_ == StationaryState::INERTIALLY_STATIC; }
   bool zuptDue(int64_t now_ns, const StationaryConfig& config) const;
+  bool firstZuptInLock() const { return !zupt_applied_in_lock_; }
+  bool qualifiedCreep(int64_t now_ns, const StationaryConfig& config) const;
 
   void observeImu(const ImuSample& sample, const StationaryConfig& config);
   void observeWheel(int64_t stamp_ns,
@@ -138,10 +147,20 @@ public:
                     int64_t available_ns = 0);
   void evaluate(int64_t now_ns, const StationaryConfig& config, double gravity_norm_mps2);
 
+  void noteFirstZupt(int64_t stamp_ns, bool half, double base_nis, double update_nis,
+                     const Eigen::Vector3d& dp)
+  {
+    first_zupt_header_ns_ = stamp_ns;
+    first_zupt_half_ = half;
+    first_zupt_base_nis_ = base_nis;
+    first_zupt_update_nis_ = update_nis;
+    first_zupt_base_delta_map_ = dp;
+  }
   void noteZuptApplied(int64_t now_ns)
   {
     ++zupt_applied_;
     last_zupt_ns_ = now_ns;
+    zupt_applied_in_lock_ = true;
   }
   void noteStaticApplied(int64_t now_ns)
   {
@@ -184,6 +203,10 @@ private:
   void setState(StationaryState next, int64_t now_ns)
   {
     if (state_ != next) {
+      const bool active = zuptActive();
+      const bool next_active = next == StationaryState::TRANSLATION_STOPPED ||
+                               next == StationaryState::INERTIALLY_STATIC;
+      if (active && !next_active) zupt_applied_in_lock_ = false;
       state_ = next;
       state_since_ns_ = now_ns;
     }
@@ -198,6 +221,12 @@ private:
   uint64_t zupt_applied_ = 0;
   uint64_t static_applied_ = 0;
   uint64_t zupt_rejected_ = 0;
+  bool zupt_applied_in_lock_ = false;
+  int64_t first_zupt_header_ns_ = -1;
+  bool first_zupt_half_ = false;
+  double first_zupt_base_nis_ = 0.;
+  double first_zupt_update_nis_ = 0.;
+  Eigen::Vector3d first_zupt_base_delta_map_ = Eigen::Vector3d::Zero();
   uint64_t static_rejected_ = 0;
 
   bool imu_seen_ = false;
