@@ -55,8 +55,12 @@ void RadarAdapter::resetFrames()
 }
 
 std::optional<RadarAdapter::Bundle>
-RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask, bool fa24_r0)
+RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask, bool fa24_r0, int64_t sync_ns)
 {
+  if (sync_ns < kSyncNs || sync_ns > 10000000 || (sync_ns != kSyncNs && !fa24_r0)) {
+    reason = "SYNC_CONFIG";
+    return {};
+  }
   if (i >= 4 || mask < 1 || mask > 15 || !(mask & (1 << i)) || !cloud ||
       cloud->header.frame_id != frames[i]) {
     reason = "FRAME_INVALID";
@@ -83,9 +87,9 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
       hi = std::max(hi, s);
     }
   }
-  if (hi - lo > kSyncNs) {
+  if (hi - lo > sync_ns) {
     for (auto& p : pending_) {
-      if (p && stamp(p->header.stamp) < hi - kSyncNs) {
+      if (p && stamp(p->header.stamp) < hi - sync_ns) {
         p.reset();
       }
     }

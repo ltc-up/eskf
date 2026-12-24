@@ -1075,7 +1075,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   std::string reason;
-  auto b = radar_adapter_->ingest(index, cloud, reason, 15, radar_fa24_r0_);
+  auto b = radar_adapter_->ingest(index, cloud, reason, 15, radar_fa24_r0_, radar_sync_ns_);
   if (!b) {
     if (reason != "SYNC_WAIT" && reason != "DUPLICATE_OR_OLD") {
       radar_gate_ = {};

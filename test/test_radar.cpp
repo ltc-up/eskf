@@ -416,3 +416,22 @@ TEST(Radar, Fa24R0SignedPlanarHuber)
   ASSERT_EQ(fit.axes,3) << fit.reason;
   EXPECT_LT((fit.motion-motion).norm(),1e-8);
 }
+
+TEST(Radar, ResearchSyncTolerancePreservesPhysicalHeaders)
+{
+  RadarAdapter a, b; std::string why; tf2_msgs::msg::TFMessage m;
+  for(int i=0;i<4;++i){
+    geometry_msgs::msg::TransformStamped t;t.header.frame_id="base_link";
+    t.child_frame_id=RadarAdapter::frames[i];t.transform.rotation.w=1.;m.transforms.push_back(t);
+  }
+  a.staticTransforms(m);b.staticTransforms(m);
+  for(int i=0;i<3;++i){
+    EXPECT_FALSE(a.ingest(i,cloud(i,0),why,15,true));
+    EXPECT_FALSE(b.ingest(i,cloud(i,0),why,15,true,10000000));
+  }
+  EXPECT_FALSE(a.ingest(3,cloud(3,8000000),why,15,true));EXPECT_EQ(why,"SYNC_GAP");
+  auto r=b.ingest(3,cloud(3,8000000),why,15,true,10000000);
+  ASSERT_TRUE(r.has_value())<<why; EXPECT_EQ(r->stamp_ns,1008000000);
+  EXPECT_EQ(r->points.front().stamp_ns,1000000000); EXPECT_EQ(r->points.back().stamp_ns,1008000000);
+  EXPECT_FALSE(b.ingest(0,cloud(0,20000000),why,15,false,10000000));EXPECT_EQ(why,"SYNC_CONFIG");
+}

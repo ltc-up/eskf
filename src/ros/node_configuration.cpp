@@ -42,6 +42,8 @@ void EskfNode::declareParameters()
   declare_startup("radar.add_fit", false);
   declare_startup("radar.corrected_m0", false);
   declare_startup("radar.fa24_r0", false);
+  // Research simulator tolerance; default and production legacy path remain 5 ms.
+  declare_startup("radar.sync_tolerance_ms", 5.0);
   declare_startup("radar.research_role", std::string("legacy"));
   declare_startup("radar.enter", .5);
   declare_startup("radar.exit", .8);
@@ -274,6 +276,12 @@ void EskfNode::configureCore()
   if (radar_fa24_r0_ && (radar_policy_.mode != "B" || radar_corrected_)) {
     throw std::invalid_argument("FA24 R0 requires legacy lateral mode B");
   }
+  const double sync_ms = get_parameter("radar.sync_tolerance_ms").as_double();
+  if (!std::isfinite(sync_ms) || sync_ms < 5.0 || sync_ms > 10.0 ||
+      (sync_ms != 5.0 && (!radar_fa24_r0_ || radar_research_role_ == "legacy"))) {
+    throw std::invalid_argument("non-default Radar synchronization is research R0 only (5..10 ms)");
+  }
+  radar_sync_ns_ = static_cast<int64_t>(std::llround(sync_ms * 1e6));
   radar_policy_.enter = get_parameter("radar.enter").as_double();
   radar_policy_.exit = get_parameter("radar.exit").as_double();
   radar_policy_.max_x = get_parameter("radar.max_x").as_double();

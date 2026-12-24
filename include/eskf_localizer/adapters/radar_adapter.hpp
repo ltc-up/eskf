@@ -43,7 +43,7 @@ public:
   void staticTransforms(const tf2_msgs::msg::TFMessage& message);
   void resetFrames();
   std::optional<Bundle>
-  ingest(size_t index, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask = 15, bool fa24_r0 = false);
+  ingest(size_t index, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask = 15, bool fa24_r0 = false, int64_t sync_ns = kSyncNs);
   /** Extrapolated speed guard, not stationary/zero-velocity classification. */
   static bool eligible(double wheel_mps,
                        const Eigen::Vector3d& predicted_base_v,
