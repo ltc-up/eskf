@@ -42,6 +42,7 @@
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/adapters/radar_adapter.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
+#include "eskf_localizer/estimation/causal_observation_queue.hpp"
 #include "eskf_localizer/estimation/output_predictor.hpp"
 #include "eskf_localizer/ros/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
@@ -220,6 +221,11 @@ private:
   std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;
   void onRadar(size_t index,const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud);
+  using PendingRadar = CausalObservationQueue<RadarAdapter::Bundle>;
+  PendingRadar pending_radar_;
+  void drainRadar();
+  void processRadarBundle(const RadarAdapter::Bundle& bundle);
+  void rejectPendingRadar(PendingRadar::Decision decision, int64_t stamp_ns);
   struct RadarWheelEvidence {int64_t stamp_ns;double median_mps;double max_mps;};
   std::deque<RadarWheelEvidence> radar_wheel_history_;
   void observeRadarWheel(int64_t t,std::array<double,4> rates);

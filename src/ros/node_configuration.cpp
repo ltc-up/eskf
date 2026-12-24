@@ -564,6 +564,16 @@ void EskfNode::registerParameterCallback()
         simulation_time_ = x.as_bool();
       }
     }
+    // Do not carry an unfused bundle across source/clock mode transactions.
+    for (const auto& x : p) {
+      const auto name = x.get_name();
+      if (name == "use_lidar_pose" || name == "use_gnss" || name == "use_kistler" ||
+          name == "use_wheel_fallback" || name == "use_legacy_wheel_twist" ||
+          name == "use_sim_time") {
+        pending_radar_.clear();
+        break;
+      }
+    }
     std::string reason;
     estimator_->setModes(m, reason);
   });

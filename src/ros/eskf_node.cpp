@@ -157,7 +157,7 @@ void EskfNode::createSubscriptions()
         "/tf_static",rclcpp::QoS(100).transient_local().reliable(),
         [this](tf2_msgs::msg::TFMessage::ConstSharedPtr x){
           const auto epoch=input_epoch_.load(std::memory_order_acquire);
-          enqueueInput(epoch,[this,x]{std::lock_guard<std::mutex> lock(mutex_);radar_adapter_->staticTransforms(*x);},false,nullptr);
+          enqueueInput(epoch,[this,x]{std::lock_guard<std::mutex> lock(mutex_);radar_adapter_->staticTransforms(*x);pending_radar_.clear();},false,nullptr);
         });
     for(size_t i=0;i<RadarAdapter::frames.size();++i){
       radar_subs_[i]=create_subscription<sensor_msgs::msg::PointCloud2>(
@@ -458,6 +458,7 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   const auto snapshot = estimator_->outputSnapshot();
   velocity_adapter_ = {};
   if(radar_adapter_) radar_adapter_->resetFrames();
+  pending_radar_.clear();
   radar_wheel_history_.clear();
   radar_optical_.clear();radar_gate_={};
   // Drop queued callbacks from the old epoch only after a successful reset.
@@ -628,9 +629,11 @@ void EskfNode::processQueuedInputs()
         imu_queue_.clear();
       }
       velocity_adapter_ = {};
-  if(radar_adapter_) radar_adapter_->resetFrames();
-  radar_wheel_history_.clear();
-  radar_optical_.clear();radar_gate_={};
+      if (radar_adapter_) radar_adapter_->resetFrames();
+      pending_radar_.clear();
+      radar_wheel_history_.clear();
+      radar_optical_.clear();
+      radar_gate_ = {};
       RCLCPP_ERROR(get_logger(), "CLOCK_REWIND: reinitialize cold node or restart running node");
       active_ = activation_requested_ = false;
       output_->setPublishingEnabled(false);
@@ -638,6 +641,7 @@ void EskfNode::processQueuedInputs()
     if (estimator_->expireInitialPose(started, rewind)) {
       logInitializationReport();
     }
+    if (!rewind && pending_radar_.size()) drainRadar();
   }
   for (size_t processed = 0; processed < kMaxInputsPerTick; ++processed) {
     QueuedInput queued;
@@ -707,6 +711,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     }
     const auto primary_drain = estimator_->drainVelocity(selected.stamp_ns);
     publishVelocityReports(primary_drain);
+    if (pending_radar_.size()) drainRadar();
     const auto motion = estimator_->rawMotion(selected.stamp_ns);
     if (motion.velocity_valid) {
       output_->publishRawMotion(step.selected, &motion.velocity, motion.variance);
@@ -1086,6 +1091,55 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   const auto t = b->stamp_ns;
+  const auto ros_ns = now().nanoseconds();
+  const auto frontier = estimator_->selectedImu().stamp_ns;
+  const auto decision = pending_radar_.push(t, event_received_, std::move(*b),
+      ros_ns, frontier, std::chrono::steady_clock::now());
+  if (decision != PendingRadar::Decision::Ready && decision != PendingRadar::Decision::Wait) {
+    rejectPendingRadar(decision, t);
+    return;
+  }
+  drainRadar();
+}
+
+void EskfNode::rejectPendingRadar(PendingRadar::Decision decision, int64_t stamp_ns)
+{
+  using D = PendingRadar::Decision;
+  const char* reason = "RADAR_PENDING_INVALID_CLOCK";
+  switch (decision) {
+    case D::Expired: reason = "RADAR_PENDING_EXPIRED"; break;
+    case D::Future: reason = "RADAR_PENDING_FUTURE_LIMIT"; break;
+    case D::Duplicate: reason = "RADAR_PENDING_DUPLICATE"; break;
+    case D::Capacity: reason = "RADAR_PENDING_CAPACITY"; break;
+    default: break;
+  }
+  if (decision != D::Duplicate) radar_gate_ = {};
+  estimator_->record("RADAR", false, stamp_ns, reason);
+}
+
+// Caller holds mutex_. Only real, committed selected IMU samples advance the
+// release frontier, not a posterior extrapolated by another observation.
+void EskfNode::drainRadar()
+{
+  if (!radar_enabled_ || !estimator_->initialized()) {
+    pending_radar_.clear();
+    return;
+  }
+  pending_radar_.drain(now().nanoseconds(), estimator_->selectedImu().stamp_ns,
+      std::chrono::steady_clock::now(), [this](auto d, auto entry) {
+        if (d == PendingRadar::Decision::Ready) {
+          processRadarBundle(entry.payload);
+        } else {
+          rejectPendingRadar(d, entry.stamp_ns);
+        }
+      });
+}
+
+// Re-evaluate historical sensor eligibility only after a causal prior exists.
+void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
+{
+  std::string reason;
+  const auto t = b.stamp_ns;
   const auto current = estimator_->current();
   const auto reject = [&](const char* why) {
     if (reason != "RADAR_AXIS_OR_WARMUP") {
@@ -1102,7 +1156,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
   }
   if (radar_research_role_ == "evidence_only" ||
       radar_research_role_ == "evidence_and_vy") {
-    const auto fit = fitRadarFa24R0(b->points);
+    const auto fit = fitRadarFa24R0(b.points);
     if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
       reject("RADAR_R0_INCOMPLETE");
       return;
@@ -1173,7 +1227,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     RadarMotion motion;
     std::optional<RadarAdapter::Fit> legacy;
     if (radar_corrected_) {
-      legacy = RadarAdapter::estimate(b->points, omega, w->median_mps, reason);
+      legacy = RadarAdapter::estimate(b.points, omega, w->median_mps, reason);
       if (!legacy) {
         radar_gate_ = {};
         reject(reason.c_str());
@@ -1182,7 +1236,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
       motion.motion = legacy->velocity;
       motion.axes = 3;
     } else {
-      motion = fitRadarMotion(b->points, 15, radar_options_);
+      motion = fitRadarMotion(b.points, 15, radar_options_);
     }
     const double accel =
         (prior.x.R * (held.force - prior.x.ba) + Eigen::Vector3d(0, 0, -9.80665)).norm();
@@ -1220,7 +1274,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   if (radar_fa24_r0_) {
-    const auto fit = fitRadarFa24R0(b->points);
+    const auto fit = fitRadarFa24R0(b.points);
     if (fit.axes != 3) {
       estimator_->record("RADAR", false, t, fit.reason);
       return;
@@ -1232,7 +1286,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
-  auto fit = RadarAdapter::estimate(b->points, omega, w->median_mps, reason);
+  auto fit = RadarAdapter::estimate(b.points, omega, w->median_mps, reason);
   if (!fit) {
     estimator_->record("RADAR", false, t, reason);
     return;

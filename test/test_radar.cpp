@@ -2,6 +2,7 @@
 #include <Eigen/Cholesky>
 #include <cstring>
 #include "eskf_localizer/adapters/radar_adapter.hpp"
+#include "eskf_localizer/estimation/causal_observation_queue.hpp"
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 using namespace eskf_localizer;
@@ -434,4 +435,48 @@ TEST(Radar, ResearchSyncTolerancePreservesPhysicalHeaders)
   ASSERT_TRUE(r.has_value())<<why; EXPECT_EQ(r->stamp_ns,1008000000);
   EXPECT_EQ(r->points.front().stamp_ns,1000000000); EXPECT_EQ(r->points.back().stamp_ns,1008000000);
   EXPECT_FALSE(b.ingest(0,cloud(0,20000000),why,15,false,10000000));EXPECT_EQ(why,"SYNC_CONFIG");
+}
+
+TEST(CausalObservationQueue, WaitForBothPhysicalClockAndCommittedImu)
+{
+  using Q = CausalObservationQueue<int>;
+  using D = Q::Decision;
+  Q q;
+  const auto start = Q::Clock::time_point(std::chrono::seconds(1));
+  const int64_t t = 1000000000;
+  EXPECT_EQ(q.push(t,start,17,t-5000000,t-10000000,start),D::Wait);
+  std::vector<int> delivered;
+  auto cb = [&](D d, Q::Entry e) {
+    EXPECT_EQ(d,D::Ready); EXPECT_EQ(e.stamp_ns,t); delivered.push_back(e.payload);
+  };
+  q.drain(t,t-1000000,start+std::chrono::milliseconds(10),cb);
+  q.drain(t-1000000,t,start+std::chrono::milliseconds(10),cb);
+  EXPECT_TRUE(delivered.empty());
+  q.drain(t,t,start+std::chrono::milliseconds(10),cb);
+  q.drain(t,t,start+std::chrono::milliseconds(20),cb);
+  ASSERT_EQ(delivered.size(),1U); EXPECT_EQ(delivered[0],17);
+  EXPECT_EQ(q.size(),0U);
+}
+
+TEST(CausalObservationQueue, ExpiryDuplicateCapacityAndEpochReset)
+{
+  using Q = CausalObservationQueue<int>;
+  using D = Q::Decision;
+  Q q;
+  const auto start = Q::Clock::time_point(std::chrono::seconds(1));
+  const int64_t t = 1000000000;
+  EXPECT_EQ(q.push(t,start,1,t-1,t-1,start),D::Wait);
+  EXPECT_EQ(q.push(t,start,2,t-1,t-1,start),D::Duplicate);
+  EXPECT_EQ(q.push(t+Q::kWaitNs+1,start,3,t,t,start),D::Future);
+  size_t expired=0;
+  q.drain(t,t,start+std::chrono::milliseconds(100),[&](D d,Q::Entry e){
+    EXPECT_EQ(d,D::Expired); EXPECT_EQ(e.payload,1); ++expired;
+  });
+  EXPECT_EQ(expired,1U);
+  for(size_t i=0;i<Q::kCapacity;++i)
+    EXPECT_EQ(q.push(t+i,start,1,t-1,t-1,start),D::Wait);
+  EXPECT_EQ(q.push(t+Q::kCapacity,start,1,t-1,t-1,start),D::Capacity);
+  q.clear();
+  q.drain(t+100,t+100,start,[&](D,Q::Entry){ADD_FAILURE();});
+  EXPECT_EQ(q.size(),0U);
 }
