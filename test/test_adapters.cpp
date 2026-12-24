@@ -505,6 +505,7 @@ TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
   for (const auto& [key, topic] : topics) {
     node->declare_parameter(std::string("topics.") + key, std::string(topic));
   }
+  node->declare_parameter("shadow.c20_enabled", false);
   OutputAdapter output(*node, Eigen::Vector3d(2., 0., 0.));
   nav_msgs::msg::Odometry::ConstSharedPtr odom;
   nav_msgs::msg::Odometry::ConstSharedPtr seed;
