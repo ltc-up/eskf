@@ -99,6 +99,9 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("counterfactual_full6d_physical_gate", u.full_physical_gate_pass ? "pass" : "reject");
       put("downweighted_nis", std::to_string(u.nis));
       put("inflation_multiplier", std::to_string(u.inflation_multiplier));
+      put("stationary_ndt_horizontal_variance_scale",
+          std::to_string(u.stationary_ndt_horizontal_variance_scale));
+      put("stationary_state_at_observation", u.stationary_state_at_observation);
       put("robust_applied", u.robust_applied ? "true" : "false");
       put("monitor_statistic", std::to_string(u.monitor_statistic));
       put("monitor_faulted", u.monitor_faulted ? "true" : "false");

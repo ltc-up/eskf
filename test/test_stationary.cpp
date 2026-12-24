@@ -705,3 +705,91 @@ TEST(ReplayStationary, StrictRadarStopsThenSuppressesSameSourceVy)
   EXPECT_TRUE(suppressed);
   EXPECT_EQ(r.stationaryState(), StationaryState::TRANSLATION_STOPPED);
 }
+
+TEST(ReplayStationary, OptInNdtHorizontalVarianceKeepsBaseGateAndRestoresAtMotion)
+{
+  const int64_t base = 1000000000LL;
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  auto run = [&](double scale, bool moving, double x) {
+    Estimate initial = replayEstimate(base);
+    initial.P = .01 * Eigen::Matrix<double, 15, 15>::Identity();
+    DelayedReplay r(initial, replayStill(base), {}, zero, zero, zero,
+                    Eigen::Matrix3d::Identity());
+    StationaryConfig c = enabledConfig();
+    c.strict_radar_stop = true;
+    c.ndt_horizontal_variance_scale = scale;
+    r.configureStationary(c);
+    r.setHorizon(2000000000LL);
+    uint64_t id = 1;
+    for (int i = 1; i <= 18; ++i) {
+      const int64_t t = base + i * 50000000LL;
+      EXPECT_TRUE(r.ingest({t, id++, replayStill(t)}).accepted);
+      WheelVelocityMeasurement w;
+      w.stamp_ns = t; w.valid = true; w.variance = .25;
+      EXPECT_TRUE(r.ingest({t, id++, w}).accepted);
+      RadarLateralMeasurement radar;
+      radar.stamp_ns = t;
+      radar.planar_evidence_valid = true;
+      radar.planar_evidence_mps = Eigen::Vector2d::Zero();
+      radar.evidence_available_ns = t;
+      radar.evidence_only = true;
+      EXPECT_TRUE(r.ingest({t, id++, radar}).accepted);
+    }
+    EXPECT_TRUE(r.stationaryState() == StationaryState::TRANSLATION_STOPPED);
+    const int64_t t = base + (moving ? 950000000LL : 900000000LL);
+    if (moving) {
+      EXPECT_TRUE(r.ingest({t, id++, replayStill(t)}).accepted);
+      RadarLateralMeasurement radar;
+      radar.stamp_ns = t;
+      radar.planar_evidence_valid = true;
+      radar.planar_evidence_mps = Eigen::Vector2d(.02, 0.);
+      radar.evidence_available_ns = t;
+      radar.evidence_only = true;
+      EXPECT_TRUE(r.ingest({t, id++, radar}).accepted);
+    }
+    LidarPoseMeasurement lidar;
+    lidar.stamp_ns = t + 1000000LL;
+    lidar.p_base = Eigen::Vector3d(x, 0., 0.);
+    auto result = r.ingest({lidar.stamp_ns, id++, lidar});
+    EXPECT_TRUE(result.accepted) << result.reason;
+    return result.update;
+  };
+  const auto base_update = run(1., false, .1);
+  const auto scaled = run(10., false, .1);
+  ASSERT_TRUE(base_update.accepted);
+  ASSERT_TRUE(scaled.accepted);
+  EXPECT_DOUBLE_EQ(scaled.stationary_ndt_horizontal_variance_scale, 10.);
+  EXPECT_NEAR(scaled.measurement_covariance(0, 0),
+              10. * scaled.base_measurement_covariance(0, 0), 1e-12);
+  EXPECT_NEAR(scaled.measurement_covariance(1, 1),
+              10. * scaled.base_measurement_covariance(1, 1), 1e-12);
+  for (int i = 2; i < 6; ++i) {
+    EXPECT_NEAR(scaled.measurement_covariance(i, i),
+                scaled.base_measurement_covariance(i, i), 1e-12);
+  }
+  EXPECT_NEAR(scaled.raw_nis, base_update.nis, 1e-10);
+  EXPECT_LT(scaled.position_correction.head<2>().norm(),
+            base_update.position_correction.head<2>().norm());
+  const auto outlier = run(10., false, 4.9);
+  EXPECT_FALSE(outlier.accepted);
+  EXPECT_EQ(outlier.reason, "NIS_GATE");
+  const auto restored = run(10., true, .1);
+  EXPECT_DOUBLE_EQ(restored.stationary_ndt_horizontal_variance_scale, 1.);
+  EXPECT_NEAR(restored.measurement_covariance(0, 0), .25, 1e-12);
+}
+
+TEST(Stationary, NdtHorizontalScaleRequiresStrictResearchConfiguration)
+{
+  StationaryConfig c;
+  c.ndt_horizontal_variance_scale = 10.;
+  EXPECT_FALSE(c.valid());
+  c.enabled = true;
+  EXPECT_FALSE(c.valid());
+  c.strict_radar_stop = true;
+  EXPECT_TRUE(c.valid());
+  c.lidar_isolation = true;
+  EXPECT_FALSE(c.valid());
+  c.lidar_isolation = false;
+  c.ndt_horizontal_variance_scale = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(c.valid());
+}

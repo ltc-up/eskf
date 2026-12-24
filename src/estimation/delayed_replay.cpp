@@ -96,6 +96,10 @@ void DelayedReplay::configureStationary(const StationaryConfig& config)
   if (!config.valid(&why)) {
     throw std::invalid_argument("stationary config: " + why);
   }
+  if (config.ndt_horizontal_variance_scale > 1.0 &&
+      lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
+    throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
+  }
   if (config.enabled && config.lidar_isolation &&
       lidar_manager_.config().mode != LidarObservationManager::Mode::LegacyFixed) {
     throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
@@ -193,6 +197,11 @@ bool DelayedReplay::step(Snapshot& s,
   }
   LinearizedObservation o;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
+    if (stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
+        e.robust_mode != SensorEvent::RobustMode::None) {
+      reason = "STATIONARY_NDT_ROBUST_MODE_CONFLICT";
+      return true;
+    }
     if (stationary_config_.enabled) {
       s.stationary.observeLidarRaw(e.stamp_ns, p->p_base.head<2>());
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
@@ -458,6 +467,11 @@ bool DelayedReplay::step(Snapshot& s,
     gate_R *= e.gate_covariance_scale;
   }
   o.R *= e.covariance_scale;
+  const bool stationary_ndt_scale = o.source == "LIDAR" &&
+      stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
+      s.stationary.zuptActive();
+  const Eigen::MatrixXd stationary_base_R = stationary_ndt_scale ? o.R : Eigen::MatrixXd{};
+  const double stationary_base_nis_limit = stationary_ndt_scale ? o.nis_limit : 0.;
   Eigen::VectorXd raw;
   double robust_distance = 0.;
   double raw_nis = 0.;
@@ -533,6 +547,28 @@ bool DelayedReplay::step(Snapshot& s,
     raw_observation.R = gate_R;
     raw_nis = josephUpdate(probe, raw_observation).nis;
   }
+  if (stationary_ndt_scale) {
+    // Check the unchanged physical innovation against the original NIS gate.
+    // The probe is disposable; a rejected observation cannot alter the state.
+    Estimate probe = s.estimate;
+    LinearizedObservation base_observation = o;
+    const auto base_result = josephUpdate(probe, base_observation);
+    if (!base_result.accepted) {
+      if (update) {
+        *update = base_result;
+        update->base_measurement_covariance = stationary_base_R;
+        update->gate_measurement_covariance = stationary_base_R;
+        update->stationary_state_at_observation = stationaryStateName(s.stationary.state());
+      }
+      reason = o.source + ":" + base_result.reason;
+      return true;
+    }
+    const double root_scale = std::sqrt(stationary_config_.ndt_horizontal_variance_scale);
+    o.R.topRows(2) *= root_scale;
+    o.R.leftCols(2) *= root_scale;
+    o.nis_limit = 0.; // acceptance was decided under the base covariance
+    raw_nis = base_result.nis;
+  }
   const Estimate update_before = s.estimate;
   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
@@ -604,8 +640,15 @@ bool DelayedReplay::step(Snapshot& s,
     }
     if (e.robust_mode == SensorEvent::RobustMode::None) {
       r.raw_innovation = o.residual;
-      r.raw_nis = r.nis;
-      r.gate_measurement_covariance = o.R;
+      r.raw_nis = stationary_ndt_scale ? raw_nis : r.nis;
+      r.gate_measurement_covariance = stationary_ndt_scale ? stationary_base_R : o.R;
+    }
+    r.stationary_ndt_horizontal_variance_scale = stationary_ndt_scale ?
+        stationary_config_.ndt_horizontal_variance_scale : 1.0;
+    r.stationary_state_at_observation = stationaryStateName(s.stationary.state());
+    if (stationary_ndt_scale) {
+      r.raw_model_nis = raw_nis;
+      r.nis_limit = stationary_base_nis_limit;
     }
   }
   if (update) {

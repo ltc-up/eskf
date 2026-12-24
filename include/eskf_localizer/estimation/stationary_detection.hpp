@@ -64,6 +64,8 @@ struct StationaryConfig
   double static_noise_multiplier = 1.0;
   double static_nis_limit = 12.591587;
   bool lidar_isolation = false;
+  // Research only: map-horizontal NDT variance multiplier while strict Radar stop is active.
+  double ndt_horizontal_variance_scale = 1.0;
 
   bool valid(std::string* reason = nullptr) const;
 };

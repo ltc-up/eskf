@@ -89,6 +89,7 @@ void EskfNode::declareParameters()
   declare_startup("stationary.static_noise_multiplier", 1.0);
   declare_startup("stationary.static_nis_limit", 12.591587);
   declare_startup("stationary.lidar_isolation", false);
+  declare_startup("stationary.ndt_horizontal_variance_scale", 1.0);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -97,6 +98,7 @@ void EskfNode::declareParameters()
   declare_startup("topics.gnss", std::string("/vectornav/raw/gps"));
   declare_startup("lidar.mode", std::string("legacy_fixed"));
   declare_startup("lidar.diagnostics", false);
+  declare_startup("lidar.diagnostics_topic", std::string("/localization/eskf/lidar_observation"));
   declare_startup("lidar.position_variance_m2", std::vector<double>{.25, .25, .25});
   declare_startup("lidar.attitude_stddev_deg", std::vector<double>{1., 1., 1.});
   declare_startup("lidar.position_floor_m2", 1e-4);
@@ -354,6 +356,8 @@ void EskfNode::configureCore()
     sc.static_noise_multiplier = get_parameter("stationary.static_noise_multiplier").as_double();
     sc.static_nis_limit = get_parameter("stationary.static_nis_limit").as_double();
     sc.lidar_isolation = get_parameter("stationary.lidar_isolation").as_bool();
+    sc.ndt_horizontal_variance_scale =
+        get_parameter("stationary.ndt_horizontal_variance_scale").as_double();
     estimator_->configureStationary(sc);
     if (sc.enabled) {
       RCLCPP_INFO(get_logger(),
@@ -485,8 +489,12 @@ void EskfNode::configureCore()
   }
   lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
+    const auto diagnostics_topic = get_parameter("lidar.diagnostics_topic").as_string();
+    if (diagnostics_topic.empty()) {
+      throw std::invalid_argument("lidar.diagnostics_topic must be nonempty");
+    }
     lidar_observation_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
-        "/localization/eskf/lidar_observation", 10);
+        diagnostics_topic, 10);
     estimator_->setEventTraceEnabled(true);
   }
   formal_100hz_ = get_parameter("output.formal_100hz").as_bool();

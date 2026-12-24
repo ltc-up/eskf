@@ -30,6 +30,12 @@ bool StationaryConfig::valid(std::string* reason) const
     }
     return false;
   };
+  if (!std::isfinite(ndt_horizontal_variance_scale) ||
+      ndt_horizontal_variance_scale < 1.0 ||
+      (ndt_horizontal_variance_scale > 1.0 &&
+       (!enabled || !strict_radar_stop || lidar_isolation))) {
+    return fail("NDT horizontal variance scale requires strict Radar stop without isolation");
+  }
   if (!(enter_duration_ns >= 0) || !(static_enter_duration_ns >= 0)) {
     return fail("negative stationary duration");
   }
