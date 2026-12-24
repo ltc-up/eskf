@@ -14,6 +14,13 @@ struct RadarLateralMeasurement
   double variance_m2s2 = 0.0025;
   int64_t stamp_ns = 0;
   std::shared_ptr<const RadarUpdate> research{};
+  // Evidence only: a qualified full planar fit, independent of the vy update.
+  // Never turns this one-axis observation into a two-axis state update.
+  bool planar_evidence_valid = false;
+  Eigen::Vector2d planar_evidence_mps = Eigen::Vector2d::Zero();
+  int64_t evidence_available_ns = 0;
+  bool evidence_only = false;
+  bool suppress_vy_while_stopped = false;
 };
 
 inline LinearizedObservation radarLateralObservation(const EskfState& x,

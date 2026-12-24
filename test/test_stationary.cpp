@@ -565,3 +565,143 @@ TEST(ReplayStationary, LateMotionEvidenceWithdrawsStopAndMatchesOrderedReplay)
   EXPECT_EQ(replay.ingest({late.stamp_ns, 999, late}).reason, "DUPLICATE");
   EXPECT_EQ(replay.ingest({late.stamp_ns, 1000, late}).reason, "DUPLICATE_HEADER_STAMP");
 }
+
+TEST(StationaryDetector, RadarMaturesAcrossSixteenHertzOverwrite)
+{
+  StationaryConfig c = enabledConfig();
+  c.min_stop_sources = 2;
+  c.enter_duration_ns = 100000000LL;
+  StationaryDetector d;
+  for (int i = 0; i < 18; ++i) {
+    const int64_t t = 1000000000LL + i * 60000000LL;
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeRadar(t, true, true, 0.0, c, t);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_TRUE(d.zuptActive());
+  const int64_t moving = 2080000000LL;
+  d.observeImu(stillImu(moving), c);
+  d.observeWheel(moving, 0.0, true, true, c);
+  d.observeRadar(moving, true, true, 0.4, c, moving);
+  d.evaluate(moving + c.radar_latency_ns, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(StationaryDetector, RadarPartialAndDelayedArrivalCannotVoteEarly)
+{
+  StationaryConfig c = enabledConfig();
+  c.min_stop_sources = 2;
+  StationaryDetector d;
+  for (int i = 0; i < 12; ++i) {
+    const int64_t t = 1000000000LL + i * 60000000LL;
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeRadar(t, true, false, 0.0, c, t);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_FALSE(d.zuptActive());
+  const int64_t t = 1720000000LL;
+  d.observeImu(stillImu(t), c);
+  d.observeRadar(t, true, true, 0.0, c, t + 200000000LL);
+  d.evaluate(t + 100000000LL, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+}
+
+TEST(StationaryDetector, StrictRadarRequiresIndependentQualifiedVoteAndVetoesCreep)
+{
+  StationaryConfig c = enabledConfig();
+  c.strict_radar_stop = true;
+  c.enter_duration_ns = 120000000LL;
+  StationaryDetector d;
+  for (int i = 0; i < 10; ++i) {
+    const int64_t t = 1000000000LL + i * 60000000LL;
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeRadar(t, true, false, 0.0, c, t);
+    d.observeLidarAccepted(t, Eigen::Vector2d::Zero(), c);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_FALSE(d.zuptActive()); // Partial Radar and quiet NDT cannot vote.
+  for (int i = 10; i < 20; ++i) {
+    const int64_t t = 1000000000LL + i * 60000000LL;
+    d.observeImu(stillImu(t), c);
+    d.observeWheel(t, 0.0, true, true, c);
+    d.observeRadar(t, true, true, 0.004, c, t);
+    d.evaluate(t, c, 9.80665);
+  }
+  EXPECT_TRUE(d.zuptActive());
+  const int64_t creep_t = 2200000000LL;
+  d.observeImu(stillImu(creep_t), c);
+  d.observeWheel(creep_t, 0.0, true, true, c);
+  d.observeRadar(creep_t, true, true, 0.012, c, creep_t);
+  d.evaluate(creep_t, c, 9.80665);
+  EXPECT_EQ(d.state(), StationaryState::MOVING);
+  d.observeImu(stillImu(creep_t + 60000000LL), c);
+  d.observeRadar(creep_t + 60000000LL, true, true, 0.007, c, creep_t + 60000000LL);
+  d.evaluate(creep_t + 60000000LL, c, 9.80665);
+  EXPECT_FALSE(d.zuptActive()); // Hysteresis gap is unknown, never stop.
+}
+
+TEST(ReplayStationary, EvidenceOnlyRadarRetainedWithoutVelocityFusion)
+{
+  const int64_t base = 1000000000LL;
+  const auto zero = Eigen::Vector3d::Zero();
+  DelayedReplay r(replayEstimate(base), replayStill(base), {}, zero, zero, zero,
+                  Eigen::Matrix3d::Identity());
+  StationaryConfig c = enabledConfig();
+  c.strict_radar_stop = true;
+  r.configureStationary(c);
+  const int64_t t = base + 50000000LL;
+  ASSERT_TRUE(r.ingest({t, 1, replayStill(t)}).accepted);
+  RadarLateralMeasurement z;
+  z.stamp_ns = t;
+  z.vy_mps = 0.0;
+  z.planar_evidence_valid = true;
+  z.planar_evidence_mps = Eigen::Vector2d::Zero();
+  z.evidence_available_ns = t;
+  z.evidence_only = true;
+  const auto before = r.current();
+  const auto first = r.ingest({t, 2, z});
+  EXPECT_TRUE(first.accepted) << first.reason;
+  EXPECT_EQ(first.reason, "RADAR_EVIDENCE_ONLY");
+  EXPECT_FALSE(first.update.accepted);
+  EXPECT_NEAR((r.current().P - before.P).norm(), 0., 1e-12);
+  EXPECT_EQ(r.ingest({t, 3, z}).reason, "DUPLICATE_HEADER_STAMP");
+}
+
+TEST(ReplayStationary, StrictRadarStopsThenSuppressesSameSourceVy)
+{
+  const int64_t base = 1000000000LL;
+  const auto zero = Eigen::Vector3d::Zero();
+  DelayedReplay r(replayEstimate(base), replayStill(base), {}, zero, zero, zero,
+                  Eigen::Matrix3d::Identity());
+  StationaryConfig c = enabledConfig();
+  c.strict_radar_stop = true;
+  c.enter_duration_ns = 100000000LL;
+  r.configureStationary(c);
+  uint64_t id = 1;
+  bool suppressed = false;
+  for (int i = 1; i <= 18; ++i) {
+    const int64_t t = base + i * 50000000LL;
+    ASSERT_TRUE(r.ingest({t, id++, replayStill(t)}).accepted);
+    WheelVelocityMeasurement w;
+    w.stamp_ns = t;
+    w.speed_m_s = 0.0;
+    w.valid = true;
+    w.variance = 0.25;
+    ASSERT_TRUE(r.ingest({t, id++, w}).accepted);
+    RadarLateralMeasurement z;
+    z.stamp_ns = t;
+    z.vy_mps = 0.0;
+    z.planar_evidence_valid = true;
+    z.planar_evidence_mps = Eigen::Vector2d::Zero();
+    z.evidence_available_ns = t;
+    z.suppress_vy_while_stopped = true;
+    const auto result = r.ingest({t, id++, z});
+    ASSERT_TRUE(result.accepted) << result.reason;
+    suppressed |= result.reason == "RADAR_ZUPT_PRIORITY";
+  }
+  EXPECT_TRUE(suppressed);
+  EXPECT_EQ(r.stationaryState(), StationaryState::TRANSLATION_STOPPED);
+}

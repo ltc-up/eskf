@@ -25,6 +25,10 @@ const char* stationaryStateName(StationaryState state);
 struct StationaryConfig
 {
   bool enabled = false;
+  // FA36 offline diagnostic only; requires complete Radar plus an independent source.
+  bool strict_radar_stop = false;
+  double strict_stop_speed_mps = 0.005;
+  double strict_motion_speed_mps = 0.010;
   int min_stop_sources = 2;
 
   int64_t enter_duration_ns = 250000000LL;
@@ -77,6 +81,9 @@ struct StationaryStatus
   bool imu_quiet = false;
   bool imu_static_quiet = false;
   bool stop_evidence = false;
+  bool radar_fresh_complete = false;
+  int64_t radar_stamp_ns = -1;
+  int64_t radar_available_ns = -1;
   double gyro_norm_rad_s = std::numeric_limits<double>::quiet_NaN();
   double accel_dev_mps2 = std::numeric_limits<double>::quiet_NaN();
   uint64_t zupt_applied = 0;
@@ -125,7 +132,8 @@ public:
                     bool valid,
                     bool planar_complete,
                     double speed_mps,
-                    const StationaryConfig& config);
+                    const StationaryConfig& config,
+                    int64_t available_ns = 0);
   void evaluate(int64_t now_ns, const StationaryConfig& config, double gravity_norm_mps2);
 
   void noteZuptApplied(int64_t now_ns)
@@ -150,6 +158,7 @@ private:
     double speed_mps = std::numeric_limits<double>::quiet_NaN();
     bool valid = false;
     bool complete = false;
+    int64_t available_ns = 0;
   };
   struct LidarPoint
   {
@@ -196,7 +205,7 @@ private:
 
   Evidence wheel_{};
   Evidence kistler_{};
-  Evidence radar_{};
+  std::deque<Evidence> radar_history_;
   std::deque<LidarPoint> lidar_raw_;
   std::deque<LidarPoint> lidar_accepted_;
 
@@ -207,6 +216,9 @@ private:
   bool last_imu_quiet_ = false;
   bool last_imu_static_quiet_ = false;
   bool last_stop_evidence_ = false;
+  bool last_radar_fresh_complete_ = false;
+  int64_t last_radar_stamp_ns_ = -1;
+  int64_t last_radar_available_ns_ = -1;
   double last_gyro_norm_rad_s_ = std::numeric_limits<double>::quiet_NaN();
   double last_accel_dev_mps2_ = std::numeric_limits<double>::quiet_NaN();
 };

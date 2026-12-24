@@ -283,7 +283,7 @@ bool DelayedReplay::step(Snapshot& s,
     const bool optical_valid = optical_.valid(*p);
     if (stationary_config_.enabled) {
       s.stationary.observeKistler(
-          e.stamp_ns, optical_valid,
+          e.stamp_ns, optical_valid && p->use_x && p->use_y,
           optical_valid ? p->xy.norm() : std::numeric_limits<double>::quiet_NaN(),
           stationary_config_);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
@@ -302,8 +302,9 @@ bool DelayedReplay::step(Snapshot& s,
     if (stationary_config_.enabled) {
       const bool raw_valid = p->valid && std::isfinite(p->speed_m_s) &&
                              std::isfinite(p->variance) && p->variance >= 0.;
-      const bool semantic_valid =
-          raw_valid && wheel_.valid(s.estimate.x, s.held.omega, *p);
+      const bool semantic_valid = raw_valid &&
+          (stationary_config_.strict_radar_stop ||
+           wheel_.valid(s.estimate.x, s.held.omega, *p));
       s.stationary.observeWheel(
           e.stamp_ns, p->speed_m_s, raw_valid, semantic_valid, stationary_config_);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
@@ -335,9 +336,21 @@ bool DelayedReplay::step(Snapshot& s,
         radar_valid = true;
         speed = std::abs(p->vy_mps);
       }
+      if (!p->research && p->planar_evidence_valid && p->stamp_ns == e.stamp_ns &&
+          p->planar_evidence_mps.allFinite()) {
+        radar_valid = true;
+        complete = true;
+        speed = p->planar_evidence_mps.norm();
+      }
       s.stationary.observeRadar(
-          e.stamp_ns, radar_valid, complete, speed, stationary_config_);
+          e.stamp_ns, radar_valid, complete, speed, stationary_config_,
+          p->evidence_available_ns);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
+    if (p->evidence_only ||
+        (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
+      reason = p->evidence_only ? "RADAR_EVIDENCE_ONLY" : "RADAR_ZUPT_PRIORITY";
+      return true;
     }
     if (p->research) {
       const auto& z = *p->research;
@@ -711,7 +724,9 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
       inserted_update = std::move(step_update);
       // A rejected optional fix must not split an IMU interval or advance the frontier.
       if ((std::holds_alternative<GnssMeasurement>(e.data) ||
-           std::holds_alternative<RadarLateralMeasurement>(e.data)) && !inserted_update.accepted) {
+           (std::holds_alternative<RadarLateralMeasurement>(e.data) &&
+            !std::get<RadarLateralMeasurement>(e.data).planar_evidence_valid)) &&
+          !inserted_update.accepted) {
         events_.erase(events_.begin() + index);
         snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
         decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
@@ -721,7 +736,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     // An earlier Kistler/IMU insertion can invalidate a previously fused
     // off-grid Radar event. Keep its decision but undo the propagation split.
     if (i != index && !step_update.accepted &&
-        std::holds_alternative<RadarLateralMeasurement>(events_[i].data)) {
+        std::holds_alternative<RadarLateralMeasurement>(events_[i].data) &&
+        !std::get<RadarLateralMeasurement>(events_[i].data).planar_evidence_valid) {
       s = snapshots_.empty() ? base_ : snapshots_.back();
     }
     decisions_.push_back(

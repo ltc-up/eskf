@@ -42,6 +42,7 @@ void EskfNode::declareParameters()
   declare_startup("radar.add_fit", false);
   declare_startup("radar.corrected_m0", false);
   declare_startup("radar.fa24_r0", false);
+  declare_startup("radar.research_role", std::string("legacy"));
   declare_startup("radar.enter", .5);
   declare_startup("radar.exit", .8);
   declare_startup("radar.max_x", .5);
@@ -58,6 +59,9 @@ void EskfNode::declareParameters()
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("stationary.enabled", false);
+  declare_startup("stationary.strict_radar_stop", false);
+  declare_startup("stationary.strict_stop_speed_mps", 0.005);
+  declare_startup("stationary.strict_motion_speed_mps", 0.010);
   declare_startup("stationary.min_stop_sources", 2);
   declare_startup("stationary.enter_duration_ms", 250.0);
   declare_startup("stationary.static_enter_duration_ms", 500.0);
@@ -254,6 +258,15 @@ void EskfNode::configureCore()
   radar_policy_.add_fit = get_parameter("radar.add_fit").as_bool();
   radar_corrected_ = get_parameter("radar.corrected_m0").as_bool();
   radar_fa24_r0_ = get_parameter("radar.fa24_r0").as_bool();
+  radar_research_role_ = get_parameter("radar.research_role").as_string();
+  if (radar_research_role_ != "legacy" && radar_research_role_ != "evidence_only" &&
+      radar_research_role_ != "vy_only" && radar_research_role_ != "evidence_and_vy") {
+    throw std::invalid_argument("invalid radar.research_role");
+  }
+  if (radar_research_role_ != "legacy" &&
+      (!radar_enabled_ || !radar_fa24_r0_ || radar_policy_.mode != "B")) {
+    throw std::invalid_argument("research Radar role requires R0 legacy mode B");
+  }
   if (radar_fa24_r0_ && (radar_policy_.mode != "B" || radar_corrected_)) {
     throw std::invalid_argument("FA24 R0 requires legacy lateral mode B");
   }
@@ -296,6 +309,14 @@ void EskfNode::configureCore()
       return static_cast<int64_t>(std::llround(ms * 1e6));
     };
     sc.enabled = get_parameter("stationary.enabled").as_bool();
+    sc.strict_radar_stop = get_parameter("stationary.strict_radar_stop").as_bool();
+    sc.strict_stop_speed_mps = get_parameter("stationary.strict_stop_speed_mps").as_double();
+    sc.strict_motion_speed_mps = get_parameter("stationary.strict_motion_speed_mps").as_double();
+    if (sc.strict_radar_stop &&
+        (!sc.enabled || (radar_research_role_ != "evidence_only" &&
+                         radar_research_role_ != "evidence_and_vy"))) {
+      throw std::invalid_argument("strict Radar stop requires evidence role and stationary.enabled");
+    }
     const auto min_sources = get_parameter("stationary.min_stop_sources").as_int();
     if (min_sources < 0 || min_sources > std::numeric_limits<int>::max()) {
       throw std::invalid_argument("invalid stationary.min_stop_sources");

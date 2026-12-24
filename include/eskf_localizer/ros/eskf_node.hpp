@@ -214,6 +214,7 @@ private:
   RadarFitOptions radar_options_;
   bool radar_corrected_ = false;
   bool radar_fa24_r0_ = false;
+  std::string radar_research_role_ = "legacy";
   std::unique_ptr<RadarAdapter> radar_adapter_;
   std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;

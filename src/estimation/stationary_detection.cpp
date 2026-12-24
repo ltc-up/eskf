@@ -36,6 +36,11 @@ bool StationaryConfig::valid(std::string* reason) const
   if (min_stop_sources < 2 || min_stop_sources > 4) {
     return fail("stationary min_stop_sources must be 2..4");
   }
+  if (!(std::isfinite(strict_stop_speed_mps) && strict_stop_speed_mps > 0. &&
+        std::isfinite(strict_motion_speed_mps) &&
+        strict_motion_speed_mps > strict_stop_speed_mps)) {
+    return fail("invalid strict radar stop/motion thresholds");
+  }
   const int64_t freshness[] = {imu_freshness_ns,
                                wheel_freshness_ns,
                                kistler_freshness_ns,
@@ -115,7 +120,7 @@ void StationaryDetector::observeWheel(int64_t stamp_ns,
   wheel_.stamp_ns = stamp_ns;
   wheel_.speed_mps = speed_mps;
   wheel_.valid = raw_valid && semantic_valid && std::isfinite(speed_mps);
-  wheel_.complete = true;
+  wheel_.complete = raw_valid && semantic_valid;
 }
 
 void StationaryDetector::observeKistler(int64_t stamp_ns,
@@ -129,7 +134,7 @@ void StationaryDetector::observeKistler(int64_t stamp_ns,
   kistler_.stamp_ns = stamp_ns;
   kistler_.speed_mps = planar_speed_mps;
   kistler_.valid = valid && std::isfinite(planar_speed_mps);
-  kistler_.complete = true;
+  kistler_.complete = valid;
 }
 
 void StationaryDetector::observeLidarRaw(int64_t stamp_ns, const Eigen::Vector2d& p_xy)
@@ -194,15 +199,19 @@ void StationaryDetector::observeRadar(int64_t stamp_ns,
                                       bool valid,
                                       bool planar_complete,
                                       double speed_mps,
-                                      const StationaryConfig& config)
+                                      const StationaryConfig& config,
+                                      int64_t available_ns)
 {
   if (!config.enabled) {
     return;
   }
-  radar_.stamp_ns = stamp_ns;
-  radar_.speed_mps = speed_mps;
-  radar_.valid = valid && std::isfinite(speed_mps);
-  radar_.complete = planar_complete;
+  // A 16-17 Hz source overwrites the latest slot before its 90 ms maturity.
+  // Keep a bounded sensor-time history in the replay snapshot instead.
+  if (!radar_history_.empty() && stamp_ns <= radar_history_.back().stamp_ns) return;
+  radar_history_.push_back({stamp_ns, speed_mps,
+                            valid && std::isfinite(speed_mps), planar_complete,
+                            std::max(stamp_ns, available_ns)});
+  while (radar_history_.size() > 16) radar_history_.pop_front();
 }
 
 void StationaryDetector::evaluate(int64_t now_ns,
@@ -259,23 +268,84 @@ void StationaryDetector::evaluate(int64_t now_ns,
       ++stop_sources;
     }
   };
-  inspect(wheel_, config.wheel_freshness_ns, config.enter_speed_mps, true, 0);
-  inspect(kistler_, config.kistler_freshness_ns, config.enter_speed_mps, true, 0);
+  if (!config.strict_radar_stop) {
+    inspect(wheel_, config.wheel_freshness_ns, config.enter_speed_mps, true, 0);
+    inspect(kistler_, config.kistler_freshness_ns, config.enter_speed_mps, true, 0);
+  }
   double lidar_speed = std::numeric_limits<double>::infinity();
   if (windowSpeed(lidar_accepted_, now_ns, config, &lidar_speed)) {
     if (lidar_speed > config.lidar_exit_speed_mps) {
       motion = true;
       conflict = true;
-    } else if (lidar_speed <= config.lidar_enter_speed_mps) {
+    } else if (!config.strict_radar_stop && lidar_speed <= config.lidar_enter_speed_mps) {
       ++stop_sources;
     }
   }
-  inspect(radar_, config.radar_freshness_ns, config.enter_speed_mps, true,
-          config.radar_latency_ns);
+  bool radar_stop = false;
+  bool radar_ready = false;
+  last_radar_stamp_ns_ = -1;
+  last_radar_available_ns_ = -1;
+  for (auto it = radar_history_.rbegin(); it != radar_history_.rend(); ++it) {
+    if (now_ns < it->available_ns) continue;
+    // Available physical motion vetoes immediately; only stop evidence waits
+    // for the configured 90 ms maturity. Never use an unarrived sample.
+    if (config.strict_radar_stop && it->valid && it->complete &&
+        fresh(now_ns, it->stamp_ns, config.radar_freshness_ns) &&
+        std::abs(it->speed_mps) >= config.strict_motion_speed_mps) {
+      motion = true;
+      conflict = true;
+    }
+    if (now_ns < it->stamp_ns + config.radar_latency_ns) continue;
+    last_radar_stamp_ns_ = it->stamp_ns;
+    last_radar_available_ns_ = it->available_ns;
+    radar_ready = it->valid && it->complete &&
+                  fresh(now_ns, it->stamp_ns, config.radar_freshness_ns);
+    if (config.strict_radar_stop) {
+      radar_stop = radar_ready && std::abs(it->speed_mps) <= config.strict_stop_speed_mps;
+    } else {
+      inspect(*it, config.radar_freshness_ns, config.enter_speed_mps, true, 0);
+    }
+    break;
+  }
+  if (config.strict_radar_stop) {
+    const auto vote = [&](const Evidence& e, int64_t life_ns) {
+      if (!(e.valid && e.complete && fresh(now_ns, e.stamp_ns, life_ns))) return false;
+      if (std::abs(e.speed_mps) >= config.strict_motion_speed_mps) {
+        motion = true;
+        conflict = true;
+      }
+      return std::abs(e.speed_mps) <= config.strict_stop_speed_mps;
+    };
+    const bool independent_stop = vote(wheel_, config.wheel_freshness_ns) |
+                                  vote(kistler_, config.kistler_freshness_ns);
+    stop_sources = static_cast<int>(radar_stop) + static_cast<int>(independent_stop);
+  }
 
   double lidar_raw_speed = std::numeric_limits<double>::infinity();
   if (windowSpeed(lidar_raw_, now_ns, config, &lidar_raw_speed) &&
       lidar_raw_speed > config.lidar_exit_speed_mps) {
+    motion = true;
+    conflict = true;
+  }
+  // A fast displacement must veto entry before a full positive-stop window
+  // exists. This short pair is never counted as a stop source.
+  const auto fast_pair = [&](const std::deque<LidarPoint>& points) {
+    if (points.size() < 4 ||
+        !fresh(now_ns, points.back().stamp_ns, config.lidar_freshness_ns)) return false;
+    Eigen::Vector2d prev = Eigen::Vector2d::Zero();
+    for (size_t i = points.size() - 3; i < points.size(); ++i) {
+      const auto& a = points[i - 1];
+      const auto& b = points[i];
+      const int64_t dt = b.stamp_ns - a.stamp_ns;
+      const Eigen::Vector2d step = b.xy - a.xy;
+      if (dt < config.lidar_min_interval_ns || dt > config.lidar_max_interval_ns ||
+          step.norm() / (dt * 1e-9) <= config.lidar_exit_speed_mps ||
+          (i > points.size() - 3 && step.dot(prev) <= 0.)) return false;
+      prev = step;
+    }
+    return true;
+  };
+  if (fast_pair(lidar_raw_) || fast_pair(lidar_accepted_)) {
     motion = true;
     conflict = true;
   }
@@ -289,6 +359,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
   last_imu_quiet_ = imu_quiet;
   last_imu_static_quiet_ = imu_static_quiet;
   last_stop_evidence_ = stop_evidence;
+  last_radar_fresh_complete_ = radar_ready;
   last_fresh_ = imu_fresh && stop_evidence;
   last_gyro_norm_rad_s_ = gyro;
   last_accel_dev_mps2_ = accel_dev;
@@ -322,7 +393,7 @@ void StationaryDetector::evaluate(int64_t now_ns,
         resetCandidate();
         break;
       }
-      if (imu_static_quiet) {
+      if (imu_static_quiet && !config.strict_radar_stop) {
         if (static_since_ns_ < 0) {
           static_since_ns_ = now_ns;
         }
@@ -399,6 +470,9 @@ StationaryStatus StationaryDetector::status(const StationaryConfig& config) cons
   out.imu_quiet = last_imu_quiet_;
   out.imu_static_quiet = last_imu_static_quiet_;
   out.stop_evidence = last_stop_evidence_;
+  out.radar_fresh_complete = last_radar_fresh_complete_;
+  out.radar_stamp_ns = last_radar_stamp_ns_;
+  out.radar_available_ns = last_radar_available_ns_;
   out.gyro_norm_rad_s = last_gyro_norm_rad_s_;
   out.accel_dev_mps2 = last_accel_dev_mps2_;
   out.zupt_applied = zupt_applied_;

@@ -10,6 +10,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "eskf_localizer/manager/state_machine.hpp"
+#include "eskf_localizer/estimation/stationary_detection.hpp"
 
 namespace eskf_localizer {
 
@@ -17,6 +18,7 @@ struct DiagnosticsInput
 {
   bool summary_ready = false;
   StateMachine::StatusSnapshot health;
+  StationaryStatus stationary;
   builtin_interfaces::msg::Time stamp;
   int64_t now_ns = 0;
   int64_t odometry_ns = 0;

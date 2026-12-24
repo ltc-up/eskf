@@ -1093,10 +1093,56 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     }
     estimator_->record("RADAR", false, t, why);
   };
-  const auto ros_age = now().nanoseconds() - t;
+  const int64_t received_ros_ns = now().nanoseconds();
+  const auto ros_age = received_ros_ns - t;
   if (ros_age < 0 || ros_age > 250000000LL || current.x.stamp_ns - t > 200000000LL ||
       t > current.x.stamp_ns) {
     reject("RADAR_HEADER_STALE_OR_FUTURE");
+    return;
+  }
+  if (radar_research_role_ == "evidence_only" ||
+      radar_research_role_ == "evidence_and_vy") {
+    const auto fit = fitRadarFa24R0(b->points);
+    if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
+      reject("RADAR_R0_INCOMPLETE");
+      return;
+    }
+    RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
+    z.planar_evidence_valid = true;
+    z.planar_evidence_mps = fit.motion.head<2>();
+    z.evidence_available_ns = received_ros_ns;
+    z.evidence_only = true;
+    z.suppress_vy_while_stopped = true;
+    if (radar_research_role_ == "evidence_and_vy" &&
+        !estimator_->stationaryStatus().enabled) {
+      reject("RADAR_STRICT_POLICY_MISSING");
+      return;
+    }
+    if (radar_research_role_ == "evidence_and_vy" &&
+        estimator_->stationaryState() != StationaryState::TRANSLATION_STOPPED &&
+        estimator_->stationaryState() != StationaryState::INERTIALLY_STATIC) {
+      Estimate prior, older;
+      ImuSample held;
+      constexpr int64_t dt_ns = 200000000LL;
+      auto w = std::find_if(radar_wheel_history_.rbegin(), radar_wheel_history_.rend(),
+                            [t](const auto& x) { return x.stamp_ns <= t; });
+      if (estimator_->outputAt(t, prior, &held) && estimator_->at(t - dt_ns, older) &&
+          held.stamp_ns <= t && t - held.stamp_ns <= 30000000LL &&
+          w != radar_wheel_history_.rend() && t - w->stamp_ns <= 80000000LL &&
+          std::isfinite(w->max_mps) && w->max_mps <= .8) {
+        const auto omega = (held.omega - prior.x.bg).eval();
+        const auto v = (prior.x.R.transpose() * prior.x.v - omega.cross(imu_in_base_)).eval();
+        const auto p = (prior.x.p - prior.x.R * imu_in_base_).eval();
+        const auto q = (older.x.p - older.x.R * imu_in_base_).eval();
+        const bool kistler = estimator_->modes().use_kistler &&
+            std::any_of(radar_optical_.begin(), radar_optical_.end(), [t](int64_t h) {
+              return h <= t && t - h <= 100000000LL;
+            });
+        z.evidence_only = !RadarAdapter::eligible(w->median_mps, v,
+            (p - q).head<2>().norm(), dt_ns * 1e-9, kistler);
+      }
+    }
+    addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
   Estimate prior, older;
@@ -1180,6 +1226,9 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
       return;
     }
     RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
+    z.planar_evidence_valid = fit.motion.head<2>().allFinite();
+    z.planar_evidence_mps = fit.motion.head<2>();
+    z.evidence_available_ns = std::max(t, now().nanoseconds());
     addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
