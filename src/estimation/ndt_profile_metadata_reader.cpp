@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,22 @@ bool parseDouble(const std::string& text, double& value)
   char* end = nullptr;
   value = std::strtod(t.c_str(), &end);
   return end != t.c_str() && *end == '\0';
+}
+
+bool parseInt64(const std::string& text, int64_t& value)
+{
+  const std::string t = trim(text);
+  if (t.empty()) {
+    return false;
+  }
+  errno = 0;
+  char* end = nullptr;
+  const long long parsed = std::strtoll(t.c_str(), &end, 10);
+  if (errno != 0 || end == t.c_str() || *end != '\0') {
+    return false;
+  }
+  value = static_cast<int64_t>(parsed);
+  return true;
 }
 
 bool parseBoolFlag(const std::string& text, bool& value)
@@ -122,12 +139,10 @@ bool parseNdtProfileRow(const std::vector<std::string>& columns,
       i_cz < 0 || i_fit < 0 || i_seed < 0) {
     return false;
   }
-  double stamp = 0.0;
-  if (!parseDouble(fields[i_stamp], stamp) || !std::isfinite(stamp)) {
+  NdtScanMetadata meta;
+  if (!parseInt64(fields[i_stamp], meta.stamp_ns)) {
     return false;
   }
-  NdtScanMetadata meta;
-  meta.stamp_ns = static_cast<int64_t>(std::llround(stamp));
   if (!parseBoolFlag(fields[i_valid], meta.measurement_valid) ||
       !parseBoolFlag(fields[i_conv], meta.converged) ||
       !parseDouble(fields[i_it], meta.iterations) ||
@@ -184,7 +199,7 @@ void NdtProfileMetadataReader::poll()
   std::sort(paths.begin(), paths.end());
   for (const auto& path : paths) {
     const std::string key = path.string();
-    auto [it, inserted] = files_.try_emplace(key);
+    auto it = files_.try_emplace(key).first;
     readFile(key, it->second);
   }
   prune();

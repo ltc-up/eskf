@@ -50,7 +50,7 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.get_parameter("topics.twist_compat").as_string(), 10);
   acc_ = n.create_publisher<geometry_msgs::msg::Vector3Stamped>(
       n.get_parameter("topics.acc_compat").as_string(), 10);
-  if (n.get_parameter("smoothing.enabled").as_bool()) {
+  if (n.has_parameter("smoothing.enabled") && n.get_parameter("smoothing.enabled").as_bool()) {
     CorrectionSmootherConfig config;
     config.time_constant_s = n.get_parameter("smoothing.time_constant_s").as_double();
     config.max_lateral_step_m = n.get_parameter("smoothing.max_lateral_step_m").as_double();
