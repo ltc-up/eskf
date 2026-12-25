@@ -277,17 +277,68 @@ TEST(CorrectionSmoother, BrakingActivationSmoothsTransitionAndHighSpeedCurveBypa
   EXPECT_LE(std::abs(out.step_lateral_m), 0.002 + 1e-12);
   EXPECT_LT(out.p_smooth_map.y(), 0.001);
 
-  // Constant high speed resumes (> low_speed + release margin): strict bypass equals raw.
+  // Constant high speed resumes (braking ends): residual fades out without dumping to raw.
   t += 10000000LL;
+  const double prev_y = out.p_smooth_map.y();
   out = smoother.update(smootherInput(t, 0.7990, 0.009, 39.95, 0.0));
-  EXPECT_EQ(out.state, SmootherState::BYPASS);
-  EXPECT_DOUBLE_EQ(out.p_smooth_map.x(), 0.7990);
+  EXPECT_EQ(out.state, SmootherState::RELEASING);
+  EXPECT_NEAR(out.p_smooth_map.x(), 0.7990, 1e-6);
+  EXPECT_LE(std::abs(out.p_smooth_map.y() - prev_y), 0.002 + 1e-9);
+  EXPECT_LT(out.p_smooth_map.y(), 0.009);
+  bool bypassed = false;
+  double max_release_step = 0.0;
+  for (int i = 0; i < 80; ++i) {
+    t += 10000000LL;
+    const double py_before = out.p_smooth_map.y();
+    out = smoother.update(smootherInput(t, 0.7990 + (i + 1) * 0.3995, 0.009, 39.95, 0.0));
+    max_release_step = std::max(max_release_step, std::abs(out.p_smooth_map.y() - py_before));
+    if (out.state == SmootherState::BYPASS) {
+      bypassed = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(bypassed);
+  EXPECT_LE(max_release_step, 0.002 + 1e-9);
   EXPECT_DOUBLE_EQ(out.p_smooth_map.y(), 0.009);
 }
 
-TEST(CorrectionSmoother, ReleaseRespectsSpeedMarginAndDuration)
+TEST(CorrectionSmoother, HighSpeedBrakingExitReleaseIsBounded)
 {
-  // If speed leaves the release band (or release times out), output returns to raw.
+  CorrectionSmoother smoother(smootherConfig(0.5, 0.002));
+  int64_t t = 1000000000LL;
+  auto out = smoother.update(smootherInput(t, 0.0, 0.0, 49.6, 0.0));
+  EXPECT_EQ(out.state, SmootherState::BYPASS);
+
+  // 49.6 -> 49.5 m/s at 10 ms is -10 m/s^2: braking regime active at high speed.
+  t += 10000000LL;
+  out = smoother.update(smootherInput(t, 0.495, 0.045, 49.5, 0.0));
+  EXPECT_EQ(out.state, SmootherState::ACTIVE);
+  EXPECT_LE(std::abs(out.step_lateral_m), 0.002 + 1e-12);
+  EXPECT_GT(out.residual_norm_m, 0.04);
+
+  // Constant speed resumes at 49.5 m/s: release must drain residual, never jump to raw.
+  bool bypassed = false;
+  double max_step = 0.0;
+  for (int i = 0; i < 200; ++i) {
+    const double py_before = out.p_smooth_map.y();
+    t += 10000000LL;
+    out = smoother.update(smootherInput(t, 0.495 + (i + 1) * 0.495, 0.045, 49.5, 0.0));
+    max_step = std::max(max_step, std::abs(out.p_smooth_map.y() - py_before));
+    if (out.state == SmootherState::BYPASS) {
+      bypassed = true;
+      break;
+    }
+    EXPECT_EQ(out.state, SmootherState::RELEASING);
+    EXPECT_LE(std::abs(out.step_total_m), 0.002 + 1e-12);
+  }
+  EXPECT_TRUE(bypassed);
+  EXPECT_LE(max_step, 0.002 + 1e-9);
+  EXPECT_DOUBLE_EQ(out.p_smooth_map.y(), 0.045);
+}
+
+TEST(CorrectionSmoother, ReleaseEnvelopeAndDuration)
+{
+  // Active-regime exits up to the active speed envelope release without dumping residual.
   CorrectionSmoother smoother(smootherConfig(0.3, 0.002));
   int64_t t = 1000000000LL;
   smoother.update(smootherInput(t, 0.0, 0.0, 7.5, 0.0));
@@ -295,11 +346,29 @@ TEST(CorrectionSmoother, ReleaseRespectsSpeedMarginAndDuration)
   auto out = smoother.update(smootherInput(t, 0.075, 0.010, 7.5, 0.0));
   EXPECT_EQ(out.state, SmootherState::ACTIVE);
   EXPECT_LT(out.p_smooth_map.y(), 0.010);
-  // Speed jumps above 8 + 2 m/s margin: bypass immediate raw output.
+  // Speed jumps above low_speed + margin but within braking envelope: bounded release.
   t += 10000000LL;
+  const double prev_y = out.p_smooth_map.y();
   out = smoother.update(smootherInput(t, 0.45, 0.010, 25.0, 0.0));
+  EXPECT_EQ(out.state, SmootherState::RELEASING);
+  EXPECT_LE(std::abs(out.p_smooth_map.y() - prev_y), 0.002 + 1e-12);
+  EXPECT_LT(out.p_smooth_map.y(), 0.010);
+
+  // Above the configured active-speed envelope release is refused and output equals raw.
+  CorrectionSmootherConfig low = smootherConfig(0.3, 0.002);
+  low.low_speed_max_mps = 8.0;
+  low.braking_max_speed_mps = 8.0;
+  low.release_speed_margin_mps = 2.0;
+  CorrectionSmoother bounded_envelope(low);
+  t = 1000000000LL;
+  bounded_envelope.update(smootherInput(t, 0.0, 0.0, 7.5, 0.0));
+  t += 10000000LL;
+  out = bounded_envelope.update(smootherInput(t, 0.075, 0.010, 7.5, 0.0));
+  EXPECT_EQ(out.state, SmootherState::ACTIVE);
+  t += 10000000LL;
+  out = bounded_envelope.update(smootherInput(t, 0.20, 0.010, 20.0, 0.0));
   EXPECT_EQ(out.state, SmootherState::BYPASS);
-  EXPECT_DOUBLE_EQ(out.p_smooth_map.x(), 0.45);
+  EXPECT_DOUBLE_EQ(out.p_smooth_map.x(), 0.20);
   EXPECT_DOUBLE_EQ(out.p_smooth_map.y(), 0.010);
 
   // Duration bound: a tiny-speed exit with release duration exhausted falls back to raw.

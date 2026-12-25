@@ -23,7 +23,7 @@ struct CorrectionSmootherConfig
   double reset_gap_s = 0.5;
   /// Bounded fade-out when the active regime ends with residual still pending.
   double release_speed_margin_mps = 2.0;
-  double release_max_duration_s = 0.5;
+  double release_max_duration_s = 1.5;
   double release_time_constant_s = 0.05;
 
   bool valid(std::string& why) const;
@@ -65,9 +65,10 @@ struct CorrectionSmootherOutput
  * low-pass phase lag; `p_raw - p_pred` (the correction residual) is released with
  * tau (or capped laterally at max_lateral_step_m), never using future samples.
  * Outside low-speed/braking/stationary regimes output equals raw, except a bounded
- * RELEASING fade-out (speed <= low_speed_max + release_speed_margin, duration <=
- * release_max_duration_s) that rate-limits any remaining residual to max_lateral_step_m
- * per sample so regime exit does not inject a step. If the accumulated residual exceeds
+ * RELEASING fade-out (speed <= max(low_speed_max, braking_max_speed) +
+ * release_speed_margin, duration <= release_max_duration_s) that rate-limits any
+ * remaining residual to max_lateral_step_m per sample so regime exit does not inject a
+ * step, including high-speed braking exits. If the accumulated residual exceeds
  * max_residual_m or inputs are non-finite, smoothing latches DEGRADED and output equals
  * raw until reset().
  */

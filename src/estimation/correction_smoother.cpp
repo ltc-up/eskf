@@ -155,9 +155,11 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
   if (!active_regime) {
     const Eigen::Vector2d predicted_at_exit = p_smooth_map_ + input.v_map * dt;
     const double residual_to_raw = (input.p_raw_map - predicted_at_exit).norm();
+    const double release_speed_limit =
+        std::max(config_.low_speed_max_mps, config_.braking_max_speed_mps) +
+        config_.release_speed_margin_mps;
     const bool can_release = initialized_ && last_active_ns_ > 0 && !gap && dt > 0.0 &&
-                             speed <= config_.low_speed_max_mps + config_.release_speed_margin_mps &&
-                             residual_to_raw > 1e-4;
+                             speed <= release_speed_limit && residual_to_raw > 1e-4;
     if (can_release) {
       if (release_start_ns_ <= 0) {
         release_start_ns_ = input.stamp_ns;

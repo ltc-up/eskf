@@ -176,7 +176,7 @@ void EskfNode::declareParameters()
   declare_startup("smoothing.braking_max_speed_mps", 50.0);
   declare_startup("smoothing.reset_gap_s", 0.5);
   declare_startup("smoothing.release_speed_margin_mps", 2.0);
-  declare_startup("smoothing.release_max_duration_s", 0.5);
+  declare_startup("smoothing.release_max_duration_s", 1.5);
   declare_startup("smoothing.release_time_constant_s", 0.05);
   declare_startup("smoothing.diagnostics", true);
   declare_startup("output.formal_100hz", true);
