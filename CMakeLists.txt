@@ -38,6 +38,9 @@ rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.srv" "srv/GetHist
 add_library(eskf_core STATIC
   src/estimation/radar_motion.cpp
   src/estimation/output_predictor.cpp
+  src/estimation/ndt_stuck_gate.cpp
+  src/estimation/ndt_profile_metadata_reader.cpp
+  src/estimation/correction_smoother.cpp
   src/kalman_filter/eskf_state.cpp
   src/kalman_filter/imu_propagation.cpp
   src/kalman_filter/covariance.cpp
@@ -101,6 +104,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_radar test/test_radar.cpp ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
   target_link_libraries(test_radar eskf_ros Eigen3::Eigen)
   ament_target_dependencies(test_radar sensor_msgs tf2_msgs tf2 geometry_msgs)
+  ament_add_gtest(test_fa52 test/test_fa52.cpp)
+  target_link_libraries(test_fa52 eskf_core Eigen3::Eigen)
   target_link_libraries(test_adapters eskf_ros Eigen3::Eigen)
   ament_target_dependencies(test_adapters sensor_msgs geometry_msgs vectornav_msgs eav25_bsu_msgs eav26_bsu_msgs)
 endif()

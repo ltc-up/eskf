@@ -53,6 +53,15 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
+    std::optional<LidarEntryDiagnostic> entry;
+    if (const auto& z_key = std::get<LidarPoseMeasurement>(event.data);
+        z_key.observation_id != 0) {
+      const auto it = lidar_entry_diag_.find(z_key.observation_id);
+      if (it != lidar_entry_diag_.end()) {
+        entry = it->second;
+        lidar_entry_diag_.erase(it);
+      }
+    }
     if (lidar_observation_pub_) {
       const auto& z = std::get<LidarPoseMeasurement>(event.data);
       const auto& u = result.update;
@@ -81,9 +90,21 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("backend", z.backend);
       put("quality", u.quality);
       put("quality_reason", u.quality_reason);
-      put("matcher_valid", z.matcher_valid ? (*z.matcher_valid ? "true" : "false") : "missing");
-      put("converged", z.converged ? (*z.converged ? "true" : "false") : "missing");
-      put("fitness", z.fitness ? std::to_string(*z.fitness) : "missing");
+      put("matcher_valid",
+          z.matcher_valid ? (*z.matcher_valid ? "true" : "false")
+                          : (entry && entry->metadata_available
+                                 ? (entry->metadata.measurement_valid ? "true" : "false")
+                                 : "missing"));
+      put("converged",
+          z.converged ? (*z.converged ? "true" : "false")
+                      : (entry && entry->metadata_available
+                             ? (entry->metadata.converged ? "true" : "false")
+                             : "missing"));
+      put("fitness",
+          z.fitness ? std::to_string(*z.fitness)
+                    : (entry && entry->metadata_available
+                           ? std::to_string(entry->metadata.fitness_score)
+                           : "missing"));
       put("match_score", z.match_score ? std::to_string(*z.match_score) : "missing");
       put("correspondences", z.correspondences ? std::to_string(*z.correspondences) : "missing");
       put("coverage", z.coverage ? std::to_string(*z.coverage) : "missing");
@@ -132,6 +153,50 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       if (completed.has_trace_before) {
         matrix("frontier_delta_including_propagation_and_replay",
                completed.current.x.p - completed.p_before);
+      }
+      if (entry) {
+        const auto number = [](double value) {
+          if (!std::isfinite(value)) {
+            return std::string("missing");
+          }
+          std::ostringstream text;
+          text << std::setprecision(9) << value;
+          return text.str();
+        };
+        put("metadata_status", entry->metadata_status);
+        put("metadata_available", entry->metadata_available ? "true" : "false");
+        if (entry->metadata_available) {
+          const auto& meta = entry->metadata;
+          put("iterations", number(meta.iterations));
+          put("corr_body_x", number(meta.corr_body_x));
+          put("corr_body_y", number(meta.corr_body_y));
+          put("corr_body_z", number(meta.corr_body_z));
+          put("corr_body_xy_norm_m", number(meta.corrBodyXYNorm()));
+          put("profile_fitness_score", number(meta.fitness_score));
+          put("seed_dt_ms", number(meta.seed_dt_ms));
+          put("matching_total_ms", number(meta.matching_total_ms));
+          put("profile_measurement_valid", meta.measurement_valid ? "true" : "false");
+          put("profile_converged", meta.converged ? "true" : "false");
+        } else {
+          for (const char* key : {"iterations", "corr_body_x", "corr_body_y", "corr_body_z",
+                                  "corr_body_xy_norm_m", "profile_fitness_score", "seed_dt_ms",
+                                  "matching_total_ms"}) {
+            put(key, "missing");
+          }
+        }
+        put("ndt_stuck_gate", entry->gate_status);
+        put("ndt_stuck_suspect", entry->stuck_suspect ? "true" : "false");
+        put("stuck_gate_evaluated", entry->gate_evaluated ? "true" : "false");
+        put("stuck_gate_high_speed_valid", entry->high_speed_valid ? "true" : "false");
+        put("stuck_gate_history_size", std::to_string(entry->history_size));
+        put("stuck_gate_residual_m", number(entry->residual_m));
+        put("stuck_gate_median_offset_x_m", number(entry->median_offset_x_m));
+        put("stuck_gate_median_offset_y_m", number(entry->median_offset_y_m));
+        put("stuck_gate_offset_x_m", number(entry->offset_x_m));
+        put("stuck_gate_offset_y_m", number(entry->offset_y_m));
+        put("stuck_gate_speed_mps", number(entry->speed_mps));
+        put("stuck_gate_iterations", number(entry->iterations));
+        put("stuck_gate_corr_xy_m", number(entry->corr_xy_m));
       }
       array.status.push_back(std::move(status));
       lidar_observation_pub_->publish(array);

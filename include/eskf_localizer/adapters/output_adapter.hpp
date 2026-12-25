@@ -7,10 +7,13 @@
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <atomic>
+#include <memory>
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
+#include "eskf_localizer/estimation/correction_smoother.hpp"
 
 namespace eskf_localizer {
 /**
@@ -33,7 +36,12 @@ public:
   void setPublishingEnabled(bool enabled)
   {
     publishing_enabled_.store(enabled);
+    if (!enabled) {
+      resetSmoother();
+    }
   }
+  /** @brief Clear causal smoothing state on relocalization, rewind or disable. */
+  void resetSmoother();
 
   /// Read under the same node mutex as publishEstimate. Excludes seed and prediction.
   int64_t lastOdometryStamp() const
@@ -60,6 +68,12 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr shadow_b_, shadow_c20_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_smooth_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr smoother_diag_;
+  std::unique_ptr<CorrectionSmoother> smoother_;
+  bool smoother_diag_enabled_ = false;
+  int64_t last_smoother_diag_ns_ = 0;
+  SmootherState last_smoother_state_ = SmootherState::BYPASS;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
@@ -71,5 +85,9 @@ private:
                        const ImuSample& imu,
                        const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {},
                        bool covariance_available = true);
+  void publishSmootherDiagnostic(const CorrectionSmootherOutput& output,
+                                 const Estimate& e,
+                                 const ImuSample& imu,
+                                 const Eigen::Vector3d& pb);
 };
 } // namespace eskf_localizer

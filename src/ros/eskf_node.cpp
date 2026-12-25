@@ -461,6 +461,8 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   pending_radar_.clear();
   radar_wheel_history_.clear();
   radar_optical_.clear();radar_gate_={};
+  resetLidarGateState();
+  output_->resetSmoother();
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -634,6 +636,7 @@ void EskfNode::processQueuedInputs()
       radar_wheel_history_.clear();
       radar_optical_.clear();
       radar_gate_ = {};
+      resetLidarGateState();
       RCLCPP_ERROR(get_logger(), "CLOCK_REWIND: reinitialize cold node or restart running node");
       active_ = activation_requested_ = false;
       output_->setPublishingEnabled(false);
@@ -642,6 +645,7 @@ void EskfNode::processQueuedInputs()
       logInitializationReport();
     }
     if (!rewind && pending_radar_.size()) drainRadar();
+    if (!rewind && !pending_lidar_.empty()) flushPendingLidar();
   }
   for (size_t processed = 0; processed < kMaxInputsPerTick; ++processed) {
     QueuedInput queued;
@@ -830,14 +834,147 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
   }
 }
 
-/** @brief Convert and enqueue a map/base LiDAR pose using its scan Header time. */
+/** @brief Buffer NDT pose until its read-only profile metadata row is visible. */
 void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m)
 {
   if (!estimator_->modes().use_lidar_pose) {
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
+  if (!ndt_gate_enabled_ || !ndt_metadata_reader_) {
+    processLidarLocked(m, std::nullopt, "gate_disabled");
+    return;
+  }
+  if (!estimator_->initialized()) {
+    processLidarLocked(m, std::nullopt, "not_initialized");
+    return;
+  }
+  const auto stamp_ns = stampNs(m->header.stamp);
+  ndt_metadata_reader_->poll();
+  if (auto metadata = ndt_metadata_reader_->find(stamp_ns)) {
+    ndt_metadata_reader_->erase(stamp_ns);
+    processLidarLocked(m, *metadata, "profile");
+    return;
+  }
+  if (ndt_metadata_wait_ms_ <= 0.0) {
+    processLidarLocked(m, std::nullopt, "timeout_zero_wait");
+    return;
+  }
+  pending_lidar_.push_back({m, std::chrono::steady_clock::now(), stamp_ns});
+  if (pending_lidar_.size() > ndt_max_pending_scans_) {
+    auto overflow = pending_lidar_.front();
+    pending_lidar_.pop_front();
+    RCLCPP_WARN(get_logger(),
+                "NDT_STUCK_GATE pending queue overflow stamp_ns=%ld wait_ms=%.1f",
+                static_cast<long>(overflow.stamp_ns), ndt_metadata_wait_ms_);
+    processLidarLocked(overflow.message, std::nullopt, "queue_overflow");
+  }
+}
+
+/** @brief Flush pending NDT scans whose metadata arrived or whose wait grace elapsed. */
+void EskfNode::flushPendingLidar()
+{
+  if (pending_lidar_.empty() || !ndt_metadata_reader_) {
+    return;
+  }
+  ndt_metadata_reader_->poll();
+  const auto now = std::chrono::steady_clock::now();
+  const auto wait = std::chrono::duration<double, std::milli>(ndt_metadata_wait_ms_);
+  while (!pending_lidar_.empty()) {
+    const auto& front = pending_lidar_.front();
+    if (auto metadata = ndt_metadata_reader_->find(front.stamp_ns)) {
+      ndt_metadata_reader_->erase(front.stamp_ns);
+      auto message = front.message;
+      pending_lidar_.pop_front();
+      processLidarLocked(message, *metadata, "profile");
+      continue;
+    }
+    if (now - front.received >= wait) {
+      auto message = front.message;
+      pending_lidar_.pop_front();
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                           "NDT_STUCK_GATE metadata_timeout stamp_ns=%ld wait_ms=%.1f",
+                           static_cast<long>(front.stamp_ns), ndt_metadata_wait_ms_);
+      processLidarLocked(message, std::nullopt, "timeout");
+      continue;
+    }
+    break;
+  }
+}
+
+void EskfNode::resetLidarGateState()
+{
+  pending_lidar_.clear();
+  lidar_entry_diag_.clear();
+  ndt_gate_.reset();
+}
+
+/** @brief Apply optional NDT stuck-scan gate and submit the converted LiDAR event. */
+void EskfNode::processLidarLocked(
+    const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr& m,
+    const std::optional<NdtScanMetadata>& metadata,
+    const std::string& metadata_status)
+{
   const uint64_t input_id = estimator_->nextEventId();
+  LidarEntryDiagnostic entry;
+  entry.metadata_status = metadata_status;
+  if (metadata) {
+    entry.metadata = *metadata;
+    entry.metadata_available = true;
+  }
+  const auto number = [](double value) {
+    if (!std::isfinite(value)) {
+      return std::string("missing");
+    }
+    std::ostringstream text;
+    text << std::setprecision(9) << value;
+    return text.str();
+  };
+  const auto append_entry = [&](diagnostic_msgs::msg::DiagnosticStatus& status) {
+    if (!entry.metadata_available && !ndt_gate_enabled_) {
+      return;
+    }
+    const auto add = [&](const std::string& key, const std::string& value) {
+      diagnostic_msgs::msg::KeyValue kv;
+      kv.key = key;
+      kv.value = value;
+      status.values.push_back(kv);
+    };
+    add("metadata_status", entry.metadata_status);
+    add("metadata_available", entry.metadata_available ? "true" : "false");
+    if (entry.metadata_available) {
+      const auto& meta = entry.metadata;
+      add("iterations", number(meta.iterations));
+      add("corr_body_x", number(meta.corr_body_x));
+      add("corr_body_y", number(meta.corr_body_y));
+      add("corr_body_z", number(meta.corr_body_z));
+      add("corr_body_xy_norm_m", number(meta.corrBodyXYNorm()));
+      add("profile_fitness_score", number(meta.fitness_score));
+      add("seed_dt_ms", number(meta.seed_dt_ms));
+      add("matching_total_ms", number(meta.matching_total_ms));
+      add("profile_measurement_valid", meta.measurement_valid ? "true" : "false");
+      add("profile_converged", meta.converged ? "true" : "false");
+    } else {
+      for (const char* key : {"iterations", "corr_body_x", "corr_body_y", "corr_body_z",
+                              "corr_body_xy_norm_m", "profile_fitness_score", "seed_dt_ms",
+                              "matching_total_ms"}) {
+        add(key, "missing");
+      }
+    }
+    add("ndt_stuck_gate", entry.gate_status);
+    add("ndt_stuck_suspect", entry.stuck_suspect ? "true" : "false");
+    add("stuck_gate_evaluated", entry.gate_evaluated ? "true" : "false");
+    add("stuck_gate_high_speed_valid", entry.high_speed_valid ? "true" : "false");
+    add("stuck_gate_history_size", std::to_string(entry.history_size));
+    add("stuck_gate_residual_m", number(entry.residual_m));
+    add("stuck_gate_median_offset_x_m", number(entry.median_offset_x_m));
+    add("stuck_gate_median_offset_y_m", number(entry.median_offset_y_m));
+    add("stuck_gate_offset_x_m", number(entry.offset_x_m));
+    add("stuck_gate_offset_y_m", number(entry.offset_y_m));
+    add("stuck_gate_speed_mps", number(entry.speed_mps));
+    add("stuck_gate_iterations", number(entry.iterations));
+    add("stuck_gate_corr_xy_m", number(entry.corr_xy_m));
+  };
   const auto rejected_diagnostic = [&](const std::string& rejection) {
     if (!lidar_observation_pub_) {
       return;
@@ -861,9 +998,13 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     put("quality_reason", rejection);
     put("dimension", "0");
     put("header_ns", std::to_string(stampNs(m->header.stamp)));
-    put("matcher_valid", "missing");
-    put("converged", "missing");
-    put("fitness", "missing");
+    put("matcher_valid", entry.metadata_available
+                            ? (entry.metadata.measurement_valid ? "true" : "false")
+                            : "missing");
+    put("converged", entry.metadata_available
+                         ? (entry.metadata.converged ? "true" : "false")
+                         : "missing");
+    put("fitness", entry.metadata_available ? number(entry.metadata.fitness_score) : "missing");
     put("match_score", "missing");
     std::ostringstream raw;
     raw << std::setprecision(17);
@@ -875,6 +1016,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     put("reference_R", "unavailable_no_linearization");
     put("raw_innovation", "unavailable_no_historical_prior");
     put("nis", "unavailable");
+    append_entry(status);
     array.status.push_back(std::move(status));
     lidar_observation_pub_->publish(array);
   };
@@ -925,6 +1067,68 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
                z.p_base.y(),
                z.p_base.z());
   z.observation_id = static_cast<uint64_t>(z.stamp_ns);
+
+  if (ndt_gate_enabled_) {
+    if (!entry.metadata_available) {
+      entry.gate_status = "METADATA_MISSING";
+    } else {
+      Estimate prior;
+      ImuSample held;
+      if (!estimator_->outputAt(z.stamp_ns, prior, &held)) {
+        entry.gate_status = "NO_HISTORICAL_PRIOR";
+      } else {
+        const Eigen::Vector3d p_base = prior.x.p - prior.x.R * imu_in_base_;
+        const Eigen::Vector3d w = held.omega - prior.x.bg;
+        const Eigen::Vector3d vb = prior.x.R.transpose() * prior.x.v - w.cross(imu_in_base_);
+        const Eigen::Vector3d v_map = prior.x.R * vb;
+        NdtStuckGateSample sample;
+        sample.stamp_ns = z.stamp_ns;
+        sample.measurement_valid = entry.metadata.valid();
+        sample.iterations = entry.metadata.iterations;
+        sample.corr_xy_m = entry.metadata.corrBodyXYNorm();
+        sample.offset_xy = z.p_base.head<2>() - p_base.head<2>();
+        sample.speed_mps = v_map.head<2>().norm();
+        const auto decision = ndt_gate_.evaluate(sample);
+        entry.gate_evaluated = decision.evaluated;
+        entry.high_speed_valid = decision.high_speed_valid;
+        entry.stuck_suspect = decision.suspect;
+        entry.history_size = decision.history_size;
+        entry.residual_m = decision.residual_m;
+        entry.median_offset_x_m = decision.median_offset_x_m;
+        entry.median_offset_y_m = decision.median_offset_y_m;
+        entry.speed_mps = decision.speed_mps;
+        entry.corr_xy_m = decision.corr_xy_m;
+        entry.iterations = decision.iterations;
+        entry.offset_x_m = sample.offset_xy.x();
+        entry.offset_y_m = sample.offset_xy.y();
+        if (decision.suspect) {
+          entry.gate_status = "NDT_STUCK_SUSPECT";
+        } else if (!decision.high_speed_valid) {
+          entry.gate_status = "LOW_SPEED_OR_INVALID";
+        } else if (!decision.evaluated) {
+          entry.gate_status = "NO_HISTORY";
+        } else {
+          entry.gate_status = "PASS";
+        }
+      }
+    }
+    if (entry.stuck_suspect) {
+      estimator_->record("LIDAR", false, z.stamp_ns, "NDT_STUCK_SUSPECT");
+      logLidarEvent(false, "NDT_STUCK_SUSPECT");
+      RCLCPP_WARN(get_logger(),
+                  "NDT_STUCK_SUSPECT stamp_ns=%ld iterations=%.0f corr_xy_m=%.4f fitness=%.4f "
+                  "seed_dt_ms=%.3f speed_mps=%.2f residual_m=%.3f history=%zu",
+                  static_cast<long>(z.stamp_ns), entry.metadata.iterations, entry.corr_xy_m,
+                  entry.metadata.fitness_score, entry.metadata.seed_dt_ms, entry.speed_mps,
+                  entry.residual_m, entry.history_size);
+      rejected_diagnostic("NDT_STUCK_SUSPECT");
+      return;
+    }
+    if (lidar_entry_diag_.size() > 2048) {
+      lidar_entry_diag_.clear();
+    }
+    lidar_entry_diag_[z.observation_id] = entry;
+  }
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 

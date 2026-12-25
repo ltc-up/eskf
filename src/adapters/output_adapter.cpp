@@ -1,5 +1,9 @@
 #include "eskf_localizer/adapters/output_adapter.hpp"
+#include <cmath>
+#include <iomanip>
 #include <limits>
+#include <sstream>
+#include <stdexcept>
 
 namespace eskf_localizer {
 
@@ -46,6 +50,101 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.get_parameter("topics.twist_compat").as_string(), 10);
   acc_ = n.create_publisher<geometry_msgs::msg::Vector3Stamped>(
       n.get_parameter("topics.acc_compat").as_string(), 10);
+  if (n.get_parameter("smoothing.enabled").as_bool()) {
+    CorrectionSmootherConfig config;
+    config.time_constant_s = n.get_parameter("smoothing.time_constant_s").as_double();
+    config.max_lateral_step_m = n.get_parameter("smoothing.max_lateral_step_m").as_double();
+    config.max_residual_m = n.get_parameter("smoothing.max_residual_m").as_double();
+    config.low_speed_max_mps = n.get_parameter("smoothing.low_speed_max_mps").as_double();
+    config.braking_decel_mps2 = n.get_parameter("smoothing.braking_decel_mps2").as_double();
+    config.braking_max_speed_mps = n.get_parameter("smoothing.braking_max_speed_mps").as_double();
+    config.reset_gap_s = n.get_parameter("smoothing.reset_gap_s").as_double();
+    std::string why;
+    if (!config.valid(why)) {
+      throw std::invalid_argument(why);
+    }
+    smoother_ = std::make_unique<CorrectionSmoother>(config);
+    odom_smooth_ = n.create_publisher<nav_msgs::msg::Odometry>(
+        n.get_parameter("topics.odom_smooth").as_string(), 10);
+    smoother_diag_enabled_ = n.get_parameter("smoothing.diagnostics").as_bool();
+    if (smoother_diag_enabled_) {
+      smoother_diag_ = n.create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+          n.get_parameter("topics.smoother_diagnostics").as_string(), 10);
+    }
+  }
+}
+
+void OutputAdapter::resetSmoother()
+{
+  if (smoother_) {
+    smoother_->reset();
+  }
+  last_smoother_diag_ns_ = 0;
+  last_smoother_state_ = SmootherState::BYPASS;
+}
+
+void OutputAdapter::publishSmootherDiagnostic(const CorrectionSmootherOutput& output,
+                                              const Estimate& e,
+                                              const ImuSample& imu,
+                                              const Eigen::Vector3d& pb)
+{
+  if (!smoother_diag_enabled_ || !smoother_diag_ || !smoother_) {
+    return;
+  }
+  constexpr int64_t period_ns = 100000000LL;
+  const bool state_changed = output.state != last_smoother_state_;
+  const bool periodic = last_smoother_diag_ns_ == 0 ||
+                        e.x.stamp_ns < last_smoother_diag_ns_ ||
+                        e.x.stamp_ns - last_smoother_diag_ns_ >= period_ns;
+  if (!state_changed && !periodic && !output.degraded) {
+    return;
+  }
+  last_smoother_diag_ns_ = e.x.stamp_ns;
+  last_smoother_state_ = output.state;
+  const auto& cfg = smoother_->config();
+  diagnostic_msgs::msg::DiagnosticArray array;
+  array.header = toStamp(e.x.stamp_ns);
+  array.header.frame_id = "map";
+  diagnostic_msgs::msg::DiagnosticStatus status;
+  status.name = "eskf_localizer/correction_smoother";
+  status.hardware_id = "c1_output";
+  status.level = output.degraded ? 2 : 0;
+  status.message = smootherStateName(output.state);
+  const auto put = [&](const char* key, const auto& value) {
+    std::ostringstream text;
+    text << std::setprecision(9) << value;
+    diagnostic_msgs::msg::KeyValue kv;
+    kv.key = key;
+    kv.value = text.str();
+    status.values.push_back(kv);
+  };
+  put("state", smootherStateName(output.state));
+  put("degraded", output.degraded ? "true" : "false");
+  put("degraded_reason", output.degraded_reason);
+  put("active_regime", output.active_regime ? "true" : "false");
+  put("reset_now", output.reset_now ? "true" : "false");
+  put("reset_count", smoother_->resetCount());
+  put("time_constant_s", cfg.time_constant_s);
+  put("max_lateral_step_m", cfg.max_lateral_step_m);
+  put("max_residual_m", cfg.max_residual_m);
+  put("low_speed_max_mps", cfg.low_speed_max_mps);
+  put("braking_decel_mps2", cfg.braking_decel_mps2);
+  put("braking_max_speed_mps", cfg.braking_max_speed_mps);
+  put("speed_mps", output.speed_mps);
+  put("dt_s", output.dt_s);
+  put("residual_norm_m", output.residual_norm_m);
+  put("residual_lateral_m", output.residual_lateral_m);
+  put("residual_longitudinal_m", output.residual_longitudinal_m);
+  put("step_total_m", output.step_total_m);
+  put("step_lateral_m", output.step_lateral_m);
+  put("stamp_ns", e.x.stamp_ns);
+  put("raw_x", pb.x());
+  put("raw_y", pb.y());
+  put("smooth_x", output.p_smooth_map.x());
+  put("smooth_y", output.p_smooth_map.y());
+  (void)imu;
+  array.status.push_back(std::move(status));
+  smoother_diag_->publish(array);
 }
 
 /**
@@ -169,6 +268,19 @@ void OutputAdapter::publishOdometry(
     twist.header = twist_covariance.header;
     twist.twist = m.twist.twist;
     filtered_twist_->publish(twist);
+    if (smoother_ && odom_smooth_) {
+      CorrectionSmootherInput input;
+      input.stamp_ns = e.x.stamp_ns;
+      input.p_raw_map = pb.head<2>();
+      input.v_map = (e.x.R * vb).head<2>();
+      input.yaw_rad = std::atan2(e.x.R(1, 0), e.x.R(0, 0));
+      const auto smoothed = smoother_->update(input);
+      nav_msgs::msg::Odometry smooth_message = m;
+      smooth_message.pose.pose.position.x = smoothed.p_smooth_map.x();
+      smooth_message.pose.pose.position.y = smoothed.p_smooth_map.y();
+      odom_smooth_->publish(smooth_message);
+      publishSmootherDiagnostic(smoothed, e, imu, pb);
+    }
   }
 }
 

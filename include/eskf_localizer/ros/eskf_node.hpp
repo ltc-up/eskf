@@ -44,6 +44,8 @@
 #include "eskf_localizer/estimation/state_estimator.hpp"
 #include "eskf_localizer/estimation/causal_observation_queue.hpp"
 #include "eskf_localizer/estimation/output_predictor.hpp"
+#include "eskf_localizer/estimation/ndt_stuck_gate.hpp"
+#include "eskf_localizer/estimation/ndt_profile_metadata_reader.hpp"
 #include "eskf_localizer/ros/diagnostics.hpp"
 #include "eskf_localizer/srv/get_historical_pose.hpp"
 #include "eskf_localizer/srv/relocalize.hpp"
@@ -93,6 +95,43 @@ private:
                     bool control = false);
   void processQueuedInputs();
   void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
+  void processLidarLocked(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr& message,
+                          const std::optional<NdtScanMetadata>& metadata,
+                          const std::string& metadata_status);
+  void flushPendingLidar();
+  struct PendingLidarInput
+  {
+    geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message;
+    std::chrono::steady_clock::time_point received;
+    int64_t stamp_ns = 0;
+  };
+  struct LidarEntryDiagnostic
+  {
+    NdtScanMetadata metadata;
+    bool metadata_available = false;
+    std::string metadata_status = "gate_disabled";
+    bool gate_evaluated = false;
+    bool high_speed_valid = false;
+    bool stuck_suspect = false;
+    std::string gate_status = "DISABLED";
+    size_t history_size = 0;
+    double residual_m = std::numeric_limits<double>::quiet_NaN();
+    double median_offset_x_m = std::numeric_limits<double>::quiet_NaN();
+    double median_offset_y_m = std::numeric_limits<double>::quiet_NaN();
+    double speed_mps = std::numeric_limits<double>::quiet_NaN();
+    double corr_xy_m = std::numeric_limits<double>::quiet_NaN();
+    double iterations = std::numeric_limits<double>::quiet_NaN();
+    double offset_x_m = std::numeric_limits<double>::quiet_NaN();
+    double offset_y_m = std::numeric_limits<double>::quiet_NaN();
+  };
+  std::deque<PendingLidarInput> pending_lidar_;
+  std::unordered_map<int64_t, LidarEntryDiagnostic> lidar_entry_diag_;
+  NdtStuckGate ndt_gate_;
+  std::unique_ptr<NdtProfileMetadataReader> ndt_metadata_reader_;
+  bool ndt_gate_enabled_ = false;
+  double ndt_metadata_wait_ms_ = 0.0;
+  size_t ndt_max_pending_scans_ = 16;
+  void resetLidarGateState();
   bool lidar_preserve_invalid_ = false;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr lidar_observation_pub_;
   void onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr message);

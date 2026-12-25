@@ -141,6 +141,19 @@ void EskfNode::declareParameters()
   declare_startup("lidar.monitor_action", std::string("downweight"));
   declare_startup("lidar.monitor_normal_scale",
                     std::vector<double>{0.1315, 0.1223, 0.2011, 0.2241, 0.0712, 0.0870});
+  declare_startup("lidar.stuck_gate.enabled", false);
+  declare_startup("lidar.stuck_gate.profile_dir", std::string(""));
+  declare_startup("lidar.stuck_gate.profile_prefix",
+                    std::string("lidar_ndt_runtime_profiling_"));
+  declare_startup("lidar.stuck_gate.metadata_wait_ms", 50.0);
+  declare_startup("lidar.stuck_gate.max_pending_scans", 16);
+  declare_startup("lidar.stuck_gate.min_speed_mps", 15.0);
+  declare_startup("lidar.stuck_gate.max_iterations", 8.0);
+  declare_startup("lidar.stuck_gate.max_corr_xy_m", 0.30);
+  declare_startup("lidar.stuck_gate.history_size", 10);
+  declare_startup("lidar.stuck_gate.min_history", 5);
+  declare_startup("lidar.stuck_gate.max_residual_m", 0.60);
+  declare_startup("lidar.stuck_gate.retention_s", 30.0);
   declare_startup("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_startup("topics.initial_pose", std::string("/initialpose3d"));
   declare_startup("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -151,6 +164,18 @@ void EskfNode::declareParameters()
   declare_startup("topics.odom",
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_startup("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
+  declare_startup("topics.odom_smooth", std::string("/localization/eskf/odom_smooth"));
+  declare_startup("topics.smoother_diagnostics",
+                    std::string("/localization/eskf/correction_smoother"));
+  declare_startup("smoothing.enabled", false);
+  declare_startup("smoothing.time_constant_s", 0.3);
+  declare_startup("smoothing.max_lateral_step_m", 0.002);
+  declare_startup("smoothing.max_residual_m", 0.3);
+  declare_startup("smoothing.low_speed_max_mps", 8.0);
+  declare_startup("smoothing.braking_decel_mps2", 3.0);
+  declare_startup("smoothing.braking_max_speed_mps", 50.0);
+  declare_startup("smoothing.reset_gap_s", 0.5);
+  declare_startup("smoothing.diagnostics", true);
   declare_startup("output.formal_100hz", true);
   declare_startup("shadow.c20_enabled", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
@@ -546,6 +571,59 @@ void EskfNode::configureCore()
         diagnostics_topic, 10);
     estimator_->setEventTraceEnabled(true);
   }
+  {
+    NdtStuckGateConfig gate_config;
+    gate_config.enabled = get_parameter("lidar.stuck_gate.enabled").as_bool();
+    gate_config.min_speed_mps = get_parameter("lidar.stuck_gate.min_speed_mps").as_double();
+    gate_config.max_iterations = get_parameter("lidar.stuck_gate.max_iterations").as_double();
+    gate_config.max_corr_xy_m = get_parameter("lidar.stuck_gate.max_corr_xy_m").as_double();
+    const auto history_size = get_parameter("lidar.stuck_gate.history_size").as_int();
+    const auto min_history = get_parameter("lidar.stuck_gate.min_history").as_int();
+    if (history_size < 2 || history_size > 1000 || min_history < 2 || min_history > 1000) {
+      throw std::invalid_argument("invalid lidar.stuck_gate history bounds");
+    }
+    gate_config.history_size = static_cast<size_t>(history_size);
+    gate_config.min_history = static_cast<size_t>(min_history);
+    gate_config.max_residual_m = get_parameter("lidar.stuck_gate.max_residual_m").as_double();
+    std::string why;
+    if (!gate_config.valid(why)) {
+      throw std::invalid_argument(why);
+    }
+    ndt_gate_ = NdtStuckGate(gate_config);
+    ndt_gate_enabled_ = gate_config.enabled;
+    if (ndt_gate_enabled_) {
+      const auto profile_dir = get_parameter("lidar.stuck_gate.profile_dir").as_string();
+      if (profile_dir.empty()) {
+        throw std::invalid_argument("lidar.stuck_gate.profile_dir must be nonempty when enabled");
+      }
+      const auto prefix = get_parameter("lidar.stuck_gate.profile_prefix").as_string();
+      if (prefix.empty()) {
+        throw std::invalid_argument("lidar.stuck_gate.profile_prefix must be nonempty");
+      }
+      const double wait_ms = get_parameter("lidar.stuck_gate.metadata_wait_ms").as_double();
+      if (!std::isfinite(wait_ms) || wait_ms < 0.0 || wait_ms > 5000.0) {
+        throw std::invalid_argument("lidar.stuck_gate.metadata_wait_ms must be in [0, 5000]");
+      }
+      ndt_metadata_wait_ms_ = wait_ms;
+      const auto max_pending = get_parameter("lidar.stuck_gate.max_pending_scans").as_int();
+      if (max_pending < 1 || max_pending > 256) {
+        throw std::invalid_argument("lidar.stuck_gate.max_pending_scans must be in [1, 256]");
+      }
+      ndt_max_pending_scans_ = static_cast<size_t>(max_pending);
+      const double retention_s = get_parameter("lidar.stuck_gate.retention_s").as_double();
+      if (!std::isfinite(retention_s) || retention_s <= 0.0 || retention_s > 3600.0) {
+        throw std::invalid_argument("lidar.stuck_gate.retention_s must be in (0, 3600]");
+      }
+      ndt_metadata_reader_ =
+          std::make_unique<NdtProfileMetadataReader>(profile_dir, prefix, retention_s);
+      RCLCPP_INFO(get_logger(),
+                  "NDT stuck gate enabled: dir=%s min_speed=%.2f max_iter=%.1f max_corr=%.3f "
+                  "history=%zu/%zu max_residual=%.3f wait_ms=%.1f",
+                  profile_dir.c_str(), gate_config.min_speed_mps, gate_config.max_iterations,
+                  gate_config.max_corr_xy_m, gate_config.min_history, gate_config.history_size,
+                  gate_config.max_residual_m, wait_ms);
+    }
+  }
   formal_100hz_ = get_parameter("output.formal_100hz").as_bool();
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();
@@ -606,6 +684,7 @@ void EskfNode::registerParameterCallback()
           name == "use_wheel_fallback" || name == "use_legacy_wheel_twist" ||
           name == "use_sim_time") {
         pending_radar_.clear();
+        resetLidarGateState();
         break;
       }
     }
