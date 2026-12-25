@@ -7,7 +7,7 @@
 
 namespace eskf_localizer {
 
-enum class SmootherState { BYPASS, ACTIVE, DEGRADED };
+enum class SmootherState { BYPASS, ACTIVE, RELEASING, DEGRADED };
 
 const char* smootherStateName(SmootherState state);
 
@@ -21,6 +21,10 @@ struct CorrectionSmootherConfig
   double braking_decel_mps2 = 3.0;
   double braking_max_speed_mps = 50.0;
   double reset_gap_s = 0.5;
+  /// Bounded fade-out when the active regime ends with residual still pending.
+  double release_speed_margin_mps = 2.0;
+  double release_max_duration_s = 0.5;
+  double release_time_constant_s = 0.05;
 
   bool valid(std::string& why) const;
 };
@@ -60,9 +64,12 @@ struct CorrectionSmootherOutput
  * topic. Prediction uses the raw output velocity so ordinary travel does not acquire
  * low-pass phase lag; `p_raw - p_pred` (the correction residual) is released with
  * tau (or capped laterally at max_lateral_step_m), never using future samples.
- * Outside low-speed/braking/stationary regimes output equals raw. If the accumulated
- * residual exceeds max_residual_m or inputs are non-finite, smoothing latches DEGRADED
- * and output equals raw until reset().
+ * Outside low-speed/braking/stationary regimes output equals raw, except a bounded
+ * RELEASING fade-out (speed <= low_speed_max + release_speed_margin, duration <=
+ * release_max_duration_s) that rate-limits any remaining residual to max_lateral_step_m
+ * per sample so regime exit does not inject a step. If the accumulated residual exceeds
+ * max_residual_m or inputs are non-finite, smoothing latches DEGRADED and output equals
+ * raw until reset().
  */
 class CorrectionSmoother
 {
@@ -107,6 +114,7 @@ private:
   Eigen::Vector2d last_v_map_ = Eigen::Vector2d::Zero();
   bool initialized_ = false;
   int64_t last_active_ns_ = 0;
+  int64_t release_start_ns_ = 0;
   Eigen::Vector2d p_smooth_map_ = Eigen::Vector2d::Zero();
   uint64_t reset_count_ = 0;
 };

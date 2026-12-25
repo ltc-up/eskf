@@ -59,6 +59,18 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
     config.braking_decel_mps2 = n.get_parameter("smoothing.braking_decel_mps2").as_double();
     config.braking_max_speed_mps = n.get_parameter("smoothing.braking_max_speed_mps").as_double();
     config.reset_gap_s = n.get_parameter("smoothing.reset_gap_s").as_double();
+    if (n.has_parameter("smoothing.release_speed_margin_mps")) {
+      config.release_speed_margin_mps =
+          n.get_parameter("smoothing.release_speed_margin_mps").as_double();
+    }
+    if (n.has_parameter("smoothing.release_max_duration_s")) {
+      config.release_max_duration_s =
+          n.get_parameter("smoothing.release_max_duration_s").as_double();
+    }
+    if (n.has_parameter("smoothing.release_time_constant_s")) {
+      config.release_time_constant_s =
+          n.get_parameter("smoothing.release_time_constant_s").as_double();
+    }
     std::string why;
     if (!config.valid(why)) {
       throw std::invalid_argument(why);
@@ -130,6 +142,9 @@ void OutputAdapter::publishSmootherDiagnostic(const CorrectionSmootherOutput& ou
   put("low_speed_max_mps", cfg.low_speed_max_mps);
   put("braking_decel_mps2", cfg.braking_decel_mps2);
   put("braking_max_speed_mps", cfg.braking_max_speed_mps);
+  put("release_speed_margin_mps", cfg.release_speed_margin_mps);
+  put("release_max_duration_s", cfg.release_max_duration_s);
+  put("release_time_constant_s", cfg.release_time_constant_s);
   put("speed_mps", output.speed_mps);
   put("dt_s", output.dt_s);
   put("residual_norm_m", output.residual_norm_m);

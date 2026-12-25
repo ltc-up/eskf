@@ -13,6 +13,8 @@ const char* smootherStateName(SmootherState state)
     return "BYPASS";
   case SmootherState::ACTIVE:
     return "ACTIVE";
+  case SmootherState::RELEASING:
+    return "RELEASING";
   case SmootherState::DEGRADED:
     return "DEGRADED";
   }
@@ -49,6 +51,20 @@ bool CorrectionSmootherConfig::valid(std::string& why) const
     why = "smoothing.reset_gap_s must be positive";
     return false;
   }
+  if (!std::isfinite(release_speed_margin_mps) || release_speed_margin_mps < 0.0) {
+    why = "smoothing.release_speed_margin_mps must be nonnegative";
+    return false;
+  }
+  if (!std::isfinite(release_max_duration_s) || release_max_duration_s <= 0.0 ||
+      release_max_duration_s > 10.0) {
+    why = "smoothing.release_max_duration_s must be in (0, 10]";
+    return false;
+  }
+  if (!std::isfinite(release_time_constant_s) || release_time_constant_s <= 0.0 ||
+      release_time_constant_s > 10.0) {
+    why = "smoothing.release_time_constant_s must be in (0, 10]";
+    return false;
+  }
   return true;
 }
 
@@ -58,6 +74,7 @@ void CorrectionSmoother::reset()
   have_last_sample_ = false;
   last_sample_ns_ = 0;
   last_active_ns_ = 0;
+  release_start_ns_ = 0;
   prev_speed_mps_ = 0.0;
   p_smooth_map_.setZero();
   degraded_ = false;
@@ -98,6 +115,7 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
   if (gap) {
     initialized_ = false;
     last_active_ns_ = 0;
+    release_start_ns_ = 0;
     prev_speed_mps_ = 0.0;
     out.reset_now = true;
   }
@@ -123,6 +141,7 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
     out.degraded_reason = degraded_reason_;
     out.p_smooth_map = input.p_raw_map;
     initialized_ = false;
+    release_start_ns_ = 0;
     out.residual_norm_m = 0.0;
     have_last_sample_ = true;
     last_sample_ns_ = input.stamp_ns;
@@ -132,25 +151,44 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
     return out;
   }
 
+  bool releasing = false;
   if (!active_regime) {
-    state_ = SmootherState::BYPASS;
-    initialized_ = false;
-    last_active_ns_ = 0;
+    const Eigen::Vector2d predicted_at_exit = p_smooth_map_ + input.v_map * dt;
+    const double residual_to_raw = (input.p_raw_map - predicted_at_exit).norm();
+    const bool can_release = initialized_ && last_active_ns_ > 0 && !gap && dt > 0.0 &&
+                             speed <= config_.low_speed_max_mps + config_.release_speed_margin_mps &&
+                             residual_to_raw > 1e-4;
+    if (can_release) {
+      if (release_start_ns_ <= 0) {
+        release_start_ns_ = input.stamp_ns;
+      }
+      const double elapsed = static_cast<double>(input.stamp_ns - release_start_ns_) * 1e-9;
+      releasing = elapsed <= config_.release_max_duration_s;
+    }
+    if (!releasing) {
+      state_ = SmootherState::BYPASS;
+      initialized_ = false;
+      last_active_ns_ = 0;
+      release_start_ns_ = 0;
+      out.state = state_;
+      out.p_smooth_map = input.p_raw_map;
+      out.step_total_m = 0.0;
+      out.step_lateral_m = 0.0;
+      out.residual_norm_m = 0.0;
+      have_last_sample_ = true;
+      last_sample_ns_ = input.stamp_ns;
+      prev_speed_mps_ = speed;
+      last_raw_map_ = input.p_raw_map;
+      last_v_map_ = input.v_map;
+      return out;
+    }
+    state_ = SmootherState::RELEASING;
     out.state = state_;
-    out.p_smooth_map = input.p_raw_map;
-    out.step_total_m = 0.0;
-    out.step_lateral_m = 0.0;
-    out.residual_norm_m = 0.0;
-    have_last_sample_ = true;
-    last_sample_ns_ = input.stamp_ns;
-    prev_speed_mps_ = speed;
-    last_raw_map_ = input.p_raw_map;
-    last_v_map_ = input.v_map;
-    return out;
+  } else {
+    release_start_ns_ = 0;
+    state_ = SmootherState::ACTIVE;
+    out.state = state_;
   }
-
-  state_ = SmootherState::ACTIVE;
-  out.state = state_;
   if ((!initialized_ || last_active_ns_ <= 0) && have_last_sample_ && !gap) {
     p_smooth_map_ = last_raw_map_;
     last_active_ns_ = last_sample_ns_;
@@ -191,16 +229,26 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
 
   const Eigen::Vector2d prediction = p_smooth_map_ + input.v_map * active_dt;
   const Eigen::Vector2d residual_before_release = input.p_raw_map - prediction;
-  const double alpha = -std::expm1(-active_dt / config_.time_constant_s);
+  const double tau = releasing ? config_.release_time_constant_s : config_.time_constant_s;
+  const double alpha = -std::expm1(-active_dt / tau);
   Eigen::Vector2d delta = alpha * residual_before_release;
-  const double lateral_delta = delta.dot(lateral_axis);
-  const double longitudinal_delta = delta.dot(forward_axis);
-  double lateral_clamped = lateral_delta;
-  if (config_.max_lateral_step_m > 0.0) {
-    lateral_clamped = std::clamp(
-        lateral_delta, -config_.max_lateral_step_m, config_.max_lateral_step_m);
+  double lateral_out = 0.0;
+  if (releasing) {
+    if (config_.max_lateral_step_m > 0.0 && delta.norm() > config_.max_lateral_step_m) {
+      delta *= config_.max_lateral_step_m / delta.norm();
+    }
+    lateral_out = delta.dot(lateral_axis);
+  } else {
+    const double lateral_delta = delta.dot(lateral_axis);
+    const double longitudinal_delta = delta.dot(forward_axis);
+    double lateral_clamped = lateral_delta;
+    if (config_.max_lateral_step_m > 0.0) {
+      lateral_clamped = std::clamp(
+          lateral_delta, -config_.max_lateral_step_m, config_.max_lateral_step_m);
+    }
+    delta = forward_axis * longitudinal_delta + lateral_axis * lateral_clamped;
+    lateral_out = lateral_clamped;
   }
-  delta = forward_axis * longitudinal_delta + lateral_axis * lateral_clamped;
   const Eigen::Vector2d candidate = prediction + delta;
   const Eigen::Vector2d accumulated_residual = input.p_raw_map - candidate;
   const double residual_norm = accumulated_residual.norm();
@@ -211,6 +259,7 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
                            ? "RESIDUAL_EXCEEDED"
                            : "NONFINITE_RESIDUAL";
     initialized_ = false;
+    release_start_ns_ = 0;
     p_smooth_map_ = input.p_raw_map;
     state_ = SmootherState::DEGRADED;
     out.state = state_;
@@ -236,7 +285,7 @@ CorrectionSmootherOutput CorrectionSmoother::update(const CorrectionSmootherInpu
   out.residual_norm_m = residual_norm;
   out.residual_lateral_m = accumulated_residual.dot(lateral_axis);
   out.residual_longitudinal_m = accumulated_residual.dot(forward_axis);
-  out.step_lateral_m = lateral_clamped;
+  out.step_lateral_m = lateral_out;
   out.step_total_m = delta.norm();
   have_last_sample_ = true;
   last_sample_ns_ = input.stamp_ns;

@@ -177,6 +177,15 @@ TEST(CorrectionSmoother, ConfigValidation)
   EXPECT_TRUE(smootherConfig(0.3, 0.002).valid(why));
   EXPECT_FALSE(smootherConfig(0.0, 0.002).valid(why));
   EXPECT_FALSE(smootherConfig(0.3, -1.0).valid(why));
+  auto c = smootherConfig(0.3, 0.002);
+  c.release_speed_margin_mps = -1.0;
+  EXPECT_FALSE(c.valid(why));
+  c = smootherConfig(0.3, 0.002);
+  c.release_max_duration_s = 0.0;
+  EXPECT_FALSE(c.valid(why));
+  c = smootherConfig(0.3, 0.002);
+  c.release_time_constant_s = 0.0;
+  EXPECT_FALSE(c.valid(why));
 }
 
 TEST(CorrectionSmoother, HighSpeedNonBrakingBypassesRaw)
@@ -268,12 +277,57 @@ TEST(CorrectionSmoother, BrakingActivationSmoothsTransitionAndHighSpeedCurveBypa
   EXPECT_LE(std::abs(out.step_lateral_m), 0.002 + 1e-12);
   EXPECT_LT(out.p_smooth_map.y(), 0.001);
 
-  // Constant high speed resumes: bypass equals raw exactly.
+  // Constant high speed resumes (> low_speed + release margin): strict bypass equals raw.
   t += 10000000LL;
   out = smoother.update(smootherInput(t, 0.7990, 0.009, 39.95, 0.0));
   EXPECT_EQ(out.state, SmootherState::BYPASS);
   EXPECT_DOUBLE_EQ(out.p_smooth_map.x(), 0.7990);
   EXPECT_DOUBLE_EQ(out.p_smooth_map.y(), 0.009);
+}
+
+TEST(CorrectionSmoother, ReleaseRespectsSpeedMarginAndDuration)
+{
+  // If speed leaves the release band (or release times out), output returns to raw.
+  CorrectionSmoother smoother(smootherConfig(0.3, 0.002));
+  int64_t t = 1000000000LL;
+  smoother.update(smootherInput(t, 0.0, 0.0, 7.5, 0.0));
+  t += 10000000LL;
+  auto out = smoother.update(smootherInput(t, 0.075, 0.010, 7.5, 0.0));
+  EXPECT_EQ(out.state, SmootherState::ACTIVE);
+  EXPECT_LT(out.p_smooth_map.y(), 0.010);
+  // Speed jumps above 8 + 2 m/s margin: bypass immediate raw output.
+  t += 10000000LL;
+  out = smoother.update(smootherInput(t, 0.45, 0.010, 25.0, 0.0));
+  EXPECT_EQ(out.state, SmootherState::BYPASS);
+  EXPECT_DOUBLE_EQ(out.p_smooth_map.x(), 0.45);
+  EXPECT_DOUBLE_EQ(out.p_smooth_map.y(), 0.010);
+
+  // Duration bound: a tiny-speed exit with release duration exhausted falls back to raw.
+  smoother.reset();
+  CorrectionSmootherConfig c = smootherConfig(0.5, 0.002);
+  c.release_max_duration_s = 0.03;
+  CorrectionSmoother bounded(c);
+  t = 2000000000LL;
+  bounded.update(smootherInput(t, 0.0, 0.0, 7.9, 0.0));
+  t += 10000000LL;
+  out = bounded.update(smootherInput(t, 0.079, 0.020, 8.1, 0.0));
+  EXPECT_EQ(out.state, SmootherState::RELEASING);
+  bool saw_releasing = true;
+  bool bypassed = false;
+  for (int i = 0; i < 10; ++i) {
+    t += 10000000LL;
+    out = bounded.update(smootherInput(t, 0.079 + (i + 1) * 0.0798, 0.020, 8.15, 0.0));
+    if (out.state == SmootherState::RELEASING) {
+      saw_releasing = true;
+      EXPECT_LE(std::abs(out.step_lateral_m), 0.002 + 1e-12);
+    }
+    if (out.state == SmootherState::BYPASS) {
+      bypassed = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(saw_releasing);
+  EXPECT_TRUE(bypassed);
 }
 
 TEST(CorrectionSmoother, NonFiniteInputDegradesAndResetRecovers)
