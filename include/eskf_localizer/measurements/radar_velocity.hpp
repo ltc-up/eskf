@@ -1,11 +1,90 @@
 #pragma once
+#include <deque>
+#include <limits>
 #include <memory>
+#include <string>
+#include <vector>
 #include "eskf_localizer/estimation/radar_motion.hpp"
 
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
 
 namespace eskf_localizer {
 struct RadarUpdate;
+
+/** Radar velocity handoff qualification mode (default Off preserves FA21). */
+enum class RadarHandoffMode
+{
+  Off = 0,
+  Fa49Control = 1,
+  Decoupled = 2
+};
+
+struct RadarHandoffConfig
+{
+  RadarHandoffMode mode = RadarHandoffMode::Off;
+  bool continuous_weight = false;
+  int ready_scans = 3;
+  int ramp_scans = 5;
+  double strong_variance = .0025;
+  double conservative_variance = .01;
+  double direction_budget_mps = .025;
+  int64_t continuity_ns = 120000000LL;
+  int64_t wheel_freshness_ns = 80000000LL;
+  bool valid(std::string* reason = nullptr) const;
+};
+
+enum class VyOwner
+{
+  None = 0,
+  Kistler = 1,
+  Radar = 2
+};
+
+/** Explicit per-axis ownership and source-continuity tickets at physical time. */
+struct RadarOwnership
+{
+  VyOwner vy_owner = VyOwner::None;
+  int64_t vy_valid_until_ns = 0;
+  int64_t wheel_radar_only_until_ns = 0;
+
+  bool radarOwnsVy(int64_t t) const
+  {
+    return vy_owner == VyOwner::Radar && vy_valid_until_ns > 0 && t <= vy_valid_until_ns;
+  }
+  bool wheelRadarOnly(int64_t t) const
+  {
+    return wheel_radar_only_until_ns > 0 && t <= wheel_radar_only_until_ns;
+  }
+};
+
+struct RadarHandoffMotionPoint
+{
+  int64_t stamp_ns = 0;
+  Eigen::Vector3d p_base = Eigen::Vector3d::Zero();
+};
+
+/** Replay-snapshotted qualification, physical-time and axis-ownership state. */
+struct RadarHandoffState
+{
+  int64_t continuity_until_ns = 0;
+  int64_t last_consistent_ns = 0;
+  int64_t last_good_ns = 0;
+  int consecutive = 0;
+  int ramp_index = 0;
+  bool strong_ready = false;
+  bool conflict = false;
+  bool qualification_invalidated = false;
+  int64_t wheel_stamp_ns = 0;
+  double wheel_median_mps = std::numeric_limits<double>::quiet_NaN();
+  double wheel_max_mps = std::numeric_limits<double>::quiet_NaN();
+  bool wheel_present = false;
+  int64_t kistler_stamp_ns = 0;
+  bool kistler_valid = false;
+  bool kistler_use_y = false;
+  bool kistler_seen = false;
+  int64_t last_soft_zupt_ns = -1;
+  std::deque<RadarHandoffMotionPoint> motion;
+};
 
 /** One event identity per Radar Header. Legacy vy is used only when research is null. */
 struct RadarLateralMeasurement
@@ -21,6 +100,8 @@ struct RadarLateralMeasurement
   int64_t evidence_available_ns = 0;
   bool evidence_only = false;
   bool suppress_vy_while_stopped = false;
+  // Immutable R0 cloud for replay-deterministic qualification/diagnostics.
+  std::shared_ptr<const std::vector<RadarPoint>> quality_points{};
 };
 
 inline LinearizedObservation radarLateralObservation(const EskfState& x,

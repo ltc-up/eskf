@@ -45,6 +45,8 @@ void EskfNode::declareParameters()
   // Research simulator tolerance; default and production legacy path remain 5 ms.
   declare_startup("radar.sync_tolerance_ms", 5.0);
   declare_startup("radar.research_role", std::string("legacy"));
+  declare_startup("radar.handoff_mode", std::string("off"));
+  declare_startup("radar.handoff_continuous_weight", false);
   declare_startup("radar.enter", .5);
   declare_startup("radar.exit", .8);
   declare_startup("radar.max_x", .5);
@@ -94,6 +96,7 @@ void EskfNode::declareParameters()
   declare_startup("stationary.ndt_horizontal_variance_scale", 1.0);
   declare_startup("stationary.first_zupt_half_information", false);
   declare_startup("stationary.creep_ndt_lateral_variance_scale", 1.0);
+  declare_startup("stationary.soft_zupt", false);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -273,6 +276,29 @@ void EskfNode::configureCore()
       (!radar_enabled_ || !radar_fa24_r0_ || radar_policy_.mode != "B")) {
     throw std::invalid_argument("research Radar role requires R0 legacy mode B");
   }
+  const auto handoff_mode_name = get_parameter("radar.handoff_mode").as_string();
+  RadarHandoffConfig handoff_config;
+  if (handoff_mode_name == "off") {
+    handoff_config.mode = RadarHandoffMode::Off;
+  } else if (handoff_mode_name == "fa49_control") {
+    handoff_config.mode = RadarHandoffMode::Fa49Control;
+  } else if (handoff_mode_name == "decoupled") {
+    handoff_config.mode = RadarHandoffMode::Decoupled;
+  } else {
+    throw std::invalid_argument("invalid radar.handoff_mode");
+  }
+  handoff_config.continuous_weight = get_parameter("radar.handoff_continuous_weight").as_bool();
+  handoff_config.conservative_variance = radar_lateral_stddev_ * radar_lateral_stddev_;
+  handoff_config.strong_variance = .0025;
+  if (!handoff_config.valid()) {
+    throw std::invalid_argument("invalid Radar handoff configuration");
+  }
+  if (handoff_config.mode != RadarHandoffMode::Off &&
+      (!radar_enabled_ || radar_research_role_ != "evidence_and_vy" ||
+       !radar_fa24_r0_)) {
+    throw std::invalid_argument("Radar handoff requires evidence_and_vy R0 Radar");
+  }
+  radar_handoff_enabled_ = handoff_config.mode != RadarHandoffMode::Off;
   if (radar_fa24_r0_ && (radar_policy_.mode != "B" || radar_corrected_)) {
     throw std::invalid_argument("FA24 R0 requires legacy lateral mode B");
   }
@@ -372,7 +398,16 @@ void EskfNode::configureCore()
         get_parameter("stationary.first_zupt_half_information").as_bool();
     sc.creep_ndt_lateral_variance_scale =
         get_parameter("stationary.creep_ndt_lateral_variance_scale").as_double();
+    sc.soft_zupt = get_parameter("stationary.soft_zupt").as_bool();
     estimator_->configureStationary(sc);
+    if (handoff_config.mode != RadarHandoffMode::Off &&
+        (!sc.enabled || !sc.strict_radar_stop)) {
+      throw std::invalid_argument("Radar handoff requires strict stationary stop");
+    }
+    if (sc.soft_zupt && handoff_config.mode != RadarHandoffMode::Decoupled) {
+      throw std::invalid_argument("stationary.soft_zupt requires decoupled Radar handoff");
+    }
+    estimator_->configureHandoff(handoff_config);
     if (sc.enabled) {
       RCLCPP_INFO(get_logger(),
                   "Stationary detector enabled: min_sources=%d enter_ms=%.1f static_ms=%.1f "

@@ -14,6 +14,9 @@ struct WheelVelocityMeasurement
   int64_t stamp_ns = 0;
   /// False means no observation is available; zero speed remains a valid value.
   bool valid = false;
+  /// Raw four-wheel median/max linear speed for replay-side low-speed guards.
+  double raw_median_mps = std::numeric_limits<double>::quiet_NaN();
+  double raw_max_mps = std::numeric_limits<double>::quiet_NaN();
 };
 
 /** @brief Wheel vx observation with IMU-to-base angular-rate compensation. */

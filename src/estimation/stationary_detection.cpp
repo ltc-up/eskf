@@ -44,6 +44,9 @@ bool StationaryConfig::valid(std::string* reason) const
       creep_ndt_lateral_variance_scale < 1.0) {
     return fail("invalid creep NDT lateral variance scale");
   }
+  if (soft_zupt && (!enabled || !strict_radar_stop || lidar_isolation)) {
+    return fail("soft ZUPT requires enabled strict Radar stop without isolation");
+  }
   if (!(enter_duration_ns >= 0) || !(static_enter_duration_ns >= 0)) {
     return fail("negative stationary duration");
   }
@@ -297,6 +300,8 @@ void StationaryDetector::evaluate(int64_t now_ns,
   }
   bool radar_stop = false;
   bool radar_ready = false;
+  last_radar_stop_ = false;
+  last_independent_stop_ = false;
   last_radar_stamp_ns_ = -1;
   last_radar_available_ns_ = -1;
   for (auto it = radar_history_.rbegin(); it != radar_history_.rend(); ++it) {
@@ -333,6 +338,8 @@ void StationaryDetector::evaluate(int64_t now_ns,
     const bool independent_stop = vote(wheel_, config.wheel_freshness_ns) |
                                   vote(kistler_, config.kistler_freshness_ns);
     stop_sources = static_cast<int>(radar_stop) + static_cast<int>(independent_stop);
+    last_radar_stop_ = radar_stop;
+    last_independent_stop_ = independent_stop;
   }
 
   double lidar_raw_speed = std::numeric_limits<double>::infinity();
@@ -529,6 +536,7 @@ StationaryStatus StationaryDetector::status(const StationaryConfig& config) cons
   out.imu_quiet = last_imu_quiet_;
   out.imu_static_quiet = last_imu_static_quiet_;
   out.stop_evidence = last_stop_evidence_;
+  out.soft_zupt_available = config.soft_zupt && softZuptActive();
   out.radar_fresh_complete = last_radar_fresh_complete_;
   out.radar_stamp_ns = last_radar_stamp_ns_;
   out.radar_available_ns = last_radar_available_ns_;

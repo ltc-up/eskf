@@ -108,6 +108,25 @@ void DelayedReplay::configureStationary(const StationaryConfig& config)
   stationary_config_ = config;
 }
 
+void DelayedReplay::configureHandoff(const RadarHandoffConfig& config)
+{
+  if (!events_.empty()) {
+    throw std::logic_error("Radar handoff requires empty replay epoch");
+  }
+  std::string why;
+  if (!config.valid(&why)) {
+    throw std::invalid_argument("Radar handoff config: " + why);
+  }
+  if (config.mode != RadarHandoffMode::Off &&
+      (!stationary_config_.enabled || !stationary_config_.strict_radar_stop)) {
+    throw std::invalid_argument("Radar handoff requires strict stationary stop");
+  }
+  if (stationary_config_.soft_zupt && config.mode != RadarHandoffMode::Decoupled) {
+    throw std::invalid_argument("soft ZUPT requires decoupled Radar handoff");
+  }
+  handoff_config_ = config;
+}
+
 /** @brief Ensure IMU samples precede measurements when Header times are equal. */
 int DelayedReplay::priority(const EventData& d) const
 {
@@ -145,6 +164,16 @@ bool DelayedReplay::step(Snapshot& s,
     }
   } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
     return false;
+  }
+  if (handoff_config_.mode != RadarHandoffMode::Off) {
+    while (!s.handoff.motion.empty() &&
+           s.handoff.motion.front().stamp_ns < e.stamp_ns - 500000000LL) {
+      s.handoff.motion.pop_front();
+    }
+    if (s.handoff.motion.empty() || s.handoff.motion.back().stamp_ns < e.stamp_ns) {
+      s.handoff.motion.push_back(
+          {e.stamp_ns, s.estimate.x.p - s.estimate.x.R * imu_offset_});
+    }
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
     const ImuSample previous_held = s.held;
@@ -209,6 +238,29 @@ bool DelayedReplay::step(Snapshot& s,
         }
         stationary_update = std::move(r);
         stationary_attempted = true;
+      }
+      if (stationary_config_.soft_zupt &&
+          handoff_config_.mode != RadarHandoffMode::Off) {
+        const bool soft = !stationary_attempted && !s.stationary.zuptActive() &&
+                          s.stationary.softZuptActive();
+        if (!soft) {
+          s.handoff.last_soft_zupt_ns = -1;
+        } else if (s.handoff.last_soft_zupt_ns < 0 || e.stamp_ns < s.handoff.last_soft_zupt_ns ||
+                   e.stamp_ns - s.handoff.last_soft_zupt_ns >= stationary_config_.zupt_interval_ns) {
+          auto observation =
+              rearAxleHorizontalZupt(s.estimate.x, p->omega, imu_offset_, stationary_config_);
+          observation.source = "SOFT_ZUPT";
+          observation.R = Eigen::MatrixXd::Identity(2, 2) * 0.0025;
+          observation.nis_limit = stationary_config_.zupt_nis_limit;
+          auto sr = josephUpdate(s.estimate, observation);
+          if (sr.accepted) {
+            s.handoff.last_soft_zupt_ns = e.stamp_ns;
+            stationary_update = std::move(sr);
+            stationary_attempted = true;
+          } else {
+            s.handoff.last_soft_zupt_ns = -1;
+          }
+        }
       }
       if (update && stationary_attempted) {
         *update = stationary_update;
@@ -319,6 +371,12 @@ bool DelayedReplay::step(Snapshot& s,
     o = gnss_.linearize(s.estimate.x, *p, s.held.omega);
   } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
     const bool optical_valid = optical_.valid(*p);
+    if (handoff_config_.mode != RadarHandoffMode::Off) {
+      s.handoff.kistler_seen = true;
+      s.handoff.kistler_stamp_ns = e.stamp_ns;
+      s.handoff.kistler_valid = optical_valid;
+      s.handoff.kistler_use_y = optical_valid && p->use_y;
+    }
     if (stationary_config_.enabled) {
       s.stationary.observeKistler(
           e.stamp_ns, optical_valid && p->use_x && p->use_y,
@@ -330,13 +388,28 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "KISTLER_INVALID";
       return true;
     }
-    o = optical_.linearize(s.estimate.x, s.held.omega, *p);
+    OpticalVelocityMeasurement masked = *p;
+    if (handoff_config_.mode != RadarHandoffMode::Off && masked.use_y &&
+        !s.stationary.zuptActive() && s.ownership.radarOwnsVy(e.stamp_ns)) {
+      masked.use_y = false;
+      if (!masked.use_x) {
+        reason = "KISTLER_Y_RADAR_OWNER";
+        return true;
+      }
+    }
+    o = optical_.linearize(s.estimate.x, s.held.omega, masked);
     // This physical residual bound precedes the statistical NIS test.
     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
       reason = "OPTICAL_SPEED_MISMATCH";
       return true;
     }
   } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (handoff_config_.mode != RadarHandoffMode::Off) {
+      s.handoff.wheel_present = true;
+      s.handoff.wheel_stamp_ns = e.stamp_ns;
+      s.handoff.wheel_median_mps = p->raw_median_mps;
+      s.handoff.wheel_max_mps = p->raw_max_mps;
+    }
     if (stationary_config_.enabled) {
       const bool raw_valid = p->valid && std::isfinite(p->speed_m_s) &&
                              std::isfinite(p->variance) && p->variance >= 0.;
@@ -347,7 +420,7 @@ bool DelayedReplay::step(Snapshot& s,
           e.stamp_ns, p->speed_m_s, raw_valid, semantic_valid, stationary_config_);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
     }
-    if (s.radar_only_until > 0 && e.stamp_ns <= s.radar_only_until &&
+    if (s.ownership.wheelRadarOnly(e.stamp_ns) &&
         std::abs(p->speed_m_s) <= .8 && s.estimate.x.v.norm() <= 1.) {
       reason = "WHEEL_RADAR_ONLY";
       return true;
@@ -385,12 +458,171 @@ bool DelayedReplay::step(Snapshot& s,
           p->evidence_available_ns);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
     }
-    if (p->evidence_only ||
-        (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
-      reason = p->evidence_only ? "RADAR_EVIDENCE_ONLY" : "RADAR_ZUPT_PRIORITY";
-      return true;
-    }
-    if (p->research) {
+    const bool handoff_r0 = handoff_config_.mode != RadarHandoffMode::Off && !p->research &&
+                            p->quality_points && p->stamp_ns == e.stamp_ns;
+    if (handoff_r0) {
+      const auto cfg = handoff_config_;
+      auto reset_all = [&]() {
+        s.handoff.continuity_until_ns = 0;
+        s.handoff.strong_ready = false;
+        s.handoff.consecutive = 0;
+        s.handoff.ramp_index = 0;
+        s.handoff.qualification_invalidated = true;
+        s.ownership.vy_owner = VyOwner::None;
+        s.ownership.vy_valid_until_ns = 0;
+      };
+      if (s.stationary.zuptActive() ||
+          (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
+        reset_all();
+        s.handoff.conflict = false;
+        reason = "RADAR_EVIDENCE_ONLY";
+        return true;
+      }
+      const auto& pts = *p->quality_points;
+      const auto fit = fitRadarFa24R0(pts);
+      const auto t = e.stamp_ns;
+      const auto v_base = (s.estimate.x.R.transpose() * s.estimate.x.v -
+                           (s.held.omega - s.estimate.x.bg).cross(imu_offset_)).eval();
+      bool structural = fit.axes == 3 && fit.motion.head<2>().allFinite() &&
+                        p->stamp_ns == t && s.held.stamp_ns <= t &&
+                        t - s.held.stamp_ns <= 30000000LL && rear_stddev_mps_ <= 0. &&
+                        s.handoff.wheel_present && s.handoff.wheel_stamp_ns > 0 &&
+                        s.handoff.wheel_stamp_ns <= t &&
+                        t - s.handoff.wheel_stamp_ns <= cfg.wheel_freshness_ns &&
+                        std::isfinite(s.handoff.wheel_median_mps) &&
+                        std::isfinite(s.handoff.wheel_max_mps) &&
+                        s.handoff.wheel_max_mps <= .8 &&
+                        v_base.head<2>().norm() <= 1. &&
+                        fit.motion.head<2>().norm() <= 1. && std::abs(fit.motion.y()) <= .5;
+      double displacement_speed = std::numeric_limits<double>::quiet_NaN();
+      if (structural) {
+        const auto target = t - 200000000LL;
+        const RadarHandoffMotionPoint* nearest = nullptr;
+        int64_t best = INT64_MAX;
+        for (const auto& m : s.handoff.motion) {
+          if (m.stamp_ns > t) break;
+          const int64_t d = std::abs(m.stamp_ns - target);
+          if (d < best) { best = d; nearest = &m; }
+        }
+        if (!nearest || best > 60000000LL || nearest->stamp_ns >= t) {
+          structural = false;
+        } else {
+          const auto p_now = (s.estimate.x.p - s.estimate.x.R * imu_offset_).eval();
+          const double dt = (t - nearest->stamp_ns) * 1e-9;
+          displacement_speed = (p_now - nearest->p_base).head<2>().norm() / dt;
+          if (!(std::isfinite(displacement_speed) && displacement_speed <= 1.)) structural = false;
+        }
+      }
+      if (!structural) {
+        reset_all();
+        reason = "RADAR_HANDOFF_STRUCTURAL_REJECT";
+        return true;
+      }
+      // Expire source/ownership tickets explicitly at physical time.
+      if (s.handoff.continuity_until_ns > 0 && t > s.handoff.continuity_until_ns) {
+        s.handoff.continuity_until_ns = 0;
+        s.handoff.strong_ready = false;
+        s.handoff.consecutive = 0;
+        s.handoff.ramp_index = 0;
+        s.handoff.qualification_invalidated = true;
+        s.ownership.vy_owner = VyOwner::None;
+        s.ownership.vy_valid_until_ns = 0;
+      }
+      const auto diag = fitRadarFa24R0Gyro(pts, s.held.omega.z());
+      const bool consistent =
+          diag.ok && std::abs(diag.velocity.y() - fit.motion.y()) <= cfg.direction_budget_mps;
+      const bool fa49 = cfg.mode == RadarHandoffMode::Fa49Control;
+      double variance = cfg.conservative_variance;
+      bool accept = true;
+      bool conflict_hold = false;
+      if (consistent) {
+        const bool fresh_seq = !s.handoff.qualification_invalidated &&
+                               s.handoff.last_consistent_ns > 0 &&
+                               t > s.handoff.last_consistent_ns &&
+                               t - s.handoff.last_consistent_ns <= cfg.continuity_ns;
+        if (!fresh_seq) s.handoff.consecutive = 0;
+        s.handoff.consecutive = std::min(100, s.handoff.consecutive + 1);
+        s.handoff.last_consistent_ns = t;
+        s.handoff.last_good_ns = t;
+        s.handoff.qualification_invalidated = false;
+        s.handoff.conflict = false;
+        s.handoff.strong_ready = s.handoff.consecutive >= cfg.ready_scans;
+        s.handoff.continuity_until_ns = t + cfg.continuity_ns;
+        s.ownership.vy_owner = VyOwner::Radar;
+        s.ownership.vy_valid_until_ns = s.handoff.continuity_until_ns;
+        if (fa49) {
+          if (s.handoff.strong_ready) {
+            const int denom = std::max(1, cfg.ramp_scans);
+            const int slot = std::min(cfg.ramp_scans,
+                                      s.handoff.consecutive - (cfg.ready_scans - 1));
+            variance = cfg.strong_variance * denom / double(std::max(1, slot));
+            variance = std::max(cfg.strong_variance, variance);
+          }
+        } else if (cfg.continuous_weight) {
+          const double span = double(cfg.ready_scans + cfg.ramp_scans - 2);
+          const double u = span > 0. ? std::clamp((s.handoff.consecutive - 1) / span, 0., 1.) : 1.;
+          const double alpha = u * u * (3. - 2. * u);
+          variance = cfg.conservative_variance +
+                     (cfg.strong_variance - cfg.conservative_variance) * alpha;
+        } else {
+          variance = s.handoff.strong_ready ? cfg.strong_variance : cfg.conservative_variance;
+        }
+        variance = std::max(cfg.strong_variance, variance);
+        s.handoff.ramp_index = s.handoff.consecutive;
+      } else if (fa49) {
+        const bool hold = s.handoff.strong_ready && s.handoff.last_good_ns > 0 &&
+                          t > s.handoff.last_good_ns &&
+                          t - s.handoff.last_good_ns <= cfg.continuity_ns;
+        if (hold) {
+          conflict_hold = true;
+          s.handoff.conflict = true;
+          variance = cfg.conservative_variance;
+          // Historical FA49 control: keep old count and restore strong R next consistent scan.
+        } else {
+          reset_all();
+          accept = false;
+        }
+      } else {
+        const bool can_hold = s.handoff.continuity_until_ns > 0 &&
+                              t <= s.handoff.continuity_until_ns &&
+                              s.handoff.last_consistent_ns > 0 &&
+                              t > s.handoff.last_consistent_ns;
+        s.handoff.consecutive = 0;
+        s.handoff.strong_ready = false;
+        s.handoff.ramp_index = 0;
+        s.handoff.qualification_invalidated = true;
+        s.handoff.conflict = true;
+        if (can_hold) {
+          // Source continuity remains only until the existing deadline, no extension,
+          // with conservative R; strong qualification is already invalidated.
+          conflict_hold = true;
+          variance = cfg.conservative_variance;
+        } else {
+          reset_all();
+          accept = false;
+        }
+      }
+      if (!accept) {
+        reason = diag.ok ? "RADAR_DIRECTION_CONFLICT" : "RADAR_DIRECTION_DIAGNOSTIC";
+        return true;
+      }
+      RadarLateralMeasurement zz = *p;
+      zz.vy_mps = fit.motion.y();
+      zz.variance_m2s2 = variance;
+      zz.planar_evidence_valid = true;
+      zz.planar_evidence_mps = fit.motion.head<2>();
+      zz.evidence_only = false;
+      zz.suppress_vy_while_stopped = true;
+      o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, zz);
+      reason.clear();
+      (void)conflict_hold;
+    } else {
+      if (p->evidence_only ||
+          (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
+        reason = p->evidence_only ? "RADAR_EVIDENCE_ONLY" : "RADAR_ZUPT_PRIORITY";
+        return true;
+      }
+      if (p->research) {
       const auto& z = *p->research;
       const auto& cfg = z.policy;
       const auto& x = s.estimate.x;
@@ -450,6 +682,7 @@ bool DelayedReplay::step(Snapshot& s,
         return true;
       }
       o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, *p);
+      }
     }
   }
   if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
@@ -619,7 +852,7 @@ bool DelayedReplay::step(Snapshot& s,
   if (r.accepted) {
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
     if (k) {
-      s.radar_only_until = 0;
+      s.ownership.wheel_radar_only_until_ns = 0;
     }
     if (k && k->use_x) {
       s.radar_last_kistler_x_ns = e.stamp_ns;
@@ -633,11 +866,16 @@ bool DelayedReplay::step(Snapshot& s,
         s.radar_y_ns = e.stamp_ns;
       }
       if (radar->research && radar->research->policy.mode == "E") {
-        s.radar_only_until = e.stamp_ns + 100000000LL;
+        s.ownership.wheel_radar_only_until_ns = e.stamp_ns + 100000000LL;
       }
     }
     if (k && k->use_y) {
       s.radar_last_kistler_y_ns = e.stamp_ns;
+      if (handoff_config_.mode != RadarHandoffMode::Off &&
+          !s.ownership.radarOwnsVy(e.stamp_ns)) {
+        s.ownership.vy_owner = VyOwner::Kistler;
+        s.ownership.vy_valid_until_ns = e.stamp_ns + 100000000LL;
+      }
     }
     if (stationary_config_.enabled) {
       if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {

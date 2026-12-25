@@ -215,6 +215,7 @@ private:
   RadarFitOptions radar_options_;
   bool radar_corrected_ = false;
   bool radar_fa24_r0_ = false;
+  bool radar_handoff_enabled_ = false;
   int64_t radar_sync_ns_ = RadarAdapter::kSyncNs;
   std::string radar_research_role_ = "legacy";
   std::unique_ptr<RadarAdapter> radar_adapter_;

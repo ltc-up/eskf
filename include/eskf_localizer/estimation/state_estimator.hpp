@@ -43,6 +43,12 @@ public:
   {
     replay_.configureStationary(config);
   }
+  void configureHandoff(const RadarHandoffConfig& config)
+  {
+    replay_.configureHandoff(config);
+  }
+  RadarHandoffState handoffState() const { return replay_.handoffState(); }
+  RadarOwnership ownershipState() const { return replay_.ownershipState(); }
   StationaryStatus stationaryStatus() const { return replay_.stationaryStatus(); }
   StationaryState stationaryState() const { return replay_.stationaryState(); }
 

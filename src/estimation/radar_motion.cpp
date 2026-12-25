@@ -58,6 +58,50 @@ RadarMotion fitRadarFa24R0(const std::vector<RadarPoint>& points)
   return out;
 }
 
+RadarDirectionalDiagnostic
+fitRadarFa24R0Gyro(const std::vector<RadarPoint>& points, double yaw_rate_rad_s)
+{
+  RadarDirectionalDiagnostic out;
+  if (points.size() < 30 || !std::isfinite(yaw_rate_rad_s)) return out;
+  auto solve = [&](const Eigen::Vector2d& prior, int stage, Eigen::Vector2d& x,
+                   Eigen::Matrix2d& M, size_t& n) -> bool {
+    M.setZero(); Eigen::Vector2d rhs = Eigen::Vector2d::Zero(); n = 0;
+    for (const auto& q : points) {
+      const Eigen::Vector2d a = q.ray.head<2>();
+      const double b = q.radial - q.lever_cross_ray.z() * yaw_rate_rad_s;
+      if (!a.allFinite() || !std::isfinite(b)) return false;
+      double w = 1.;
+      if (stage) {
+        const double d = std::abs(a.dot(prior) - b);
+        w = stage == 2 ? (d <= .05 ? 1. : 0.) : std::min(1., .05 / std::max(1e-12, d));
+      }
+      if (w > 0) { M.noalias() += w * a * a.transpose(); rhs.noalias() += w * a * b; ++n; }
+    }
+    if (n < 30) return false;
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> e(M, Eigen::EigenvaluesOnly);
+    if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12 ||
+        !e.eigenvalues().allFinite()) return false;
+    x = M.ldlt().solve(rhs);
+    return x.allFinite();
+  };
+  Eigen::Vector2d x = Eigen::Vector2d::Zero(), next; Eigen::Matrix2d M; size_t n = 0;
+  if (!solve(x, 0, next, M, n)) return out;
+  x = next;
+  for (int j = 0; j < 12; ++j) {
+    if (!solve(x, 1, next, M, n)) return out;
+    const double delta = (next - x).norm(); x = next;
+    if (delta < 1e-8) break;
+  }
+  if (!solve(x, 2, next, M, n) || n < .6 * points.size()) return out;
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> e(M, Eigen::EigenvaluesOnly);
+  if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12) return out;
+  out.velocity = next;
+  out.condition = std::sqrt(e.eigenvalues()[1] / e.eigenvalues()[0]);
+  out.inlier_fraction = double(n) / points.size();
+  out.ok = std::isfinite(out.condition) && out.condition < 10.;
+  return out;
+}
+
 RadarMotion
 fitRadarMotion(const std::vector<RadarPoint>& points, int mask, const RadarFitOptions& opt)
 {

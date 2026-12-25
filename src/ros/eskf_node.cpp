@@ -981,7 +981,7 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
     return;
   }
   if(radar_enabled_){
-    radar_optical_.push_back(z.stamp_ns);
+    if (!radar_handoff_enabled_) radar_optical_.push_back(z.stamp_ns);
     if (radar_optical_.size() > 256) {
       radar_optical_.pop_front();
     }
@@ -1017,7 +1017,19 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
   }
   std::lock_guard<std::mutex> l(mutex_);
   auto z = velocity_adapter_.wheel(*m, steering_rad_);
-  if(radar_enabled_) observeRadarWheel(z.stamp_ns,{m->fl_rad_s,m->fr_rad_s,m->rl_rad_s,m->rr_rad_s});
+  {
+    std::array<double, 4> rates{{m->fl_rad_s, m->fr_rad_s, m->rl_rad_s, m->rr_rad_s}};
+    const bool raw_ok = std::all_of(rates.begin(), rates.end(), [](double x) {
+      return std::isfinite(x) && std::abs(x) <= 409.5;
+    });
+    if (raw_ok) {
+      auto sorted = rates;
+      std::sort(sorted.begin(), sorted.end());
+      z.raw_median_mps = kWheelRadiusM * (sorted[1] + sorted[2]) * .5;
+      z.raw_max_mps = kWheelRadiusM * std::max(std::abs(sorted.front()), std::abs(sorted.back()));
+    }
+  }
+  if(radar_enabled_ && !radar_handoff_enabled_) observeRadarWheel(z.stamp_ns,{m->fl_rad_s,m->fr_rad_s,m->rl_rad_s,m->rr_rad_s});
   if (!z.valid) {
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
@@ -1167,9 +1179,17 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     z.evidence_available_ns = received_ros_ns;
     z.evidence_only = true;
     z.suppress_vy_while_stopped = true;
+    z.quality_points =
+        std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
     if (radar_research_role_ == "evidence_and_vy" &&
         !estimator_->stationaryStatus().enabled) {
       reject("RADAR_STRICT_POLICY_MISSING");
+      return;
+    }
+    if (radar_handoff_enabled_) {
+      // Replay owns qualification, physical-time history and axis ownership.
+      z.evidence_only = false;
+      addEvent({t, estimator_->nextEventId(), z}, "RADAR");
       return;
     }
     if (radar_research_role_ == "evidence_and_vy" &&

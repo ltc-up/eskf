@@ -51,9 +51,7 @@ struct SensorEvent
   /// Producer-local event identity; a header/source pair also guards duplicates.
   uint64_t id = 0;
   EventData data;
-  /// Candidate-only virtual update metadata. Defaults preserve event-mode A.
-  /// A virtual event is stamped at its update tick; this retains the source Header.
-  int64_t physical_origin_stamp_ns = 0;
+  /// Candidate-only virtual update weight. Defaults preserve event-mode A.
   double covariance_scale = 1.0;
   /// Candidate raw-NIS gate scale, independent of repeated-use update weight.
   double gate_covariance_scale = 1.0;
@@ -234,6 +232,18 @@ public:
 
   /** @brief Configure the multi-source stationary detector for a new replay epoch. */
   void configureStationary(const StationaryConfig& config);
+  /** @brief Configure replay-owned Radar qualification/handoff for a new epoch. */
+  void configureHandoff(const RadarHandoffConfig& config);
+  RadarHandoffState handoffState() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    return s.handoff;
+  }
+  RadarOwnership ownershipState() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    return s.ownership;
+  }
   StationaryStatus stationaryStatus() const
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
@@ -269,7 +279,9 @@ private:
     LidarObservationManager::State lidar_state;
     LowSpeedGate rear{};
     int64_t radar_last_kistler_y_ns = 0;
-    int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0, radar_only_until=0;
+    int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;
+    RadarOwnership ownership{};
+    RadarHandoffState handoff{};
     StationaryDetector stationary{};
   };
 
@@ -296,6 +308,7 @@ private:
   Eigen::Vector3d imu_offset_, optical_offset_;
   double rear_stddev_mps_ = 0.;
   StationaryConfig stationary_config_{};
+  RadarHandoffConfig handoff_config_{};
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
 };

@@ -42,6 +42,17 @@ struct RadarFitOptions
 // Historical FA24 R0 planar Huber fit, with yaw rate estimated jointly.
 RadarMotion fitRadarFa24R0(const std::vector<RadarPoint>&);
 
+/** Diagnostic-only R0 fit with held gyro fixed; never fused as a measurement. */
+struct RadarDirectionalDiagnostic
+{
+  Eigen::Vector2d velocity = Eigen::Vector2d::Constant(NAN);
+  double condition = INFINITY;
+  double inlier_fraction = 0.;
+  bool ok = false;
+};
+RadarDirectionalDiagnostic
+fitRadarFa24R0Gyro(const std::vector<RadarPoint>&, double yaw_rate_rad_s);
+
 RadarMotion
 fitRadarMotion(const std::vector<RadarPoint>&, int mask, const RadarFitOptions& options = {});
 } // namespace eskf_localizer

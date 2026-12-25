@@ -68,6 +68,8 @@ struct StationaryConfig
   double ndt_horizontal_variance_scale = 1.0;
   bool first_zupt_half_information = false;
   double creep_ndt_lateral_variance_scale = 1.0;
+  // C3: soft ZUPT only while Radar + independent stop witnesses agree.
+  bool soft_zupt = false;
 
   bool valid(std::string* reason = nullptr) const;
 };
@@ -85,6 +87,7 @@ struct StationaryStatus
   bool imu_quiet = false;
   bool imu_static_quiet = false;
   bool stop_evidence = false;
+  bool soft_zupt_available = false;
   bool radar_fresh_complete = false;
   int64_t radar_stamp_ns = -1;
   int64_t radar_available_ns = -1;
@@ -119,6 +122,10 @@ public:
   {
     return state_ == StationaryState::TRANSLATION_STOPPED ||
            state_ == StationaryState::INERTIALLY_STATIC;
+  }
+  bool softZuptActive() const
+  {
+    return last_stop_evidence_ && last_radar_stop_ && last_independent_stop_ && !last_conflict_;
   }
   bool staticUpdateActive() const { return state_ == StationaryState::INERTIALLY_STATIC; }
   bool zuptDue(int64_t now_ns, const StationaryConfig& config) const;
@@ -248,6 +255,8 @@ private:
   bool last_imu_static_quiet_ = false;
   bool last_stop_evidence_ = false;
   bool last_radar_fresh_complete_ = false;
+  bool last_radar_stop_ = false;
+  bool last_independent_stop_ = false;
   int64_t last_radar_stamp_ns_ = -1;
   int64_t last_radar_available_ns_ = -1;
   double last_gyro_norm_rad_s_ = std::numeric_limits<double>::quiet_NaN();
