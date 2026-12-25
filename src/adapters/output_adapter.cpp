@@ -103,7 +103,7 @@ void OutputAdapter::publishSmootherDiagnostic(const CorrectionSmootherOutput& ou
   last_smoother_state_ = output.state;
   const auto& cfg = smoother_->config();
   diagnostic_msgs::msg::DiagnosticArray array;
-  array.header = toStamp(e.x.stamp_ns);
+  array.header.stamp = toStamp(e.x.stamp_ns);
   array.header.frame_id = "map";
   diagnostic_msgs::msg::DiagnosticStatus status;
   status.name = "eskf_localizer/correction_smoother";
