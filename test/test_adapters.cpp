@@ -2,6 +2,7 @@
 #include "eskf_localizer/adapters/message_utils.hpp"
 
 #include <gtest/gtest.h>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -118,6 +119,41 @@ TEST(Adapters, LidarRejectedSentinel)
   EXPECT_TRUE(adapter.convert(m, out, reason));
   EXPECT_EQ(reason, "VALID");
   EXPECT_EQ(out.stamp_ns, 1000000000LL);
+  EXPECT_FALSE(out.horizontal_yaw_only);
+}
+
+TEST(Adapters, LidarXyzYawKeepsWholeFrameSentinelAndSetsAxisMode)
+{
+  LidarPoseAdapter yaw_adapter(true);
+  geometry_msgs::msg::PoseWithCovarianceStamped m;
+  m.header.frame_id = "map";
+  m.header.stamp.sec = 1;
+  m.pose.pose.orientation.w = 1.;
+  for (int i = 0; i < 6; ++i) {
+    m.pose.covariance[i * 7] = .25;
+  }
+  LidarPoseMeasurement out;
+  std::string reason;
+  ASSERT_TRUE(yaw_adapter.convert(m, out, reason));
+  EXPECT_EQ(reason, "VALID");
+  EXPECT_TRUE(out.horizontal_yaw_only);
+
+  // A sentinel in an excluded roll/pitch axis still invalidates the whole frame.
+  m.pose.covariance[3 * 7] = 50.;
+  EXPECT_FALSE(yaw_adapter.convert(m, out, reason));
+  EXPECT_NE(reason.find("COVARIANCE_DIAGONAL_INVALID index=3"), std::string::npos);
+  m.pose.covariance[3 * 7] = .25;
+  m.pose.covariance[5 * 7] = 50.;
+  EXPECT_FALSE(yaw_adapter.convert(m, out, reason));
+  EXPECT_NE(reason.find("COVARIANCE_DIAGONAL_INVALID index=5"), std::string::npos);
+  m.pose.covariance[5 * 7] = .25;
+  m.pose.pose.position.x = INFINITY;
+  EXPECT_FALSE(yaw_adapter.convert(m, out, reason));
+  m.pose.pose.position.x = 0.;
+  ASSERT_TRUE(yaw_adapter.convert(m, out, reason));
+  yaw_adapter.setHorizontalYawOnly(false);
+  ASSERT_TRUE(yaw_adapter.convert(m, out, reason));
+  EXPECT_FALSE(out.horizontal_yaw_only);
 }
 
 TEST(Adapters, ImuPrimaryBackupRecoveryAndMissingSources)
@@ -417,6 +453,11 @@ protected:
     EXPECT_FALSE(std::isfinite(node.plannerTrajectory(500000101)));
     EXPECT_FALSE(std::isfinite(node.plannerTrajectory(99)));
     EXPECT_TRUE(node.formal_100hz_);
+    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
+    const auto lidar_pose_result = node.set_parameter(
+        rclcpp::Parameter("lidar.pose_observation", std::string("xyz_yaw")));
+    EXPECT_FALSE(lidar_pose_result.successful);
+    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
     EXPECT_EQ(node.get_parameter("topics.pose_prediction").as_string(), "/localization/eskf/prediction");
     EXPECT_FALSE(node.has_parameter("output.mode"));
     EXPECT_FALSE(node.has_parameter("research.event_trace_path"));
@@ -460,6 +501,85 @@ protected:
     EXPECT_FALSE(node.activation_requested_);
     EXPECT_EQ(node.input_epoch_.load(), epoch + 2);
   }
+
+  void checkLidarObservationParameter(EskfNode& node, bool xyz_yaw)
+  {
+    auto& filter = *node.estimator_;
+    const auto R0 = so3Exp(Eigen::Vector3d(.13, -.21, .42));
+    ImuSample imu;
+    imu.force.z() = 9.80665;
+    for (int64_t t = 1000000000LL; t <= 1100000000LL; t += 5000000LL) {
+      imu.stamp_ns = t;
+      filter.processSelectedImu(imu);
+    }
+    ASSERT_TRUE(filter.acceptInitialPose(Eigen::Vector3d::Zero(), R0, 0));
+    ASSERT_TRUE(filter.initializeIfReady());
+    ASSERT_TRUE(filter.initialized());
+    const auto prior = filter.current();
+    ASSERT_GT(prior.x.stamp_ns, 0);
+    geometry_msgs::msg::PoseWithCovarianceStamped m;
+    m.header.frame_id = "map";
+    const int64_t stamp = prior.x.stamp_ns + 1000000LL;
+    m.header.stamp.sec = static_cast<int32_t>(stamp / 1000000000LL);
+    m.header.stamp.nanosec = static_cast<uint32_t>(stamp % 1000000000LL);
+    for (int i = 0; i < 6; ++i) {
+      m.pose.covariance[i * 7] = i < 3 ? .25 : .01;
+    }
+    const Eigen::Vector3d p_base = prior.x.p - prior.x.R * node.imu_in_base_;
+    m.pose.pose.position.x = p_base.x();
+    m.pose.pose.position.y = p_base.y();
+    m.pose.pose.position.z = p_base.z();
+    const Eigen::Quaterniond q(prior.x.R * so3Exp(Eigen::Vector3d(.2, 0., .01)));
+    m.pose.pose.orientation.x = q.x();
+    m.pose.pose.orientation.y = q.y();
+    m.pose.pose.orientation.z = q.z();
+    m.pose.pose.orientation.w = q.w();
+    LidarPoseMeasurement z;
+    std::string reason;
+    ASSERT_TRUE(node.lidar_adapter_.convert(m, z, reason)) << reason;
+    EXPECT_EQ(z.horizontal_yaw_only, xyz_yaw);
+    node.processLidarLocked(
+        std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(m),
+        std::nullopt,
+        "gate_disabled");
+    if (xyz_yaw) {
+      EXPECT_EQ(filter.fusion().lidar_stamp_ns, stamp);
+      EXPECT_TRUE(std::isfinite(filter.fusion().lidar_nis));
+      EXPECT_TRUE(std::isnan(filter.fusion().lidar_covariance.x()));
+      EXPECT_TRUE(std::isnan(filter.fusion().lidar_covariance.y()));
+      EXPECT_TRUE(std::isnan(filter.fusion().lidar_covariance.z()));
+    } else {
+      EXPECT_EQ(filter.fusion().lidar_stamp_ns, 0);
+    }
+  }
+
+  void checkLidarParameterRejections()
+  {
+    const auto expect_rejected = [](const rclcpp::NodeOptions& options) {
+      EXPECT_THROW(EskfNode node(options), std::invalid_argument);
+    };
+    rclcpp::NodeOptions subspace;
+    subspace.append_parameter_override("lidar.pose_observation", std::string("xyz_yaw"));
+    subspace.append_parameter_override("lidar.enable_subspace", true);
+    expect_rejected(subspace);
+    rclcpp::NodeOptions adaptive;
+    adaptive.append_parameter_override("lidar.pose_observation", std::string("xyz_yaw"));
+    adaptive.append_parameter_override("lidar.mode", std::string("quality_adaptive"));
+    expect_rejected(adaptive);
+    rclcpp::NodeOptions robust;
+    robust.append_parameter_override("lidar.pose_observation", std::string("xyz_yaw"));
+    robust.append_parameter_override("lidar.robust_update_mode", std::string("bounded_xy_inflation"));
+    expect_rejected(robust);
+    rclcpp::NodeOptions stationary_isolation;
+    stationary_isolation.append_parameter_override("lidar.pose_observation",
+                                                   std::string("xyz_yaw"));
+    stationary_isolation.append_parameter_override("stationary.enabled", true);
+    stationary_isolation.append_parameter_override("stationary.lidar_isolation", true);
+    expect_rejected(stationary_isolation);
+    rclcpp::NodeOptions unknown;
+    unknown.append_parameter_override("lidar.pose_observation", std::string("xyz"));
+    expect_rejected(unknown);
+  }
 };
 
 TEST_F(InputQueueTest, GnssIsolationDelayAndReentry)
@@ -481,6 +601,25 @@ TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
     EskfNode node;
     exercise(node);
   }
+  rclcpp::shutdown();
+}
+
+TEST_F(InputQueueTest, LidarPoseObservationParameterControlsLegacyEntry)
+{
+  rclcpp::init(0, nullptr);
+  {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("lidar.pose_observation", std::string("xyz_yaw"));
+    EskfNode node(options);
+    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_yaw");
+    checkLidarObservationParameter(node, true);
+  }
+  {
+    EskfNode node;
+    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
+    checkLidarObservationParameter(node, false);
+  }
+  checkLidarParameterRejections();
   rclcpp::shutdown();
 }
 

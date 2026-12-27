@@ -13,6 +13,11 @@ public:
     CalibratedFixed,
     QualityAdaptive
   };
+  enum class PoseObservation
+  {
+    XyzRpy,
+    XyzYaw
+  };
   enum class Quality
   {
     Good,
@@ -32,6 +37,7 @@ public:
   struct Config
   {
     Mode mode = Mode::LegacyFixed;
+    PoseObservation pose_observation = PoseObservation::XyzRpy;
     Eigen::Vector3d position_variance = Eigen::Vector3d::Constant(0.25);
     Eigen::Vector3d attitude_variance =
         Eigen::Vector3d::Constant((M_PI / 180.) * (M_PI / 180.)); // right-body chart, rad^2
@@ -122,6 +128,7 @@ public:
   Phase phaseAt(const State& state, int64_t now_ns) const;
   static const char* name(Quality quality);
   static const char* name(Phase phase);
+  static double nisGate(int dimension);
 
 private:
   Config config_;

@@ -11,6 +11,16 @@ namespace eskf_localizer {
 class LidarPoseAdapter
 {
 public:
+  explicit LidarPoseAdapter(bool horizontal_yaw_only = false)
+      : horizontal_yaw_only_(horizontal_yaw_only)
+  {
+  }
+
+  void setHorizontalYawOnly(bool horizontal_yaw_only)
+  {
+    horizontal_yaw_only_ = horizontal_yaw_only;
+  }
+
   /**
    * @brief Validate frame, Header time, quaternion and covariance sentinel.
    * @param msg LiDAR `map -> base_link` observation.
@@ -20,5 +30,8 @@ public:
   bool convert(const geometry_msgs::msg::PoseWithCovarianceStamped& msg,
                LidarPoseMeasurement& out,
                std::string& reason) const;
+
+private:
+  bool horizontal_yaw_only_ = false;
 };
 } // namespace eskf_localizer

@@ -49,6 +49,7 @@
       formal_100hz: true  # 正式里程计按 10 ms 状态时间槽发布；实际频率受有效输入限制，不靠重复 Header 补频。
     lidar:
       mode: legacy_fixed  # 部署保留 legacy_fixed：位置方差 0.25 m²，姿态标准差 1°。不以 NDT fitness 设置 R。
+      pose_observation: xyz_rpy  # 启动只读：xyz_rpy（默认 6D）或 xyz_yaw（4D：XYZ + 水平 yaw）。
       diagnostics: false  # 额外逐观测 ROS 诊断；不是常驻 /diagnostics，也不会自动写 CSV。
       position_variance_m2: [0.25, 0.25, 0.25]  # 非 legacy 模式的位置基准方差，XYZ，m²。
       attitude_stddev_deg: [1.0, 1.0, 1.0]  # 非 legacy 模式的姿态基准标准差，roll/pitch/yaw，°。

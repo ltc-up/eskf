@@ -21,6 +21,14 @@ double wrapAngle(double a)
 }
 } // namespace
 
+/** @brief Select map XYZ and map-horizontal yaw rows from the 6D residual. */
+Eigen::MatrixXd LidarPoseObservation::xyzYawProjection()
+{
+  Eigen::MatrixXd projection = Eigen::MatrixXd::Zero(4, 6);
+  projection(0, 0) = projection(1, 1) = projection(2, 2) = projection(3, 5) = 1.;
+  return projection;
+}
+
 /** @brief Reject a LiDAR pose outside the fixed translation and rotation bounds. */
 bool LidarPoseObservation::physicalGate(const EskfState& x,
                                         const LidarPoseMeasurement& z,

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
+#include <cmath>
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 using namespace eskf_localizer;
 
@@ -12,6 +13,13 @@ Manager::Config config()
   Manager::Config c;
   c.mode = Manager::Mode::QualityAdaptive;
   c.fitness_backend = "cpu_ndt_omp";
+  return c;
+}
+
+Manager::Config legacyXyzYawConfig()
+{
+  Manager::Config c;
+  c.pose_observation = Manager::PoseObservation::XyzYaw;
   return c;
 }
 
@@ -920,4 +928,302 @@ TEST(LidarManager, InnovationMonitorRejectsInvalidConfiguration)
   c = config();
   c.monitor.action_scale = .5;
   EXPECT_THROW(Manager{c}, std::invalid_argument);
+}
+
+TEST(LidarManager, XyzYawLegacyUsesHistoricalRSelectedAxesAndFourDofNis)
+{
+  const auto config_yaw = legacyXyzYawConfig();
+  Manager m(config_yaw);
+  const auto model = LidarPoseObservation(Eigen::Vector3d::Zero());
+  auto e = estimate();
+  e.x.R = so3Exp(Eigen::Vector3d(.13, -.21, .42));
+  auto z = good();
+  z.p_base.x() = .1;
+  z.R_base = e.x.R * so3Exp(Eigen::Vector3d(.2, 0., .01));
+  const auto prior = e;
+  const auto projection = LidarPoseObservation::xyzYawProjection();
+  auto effective = z;
+  effective.horizontal_yaw_only = true;
+  const auto full = model.linearize(prior.x, effective);
+  const Eigen::VectorXd residual4 = projection * full.residual;
+  const Eigen::MatrixXd H4 = projection * full.H;
+  const Eigen::MatrixXd R4 = projection * full.R * projection.transpose();
+  const Eigen::MatrixXd S4 = H4 * prior.P * H4.transpose() + R4;
+  const double expected_nis = residual4.dot(S4.ldlt().solve(residual4));
+  const auto yaw = [](const Eigen::Matrix3d& R) { return std::atan2(R(1, 0), R(0, 0)); };
+  const double expected_yaw_residual =
+      std::atan2(std::sin(yaw(z.R_base) - yaw(prior.x.R)),
+                 std::cos(yaw(z.R_base) - yaw(prior.x.R)));
+
+  Manager::State state;
+  const auto u = m.update(e, z, model, state);
+  ASSERT_TRUE(u.accepted) << u.reason;
+  EXPECT_EQ(u.observation_dimension, 4);
+  ASSERT_EQ(u.measurement_covariance.rows(), 4);
+  ASSERT_EQ(u.measurement_covariance.cols(), 4);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(0, 0), .25);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(1, 1), .25);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(2, 2), .25);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(3, 3), std::pow(M_PI / 180., 2));
+  EXPECT_TRUE((u.measurement_covariance - R4).cwiseAbs().maxCoeff() < 1e-15);
+  ASSERT_EQ(u.base_measurement_covariance.rows(), 6);
+  EXPECT_DOUBLE_EQ(u.base_measurement_covariance(0, 0), .25);
+  EXPECT_DOUBLE_EQ(u.base_measurement_covariance(5, 5), std::pow(M_PI / 180., 2));
+  ASSERT_EQ(u.reliable_projection.rows(), 4);
+  ASSERT_EQ(u.reliable_projection.cols(), 6);
+  EXPECT_TRUE(u.reliable_projection.isApprox(projection, 0.));
+  ASSERT_EQ(u.gate_measurement_covariance.rows(), 4);
+  EXPECT_TRUE(u.gate_measurement_covariance.isApprox(R4, 1e-12));
+  EXPECT_NEAR(u.nis_limit, 18.466827, 1e-12);
+  EXPECT_NEAR(u.nis, expected_nis, 1e-12);
+  EXPECT_NEAR(u.raw_model_nis, expected_nis, 1e-12);
+  ASSERT_EQ(u.raw_innovation.size(), 4);
+  EXPECT_NEAR(u.raw_innovation[3], expected_yaw_residual, 1e-12);
+  EXPECT_TRUE(std::isfinite(u.full_reference_nis));
+  EXPECT_FALSE(u.full_physical_gate_pass);
+  EXPECT_EQ(u.quality, "UNASSESSED_LEGACY");
+  EXPECT_EQ(u.quality_reason, "LEGACY_FIXED");
+  EXPECT_EQ(u.fusion_state, "LEGACY");
+
+  // A pure excluded roll residual beyond the 5 degree physical bound cannot veto
+  // the selected XYZ+yaw axes.
+  auto roll_z = good();
+  roll_z.p_base.x() = .05;
+  roll_z.R_base = prior.x.R * so3Exp(Eigen::Vector3d(.2, 0., 0.));
+  auto roll_e = prior;
+  Manager::State roll_state;
+  const auto roll_u = m.update(roll_e, roll_z, model, roll_state);
+  ASSERT_TRUE(roll_u.accepted) << roll_u.reason;
+  EXPECT_EQ(roll_u.observation_dimension, 4);
+  EXPECT_NEAR(roll_u.raw_innovation[3], 0., 1e-12);
+  EXPECT_FALSE(roll_u.full_physical_gate_pass);
+
+  // The real 4-DOF gate is 18.466827, not the 6-DOF 22.457744 threshold.
+  auto nis_z = good();
+  nis_z.p_base.x() = 2.4;
+  auto nis_e = estimate();
+  const auto nis_prior = nis_e;
+  Manager::State nis_state;
+  const auto nis_u = m.update(nis_e, nis_z, model, nis_state);
+  EXPECT_FALSE(nis_u.accepted);
+  EXPECT_EQ(nis_u.reason, "REFERENCE_GATE");
+  EXPECT_GT(nis_u.raw_nis, 18.466827);
+  EXPECT_LT(nis_u.raw_nis, 22.457744);
+  EXPECT_EQ(nis_u.observation_dimension, 4);
+  EXPECT_TRUE(nis_e.P.isApprox(nis_prior.P, 0.));
+
+  // Selected axes still obey 5 m / 5 degree bounds.
+  auto xyz_z = good();
+  xyz_z.p_base.z() = 5.1;
+  auto xyz_e = estimate();
+  Manager::State xyz_state;
+  const auto xyz_u = m.update(xyz_e, xyz_z, model, xyz_state);
+  EXPECT_FALSE(xyz_u.accepted);
+  EXPECT_EQ(xyz_u.reason, "PHYSICAL_GATE");
+  EXPECT_EQ(xyz_u.observation_dimension, 4);
+  auto yaw_z = good();
+  yaw_z.R_base = so3Exp(Eigen::Vector3d(0., 0., 6. * M_PI / 180.));
+  auto yaw_e = estimate();
+  Manager::State yaw_state;
+  const auto yaw_u = m.update(yaw_e, yaw_z, model, yaw_state);
+  EXPECT_FALSE(yaw_u.accepted);
+  EXPECT_EQ(yaw_u.reason, "PHYSICAL_GATE");
+}
+
+TEST(LidarManager, XyzYawRejectsUnadaptedPolicyCombinations)
+{
+  const auto valid = legacyXyzYawConfig();
+  EXPECT_NO_THROW(Manager{valid});
+  Manager::Config c = valid;
+  c.mode = Manager::Mode::CalibratedFixed;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.mode = Manager::Mode::QualityAdaptive;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.enable_subspace = true;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.enable_direction_weights = true;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.position_in_body = true;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.monitor.enable = true;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = valid;
+  c.bounded_xy_inflation = true;
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+  c = Manager::Config{};
+  c.pose_observation = static_cast<Manager::PoseObservation>(7);
+  EXPECT_THROW(Manager{c}, std::invalid_argument);
+}
+
+TEST(LidarManager, XyzYawLegacyReplayDeterministicOutOfOrderAndDefaultUnchanged)
+{
+  auto initial = estimate();
+  initial.x.R = so3Exp(Eigen::Vector3d(.13, -.21, .42));
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  held.force.z() = 9.81;
+  const auto zero = Eigen::Vector3d::Zero();
+  auto make = [&] {
+    return DelayedReplay(initial, held, ImuNoise{}, zero, zero, zero,
+                         Eigen::Matrix3d::Identity());
+  };
+  const auto config_yaw = legacyXyzYawConfig();
+  auto a = make(), b = make();
+  a.configureLidar(config_yaw);
+  b.configureLidar(config_yaw);
+  const int64_t t1 = initial.x.stamp_ns + 10000000LL;
+  const int64_t t2 = initial.x.stamp_ns + 20000000LL;
+  auto z1 = good(t1);
+  z1.p_base = Eigen::Vector3d(.05, .02, 0.);
+  z1.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.2, 0., .02));
+  auto z2 = good(t2);
+  z2.p_base = Eigen::Vector3d(.12, -.01, 0.);
+  z2.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.15, 0., .04));
+
+  const auto later_first = a.ingest({t2, 2, z2});
+  ASSERT_TRUE(later_first.accepted) << later_first.reason;
+  ASSERT_TRUE(later_first.update.accepted) << later_first.reason;
+  const auto earlier_late = a.ingest({t1, 1, z1});
+  ASSERT_TRUE(earlier_late.accepted) << earlier_late.reason;
+  ASSERT_TRUE(earlier_late.update.accepted) << earlier_late.reason;
+  ASSERT_TRUE(b.ingest({t1, 1, z1}).accepted);
+  const auto b_later = b.ingest({t2, 2, z2});
+  ASSERT_TRUE(b_later.accepted);
+  ASSERT_TRUE(b_later.update.accepted);
+  EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p, 1e-12));
+  EXPECT_TRUE(a.current().x.R.isApprox(b.current().x.R, 1e-12));
+  EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+  ASSERT_TRUE(a.finalDecision(1));
+  ASSERT_TRUE(a.finalDecision(2));
+  EXPECT_TRUE(a.finalDecision(1)->measurement_accepted);
+  EXPECT_TRUE(a.finalDecision(2)->measurement_accepted);
+
+  const auto& u = earlier_late.update;
+  EXPECT_EQ(u.observation_dimension, 4);
+  ASSERT_EQ(u.measurement_covariance.rows(), 4);
+  ASSERT_EQ(u.measurement_covariance.cols(), 4);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(0, 0), .25);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(3, 3), std::pow(M_PI / 180., 2));
+  ASSERT_EQ(u.reliable_projection.rows(), 4);
+  ASSERT_EQ(u.reliable_projection.cols(), 6);
+  EXPECT_TRUE(u.reliable_projection.isApprox(LidarPoseObservation::xyzYawProjection(), 0.));
+  ASSERT_EQ(u.base_measurement_covariance.rows(), 6);
+  EXPECT_NEAR(u.nis_limit, 18.466827, 1e-12);
+  EXPECT_EQ(u.quality, "UNASSESSED_LEGACY");
+  EXPECT_EQ(u.quality_reason, "LEGACY_FIXED");
+  EXPECT_EQ(u.fusion_state, "LEGACY");
+  ASSERT_EQ(u.raw_innovation.size(), 4);
+  EXPECT_TRUE(std::isfinite(u.full_reference_nis));
+  EXPECT_EQ(u.gate_measurement_covariance.rows(), 4);
+
+  auto mismatch = make();
+  mismatch.configureLidar(config_yaw);
+  auto z_mismatch = good(t1);
+  EXPECT_EQ(mismatch.ingest({t1 + 1, 3, z_mismatch}).reason, "LIDAR_HEADER_MISMATCH");
+
+  auto nis_replay = make();
+  nis_replay.configureLidar(config_yaw);
+  auto z_nis = good(t1);
+  z_nis.p_base.x() = 2.4;
+  z_nis.R_base = initial.x.R;
+  const auto nis_result = nis_replay.ingest({t1, 5, z_nis});
+  ASSERT_TRUE(nis_result.accepted);
+  EXPECT_FALSE(nis_result.update.accepted);
+  EXPECT_EQ(nis_result.reason, "LIDAR:NIS_GATE");
+  EXPECT_GT(nis_result.update.nis, 18.466827);
+  EXPECT_LT(nis_result.update.nis, 22.457744);
+  EXPECT_NEAR(nis_result.update.nis_limit, 18.466827, 1e-12);
+  EXPECT_EQ(nis_result.update.observation_dimension, 4);
+  EXPECT_NEAR(nis_result.update.raw_model_nis, nis_result.update.nis, 1e-12);
+
+  // Default xyz_rpy remains the exact historical 6D behavior.
+  auto legacy = make();
+  auto z6 = good(t1);
+  z6.p_base.x() = .1;
+  z6.R_base = initial.x.R;
+  const auto legacy_result = legacy.ingest({t1, 4, z6});
+  ASSERT_TRUE(legacy_result.accepted);
+  ASSERT_TRUE(legacy_result.update.accepted);
+  EXPECT_EQ(legacy_result.update.observation_dimension, 6);
+  ASSERT_EQ(legacy_result.update.measurement_covariance.rows(), 6);
+  EXPECT_TRUE(legacy_result.update.reliable_projection.isApprox(
+      Eigen::Matrix<double, 6, 6>::Identity(), 0.));
+  EXPECT_NEAR(legacy_result.update.nis_limit, 22.457744, 1e-12);
+  EXPECT_DOUBLE_EQ(legacy_result.update.measurement_covariance(0, 0), .25);
+  EXPECT_DOUBLE_EQ(legacy_result.update.measurement_covariance(5, 5), std::pow(M_PI / 180., 2));
+  EXPECT_EQ(legacy_result.update.raw_innovation.size(), 6);
+  EXPECT_TRUE(LidarObservationManager::Config{}.pose_observation ==
+              LidarObservationManager::PoseObservation::XyzRpy);
+}
+
+TEST(LidarManager, XyzYawRejectsLegacyResearchControlsAndStationaryPolicies)
+{
+  auto initial = estimate();
+  ImuSample held;
+  held.stamp_ns = initial.x.stamp_ns;
+  held.force.z() = 9.81;
+  const auto zero = Eigen::Vector3d::Zero();
+  auto make = [&] {
+    return DelayedReplay(initial, held, ImuNoise{}, zero, zero, zero,
+                         Eigen::Matrix3d::Identity());
+  };
+  const auto config_yaw = legacyXyzYawConfig();
+  {
+    auto replay = make();
+    replay.configureLidar(config_yaw);
+    auto z = good(initial.x.stamp_ns + 10000000LL);
+    SensorEvent robust{initial.x.stamp_ns + 10000000LL, 1, z};
+    robust.robust_mode = SensorEvent::RobustMode::FarReference;
+    robust.robust_bound_diagonal = {1., 1., 1., .01, .01, .01};
+    const auto result = replay.ingest(robust);
+    EXPECT_TRUE(result.accepted);
+    EXPECT_FALSE(result.update.accepted);
+    EXPECT_EQ(result.reason, "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED");
+    EXPECT_EQ(result.update.observation_dimension, 0);
+  }
+  {
+    auto replay = make();
+    replay.configureLidar(config_yaw);
+    auto z = good(initial.x.stamp_ns + 10000000LL);
+    SensorEvent virtual_r{initial.x.stamp_ns + 10000000LL, 2, z};
+    virtual_r.covariance_scale = 2.;
+    const auto result = replay.ingest(virtual_r);
+    EXPECT_TRUE(result.accepted);
+    EXPECT_FALSE(result.update.accepted);
+    EXPECT_EQ(result.reason, "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED");
+  }
+
+  StationaryConfig static_scale;
+  static_scale.enabled = true;
+  static_scale.strict_radar_stop = true;
+  static_scale.ndt_horizontal_variance_scale = 10.;
+  ASSERT_TRUE(static_scale.valid());
+  auto a = make();
+  a.configureLidar(config_yaw);
+  EXPECT_THROW(a.configureStationary(static_scale), std::invalid_argument);
+  auto b = make();
+  b.configureStationary(static_scale);
+  EXPECT_THROW(b.configureLidar(config_yaw), std::invalid_argument);
+
+  StationaryConfig first_zupt;
+  first_zupt.enabled = true;
+  first_zupt.strict_radar_stop = true;
+  first_zupt.first_zupt_half_information = true;
+  ASSERT_TRUE(first_zupt.valid());
+  auto c = make();
+  c.configureLidar(config_yaw);
+  EXPECT_THROW(c.configureStationary(first_zupt), std::invalid_argument);
+
+  StationaryConfig isolation;
+  isolation.enabled = true;
+  isolation.lidar_isolation = true;
+  ASSERT_TRUE(isolation.valid());
+  auto d = make();
+  d.configureLidar(config_yaw);
+  EXPECT_THROW(d.configureStationary(isolation), std::invalid_argument);
 }

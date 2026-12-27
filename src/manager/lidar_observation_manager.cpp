@@ -18,7 +18,13 @@ bool positive(double x)
 
 void LidarObservationManager::Config::validate() const
 {
-  if (!position_variance.allFinite() || !attitude_variance.allFinite() ||
+  const bool xyz_yaw = pose_observation == PoseObservation::XyzYaw;
+  const bool valid_pose_observation =
+      pose_observation == PoseObservation::XyzRpy || xyz_yaw;
+  if (!valid_pose_observation ||
+      (xyz_yaw && (mode != Mode::LegacyFixed || position_in_body || enable_subspace ||
+                   enable_direction_weights || bounded_xy_inflation || monitor.enable)) ||
+      !position_variance.allFinite() || !attitude_variance.allFinite() ||
       (position_variance.array() <= 0.).any() || (attitude_variance.array() <= 0.).any() ||
       !positive(position_floor) || !positive(position_ceiling) ||
       position_floor > position_ceiling || !positive(attitude_floor) ||
@@ -97,6 +103,14 @@ const char* LidarObservationManager::name(Phase p)
   return "INTERRUPTED";
 }
 
+double LidarObservationManager::nisGate(int dimension)
+{
+  if (dimension < 0 || dimension > 6) {
+    throw std::invalid_argument("invalid lidar observation dimension");
+  }
+  return gates[dimension];
+}
+
 LidarObservationManager::Phase LidarObservationManager::phaseAt(const State& s, int64_t t) const
 {
   return s.last_stamp_ns <= 0 || t - s.last_stamp_ns > config_.interruption_ns ? Phase::Interrupted
@@ -124,6 +138,9 @@ LidarObservationManager::evaluate(const EskfState& x, const LidarPoseMeasurement
     d.base_R.diagonal().head<3>().setConstant(0.25);
     d.base_R.diagonal().tail<3>().setConstant(std::pow(M_PI / 180., 2));
     d.R = d.base_R;
+    if (config_.pose_observation == PoseObservation::XyzYaw) {
+      d.projection = LidarPoseObservation::xyzYawProjection();
+    }
     d.reason = "LEGACY_FIXED";
     return d;
   }
@@ -219,11 +236,17 @@ UpdateResult LidarObservationManager::update(Estimate& estimate,
                                              State& s) const
 {
   auto d = evaluate(estimate.x, z);
+  const bool legacy_xyz_yaw =
+      config_.mode == Mode::LegacyFixed && config_.pose_observation == PoseObservation::XyzYaw;
+  LidarPoseMeasurement effective = z;
+  if (config_.pose_observation == PoseObservation::XyzYaw) {
+    effective.horizontal_yaw_only = true;
+  }
   UpdateResult out;
   out.nis = out.raw_nis = out.raw_model_nis = std::numeric_limits<double>::quiet_NaN();
   {
     // Full 6D base-R NIS before monitor action or bounded inflation.
-    auto base_full = model.linearize(estimate.x, z);
+    auto base_full = model.linearize(estimate.x, effective);
     base_full.R = d.base_R;
     const Eigen::MatrixXd S = base_full.H * estimate.P * base_full.H.transpose() + base_full.R;
     Eigen::LDLT<Eigen::MatrixXd> ldlt(S);
@@ -242,17 +265,19 @@ UpdateResult LidarObservationManager::update(Estimate& estimate,
   if (d.quality != Quality::Good) {
     s.rejected_good = 0;
   }
-  auto full = model.linearize(estimate.x, z);
+  auto full = model.linearize(estimate.x, effective);
   full.R = d.R;
   full.nis_limit = gates[6];
   full.capture_update_matrices = config_.capture_update_matrices;
   bool monitor_isolate = false;
   auto finish = [&]() {
-    out.quality = name(d.quality);
-    out.quality_reason = d.reason;
-    out.fusion_state = name(s.phase);
+    out.quality = legacy_xyz_yaw ? "UNASSESSED_LEGACY" : name(d.quality);
+    out.quality_reason = legacy_xyz_yaw ? "LEGACY_FIXED" : d.reason;
+    out.fusion_state = legacy_xyz_yaw ? "LEGACY" : name(s.phase);
     out.recovery_requested = s.recovery_requested;
-    out.raw_innovation = full.residual;
+    out.raw_innovation = legacy_xyz_yaw
+                             ? Eigen::VectorXd(d.projection * full.residual)
+                             : full.residual;
     out.base_measurement_covariance = d.base_R;
     if (z.input_covariance) {
       out.input_measurement_covariance = *z.input_covariance;
@@ -374,7 +399,7 @@ UpdateResult LidarObservationManager::update(Estimate& estimate,
     const Eigen::MatrixXd S = Hr * estimate.P * Hr.transpose() + Rr;
     out.raw_nis = rr.dot(S.ldlt().solve(rr));
     out.gate_measurement_covariance = Rr;
-    auto full_z = z;
+    auto full_z = effective;
     full_z.horizontal_yaw_only = false;
     const auto full_reference = model.linearize(estimate.x, full_z);
     auto fullS = full_reference.H * estimate.P * full_reference.H.transpose() + reference.R;
@@ -384,10 +409,10 @@ UpdateResult LidarObservationManager::update(Estimate& estimate,
       out.reason = "REFERENCE_GATE";
     }
   }
-  auto full_z = z;
+  auto full_z = effective;
   full_z.horizontal_yaw_only = false;
   out.full_physical_gate_pass = model.physicalGate(estimate.x, full_z);
-  if (!model.physicalGate(estimate.x, z, d.projection)) {
+  if (!model.physicalGate(estimate.x, effective, d.projection)) {
     out.reason = "PHYSICAL_GATE";
   }
   if (!out.reason.empty()) {

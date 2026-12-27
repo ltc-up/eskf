@@ -42,6 +42,9 @@ public:
   /** @brief Linearize map position and prior-body right-chart attitude residual. */
   LinearizedObservation linearize(const EskfState& x, const LidarPoseMeasurement& z) const;
 
+  /** @brief Fixed 4-by-6 projection selecting map XYZ and map-horizontal yaw. */
+  static Eigen::MatrixXd xyzYawProjection();
+
   /** @brief Apply fixed physical translation/rotation bounds before NIS update. */
   bool
   physicalGate(const EskfState& x,

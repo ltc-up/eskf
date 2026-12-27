@@ -129,11 +129,19 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("monitor_faulted", u.monitor_faulted ? "true" : "false");
       put("acceptance_reason",
           u.accepted && u.robust_applied ? "ACCEPT_ROBUST_INFLATION" : u.reason);
+      const bool xyz_yaw_axes =
+          z.horizontal_yaw_only ||
+          (u.observation_dimension == 4 && u.reliable_projection.rows() == 4 &&
+           u.reliable_projection.cols() == 6 &&
+           u.reliable_projection.isApprox(LidarPoseObservation::xyzYawProjection(), 1e-12));
       put("reference_semantics",
-          u.observation_dimension == 6 ? "fixed_6d_reference" : "projected_subspace_reference");
+          u.observation_dimension == 6
+              ? "fixed_6d_reference"
+              : (xyz_yaw_axes ? "fixed_xyz_yaw_reference"
+                              : "projected_subspace_reference"));
       put("residual_axes",
-          z.horizontal_yaw_only ? "map_position_m,map_horizontal_yaw_rad"
-                                : "map_position_m,prior_body_right_attitude_rad");
+          xyz_yaw_axes ? "map_position_m,map_horizontal_yaw_rad"
+                       : "map_position_m,prior_body_right_attitude_rad");
       matrix("input_covariance", u.input_measurement_covariance);
       matrix("base_R", u.base_measurement_covariance);
       matrix("update_R", u.measurement_covariance);

@@ -104,6 +104,7 @@ void EskfNode::declareParameters()
   declare_startup("topics.steering", std::string("/vehicle/eav26_bsu/psa_status"));
   declare_startup("topics.gnss", std::string("/vectornav/raw/gps"));
   declare_startup("lidar.mode", std::string("legacy_fixed"));
+  declare_startup("lidar.pose_observation", std::string("xyz_rpy"));
   declare_startup("lidar.diagnostics", false);
   declare_startup("lidar.diagnostics_topic", std::string("/localization/eskf/lidar_observation"));
   declare_startup("lidar.position_variance_m2", std::vector<double>{.25, .25, .25});
@@ -471,6 +472,12 @@ void EskfNode::configureCore()
   } else if (lidar_mode != "legacy_fixed") {
     throw std::invalid_argument("unknown lidar.mode");
   }
+  const auto pose_observation = get_parameter("lidar.pose_observation").as_string();
+  if (pose_observation == "xyz_yaw") {
+    lc.pose_observation = LidarObservationManager::PoseObservation::XyzYaw;
+  } else if (pose_observation != "xyz_rpy") {
+    throw std::invalid_argument("unknown lidar.pose_observation");
+  }
   const auto pv = get_parameter("lidar.position_variance_m2").as_double_array();
   const auto av = get_parameter("lidar.attitude_stddev_deg").as_double_array();
   if (pv.size() != 3 || av.size() != 3) {
@@ -566,6 +573,8 @@ void EskfNode::configureCore()
           : std::nullopt;
   estimator_->configureGnssAutoRegion(gnss_auto_region);
   estimator_->configureLidar(lc);
+  lidar_adapter_.setHorizontalYawOnly(
+      lc.pose_observation == LidarObservationManager::PoseObservation::XyzYaw);
   if (get_parameter("stationary.enabled").as_bool() &&
       get_parameter("stationary.lidar_isolation").as_bool() &&
       lc.mode != LidarObservationManager::Mode::LegacyFixed) {
