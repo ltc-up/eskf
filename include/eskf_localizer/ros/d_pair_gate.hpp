@@ -40,6 +40,7 @@ public:
   }
   bool valid() const { return valid_; }
   int64_t stamp() const { return floor_; }
+  Clock::time_point firstReceipt() const { return received_; }
   size_t pending() const { return entries_.size(); }
   void revoke() { valid_=false; entries_.clear(); }
 
