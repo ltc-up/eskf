@@ -1812,7 +1812,9 @@ TEST(VelocityInputManager, OpticalSelectionAloneCannotRetirePendingWheel)
     EXPECT_FALSE(std::get<OpticalVelocityMeasurement>(selected.events.front()).use_y);
     if (accepted) manager.confirmOpticalX(z);
     auto drained = manager.drain(w.stamp_ns + manager.kWindowNs, true, true);
-    EXPECT_EQ(drained.events.size(), accepted ? 0u : 1u);
+    ASSERT_EQ(drained.events.size(), 1u);
+    // Without a wheel selection the earlier low-speed X fallback remains eligible.
+    EXPECT_EQ(std::holds_alternative<WheelVelocityMeasurement>(drained.events.front()), !accepted);
     manager.reset();
     z.use_x = false;
     z.use_y = true;
