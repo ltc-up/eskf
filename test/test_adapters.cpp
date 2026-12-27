@@ -853,3 +853,24 @@ TEST(DPairGate, HealthRevokesAndClockRewindResets)
   g.put(f.raw,{},{},f.t,f.wall);g.put({},f.d,{},f.t,f.wall);
   EXPECT_TRUE(g.put({},{},f.health,f.t,f.wall));
 }
+
+TEST(DPairGate, CompleteFutureTripleWaitsForPhysicalTimeWithoutReplacingPriorPair)
+{
+  PairFixture f;PairFixture::Gate g;
+  auto ahead=f.t-3000000;
+  EXPECT_FALSE(g.put(f.raw,{},{},ahead,f.wall));
+  EXPECT_FALSE(g.put({},f.d,{},ahead,f.wall));
+  EXPECT_FALSE(g.put({},{},f.health,ahead,f.wall));
+  EXPECT_FALSE(g.valid());EXPECT_EQ(g.pending(),1u);
+  EXPECT_FALSE(g.takeReady(f.t-1,f.wall+std::chrono::milliseconds(2)));
+  auto ready=g.takeReady(f.t,f.wall+std::chrono::milliseconds(3));ASSERT_TRUE(ready);
+  EXPECT_EQ(ready->sample->header,f.raw->header);EXPECT_TRUE(g.valid());
+  EXPECT_FALSE(g.takeReady(f.t,f.wall+std::chrono::milliseconds(4)));
+  PairFixture next;next.raw->header.stamp.nanosec=10000000;next.d->header.stamp=next.raw->header.stamp;next.health->header.stamp=next.raw->header.stamp;
+  EXPECT_FALSE(g.put(next.raw,{},{},f.t+7000000,f.wall+std::chrono::milliseconds(7)));
+  EXPECT_FALSE(g.put({},next.d,{},f.t+7000000,f.wall+std::chrono::milliseconds(7)));
+  EXPECT_FALSE(g.put({},{},next.health,f.t+7000000,f.wall+std::chrono::milliseconds(7)));
+  EXPECT_EQ(g.stamp(),f.t);EXPECT_TRUE(g.valid());
+  EXPECT_TRUE(g.takeReady(f.t+10000000,f.wall+std::chrono::milliseconds(10)));
+  EXPECT_EQ(g.stamp(),f.t+10000000);
+}

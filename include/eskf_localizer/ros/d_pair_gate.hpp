@@ -62,13 +62,27 @@ public:
     if (raw&&!i.raw) i.raw=std::move(raw);
     if (d&&!i.d) i.d=std::move(d);
     if (h&&!i.health) i.health=std::move(h);
-    if (!(i.raw&&i.d&&i.health)) {
-      while(entries_.size()>kCapacity) {
-        retired_floor_=std::max(retired_floor_,entries_.begin()->first);
-        entries_.erase(entries_.begin());
-      }
-      return {};
+    while(entries_.size()>kCapacity) {
+      retired_floor_=std::max(retired_floor_,entries_.begin()->first);
+      entries_.erase(entries_.begin());
     }
+    return takeReady(now,wall);
+  }
+
+  // A complete triple may lead the receiver's /clock. Retain it until the
+  // physical Header is covered, then publish exactly once; never restamp it
+  // or replace the last usable pair with a future state.
+  std::optional<Result> takeReady(int64_t now,Clock::time_point wall)
+  {
+    tick(now,wall);
+    auto it=entries_.begin();
+    for (;it!=entries_.end() && it->first<=now;++it) {
+      if (it->first>std::max(floor_,retired_floor_) &&
+          it->second.raw && it->second.d && it->second.health) break;
+    }
+    if(it==entries_.end() || it->first>now) return {};
+    const int64_t t=it->first;
+    auto& i=it->second;
     auto field=[&](const std::string& key) {
       double x=std::numeric_limits<double>::quiet_NaN();int count=0;
       for(const auto& kv:i.health->status[0].values) if(kv.key==key) {

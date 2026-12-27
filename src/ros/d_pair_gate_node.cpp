@@ -18,9 +18,11 @@ public:
     raw_=create_subscription<O>(raw,32,[this](O::ConstSharedPtr m,const rclcpp::MessageInfo& i){if(source(0,i))put(m,{},{});});
     d_=create_subscription<O>(d,32,[this](O::ConstSharedPtr m,const rclcpp::MessageInfo& i){if(source(1,i))put({},m,{});});
     h_=create_subscription<H>(h,32,[this](H::ConstSharedPtr m,const rclcpp::MessageInfo& i){if(source(2,i))put({},{},m);});
-    timer_=create_wall_timer(std::chrono::milliseconds(10),[this]{
-      gate_.tick(now().nanoseconds(),DPairGate::Clock::now());
-      if(last_valid_&&!gate_.valid()) invalid("PAIR_EXPIRED");
+    timer_=create_wall_timer(std::chrono::milliseconds(1),[this]{
+      const auto t=now().nanoseconds();const auto wall=DPairGate::Clock::now();
+      auto pair=gate_.takeReady(t,wall);
+      if(pair) deliver(*pair);
+      else if(last_valid_&&!gate_.valid()) invalid("PAIR_EXPIRED");
     });
   }
 private:
@@ -38,8 +40,11 @@ private:
   }
   void put(O::ConstSharedPtr a,O::ConstSharedPtr b,H::ConstSharedPtr h){
     auto pair=gate_.put(std::move(a),std::move(b),std::move(h),now().nanoseconds(),DPairGate::Clock::now());
-    if(pair){out_->publish(*pair->sample);health_->publish(*pair->health);last_valid_=true;}
+    if(pair)deliver(*pair);
     else if(last_valid_&&!gate_.valid())invalid("PAIR_REVOKED");
+  }
+  void deliver(const DPairGate::Result& pair){
+    out_->publish(*pair.sample);health_->publish(*pair.health);last_valid_=true;
   }
   void invalid(const char* why){
     H m;m.header.stamp=now();auto& s=m.status.emplace_back();s.name="d_pair_gate";s.hardware_id="research";s.level=s.ERROR;s.message=why;health_->publish(m);last_valid_=false;
