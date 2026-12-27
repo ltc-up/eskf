@@ -1648,3 +1648,103 @@ TEST(RearConstraint, DelayedScanRebuildsGate)
   EXPECT_LT((a.current().P - b.current().P).norm(), 1e-10);
   EXPECT_LT((a.current().x.v - b.current().x.v).norm(), 1e-10);
 }
+
+TEST(RearProcess, FullTransitionAndSharedGyroNoise)
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000;
+  e.x.v << -3., .3, .1;
+  e.x.R = so3Exp({.12, -.17, .3});
+  e.x.bg << .01, -.003, .002;
+  ImuSample u;
+  u.omega << .03, -.02, .08;
+  u.force << .7, -.2, 9.7;
+  const Eigen::Vector3d l(1.465, -.172, .353);
+  auto out = e;
+  PropagationMatrices m;
+  Matrix15 q;
+  ASSERT_TRUE(propagateRear(out, u, .012, {}, l, .175, nullptr, &m, &q));
+  EXPECT_TRUE(validCovariance(out.P));
+  EXPECT_TRUE(out.P.isApprox(m.F * e.P * m.F.transpose() + m.G * m.Q * m.G.transpose() + q));
+  for (int i = 0; i < 21; ++i) {
+    auto trial = [&](double h) -> Vector15 {
+      auto a = e;
+      auto s = u;
+      if (i < 15) inject(a.x, Vector15::Unit(i) * h);
+      else if (i < 18) s.omega[i - 15] += h;
+      else s.force[i - 18] += h;
+      EXPECT_TRUE(propagateRear(a, s, .012, {}, l, .175));
+      Vector15 v;
+      v << a.x.p, a.x.v, so3Log(out.x.R.transpose() * a.x.R), a.x.bg, a.x.ba;
+      return v;
+    };
+    const Vector15 fd = (trial(1e-6) - trial(-1e-6)) / 2e-6;
+    const Vector15 expected = i < 15 ? Vector15(m.F.col(i)) : Vector15(m.G.col(i - 15));
+    EXPECT_LT((fd - expected).norm(), 1e-7) << i;
+  }
+}
+
+TEST(RearProcess, FreshSideExcludesProcessAndReverseKeepsSign)
+{
+  LowSpeedGate g;
+  for (int64_t t = 1000000000; t <= 1400000000; t += 10000000) {
+    g.longitudinal(t, -3.);
+    g.vehicleTick(t, .01);
+  }
+  ASSERT_TRUE(g.vehicleActive(g.imu));
+  g.lateral(g.imu, .1);
+  EXPECT_FALSE(g.vehicleActive(g.imu));
+  Estimate e;
+  e.x.v << -3., .4, 0.;
+  ImuSample u;
+  u.force.z() = 9.80665;
+  for (int i = 0; i < 10; ++i)
+    ASSERT_TRUE(propagateRear(e, u, .01, {}, Eigen::Vector3d::Zero(), .175));
+  EXPECT_NEAR(e.x.v.x(), -3., 1e-12);
+  EXPECT_NEAR(e.x.v.y(), .4 * std::exp(-.1 / .07630461214661015), 1e-12);
+  EXPECT_LT(e.x.p.x(), 0.);
+}
+
+TEST(RearProcess, FastStepIsIdenticalAndLateInsertionIsDeterministic)
+{
+  for (double speed : {2., 40.}) {
+    Estimate e;
+    e.x.stamp_ns = 1000000000;
+    e.x.v << speed, .2, 0.;
+    ImuSample u;
+    u.stamp_ns = e.x.stamp_ns;
+    u.force.z() = 9.80665;
+    const Eigen::Vector3d z = Eigen::Vector3d::Zero();
+    auto make = [&] {
+      return DelayedReplay(e, u, ImuNoise{}, z, z, z, Eigen::Matrix3d::Identity());
+    };
+    auto a = make(), b = make(), ref = make();
+    a.configureRearConstraint(.175, true);
+    b.configureRearConstraint(.175, true);
+    for (int i = 1; i <= 40; ++i) {
+      u.stamp_ns += 10000000;
+      WheelVelocityMeasurement wheel;
+      wheel.stamp_ns = u.stamp_ns;
+      wheel.speed_m_s = speed;
+      wheel.variance = .01;
+      wheel.valid = true;
+      const SensorEvent imu{u.stamp_ns, uint64_t(i * 2), u};
+      const SensorEvent w{u.stamp_ns, uint64_t(i * 2 + 1), wheel};
+      ASSERT_TRUE(a.ingest(imu).accepted);
+      ASSERT_TRUE(a.ingest(w).update.accepted);
+      ASSERT_TRUE(b.ingest(w).accepted);
+      ASSERT_TRUE(b.ingest(imu).accepted);
+      ref.ingest(imu);
+      ref.ingest(w);
+    }
+    EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+    EXPECT_TRUE(a.current().x.v.isApprox(b.current().x.v, 1e-12));
+    EXPECT_EQ(a.rearStatus().applied, 0u);
+    if (speed > 8.) {
+      EXPECT_TRUE(a.current().P.isApprox(ref.current().P, 0.));
+      EXPECT_TRUE(a.current().x.v.isApprox(ref.current().x.v, 0.));
+    } else {
+      EXPECT_LT(a.current().x.v.y(), ref.current().x.v.y());
+    }
+  }
+}
