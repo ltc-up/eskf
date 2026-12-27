@@ -40,6 +40,13 @@ public:
    *         not merely that the adapter marked its status healthy. */
   VelocitySelection
   ingestWheel(const WheelVelocityMeasurement& sample, bool kistler_x_fused);
+  void confirmOpticalX(const OpticalVelocityMeasurement& z)
+  {
+    if (z.use_x && (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) &&
+        pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
+      pending_wheel_.reset();
+    }
+  }
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
   int64_t lastKistlerStamp() const

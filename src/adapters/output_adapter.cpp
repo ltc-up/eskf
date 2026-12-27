@@ -338,11 +338,11 @@ void OutputAdapter::publishOdometry(
  * @brief Publish selected specific force and, when available, vehicle motion.
  * @param imu Selected source sample; its sensor Header timestamp is preserved.
  * @param vxy Optional Kistler/Wheel velocity in base_link axes, metres per second.
- * @param variance Shared selected-velocity variance in square metres per second.
+ * @param variance Selected per-axis observation variances in square metres per second.
  */
 void OutputAdapter::publishRawMotion(const ImuSample& imu,
                                      const Eigen::Vector2d* vxy,
-                                     double variance)
+                                     const Eigen::Vector2d& variance)
 {
   if (!publishing_enabled_.load()) {
     return;
@@ -365,8 +365,8 @@ void OutputAdapter::publishRawMotion(const ImuSample& imu,
   t.twist.twist.angular.x = imu.omega.x();
   t.twist.twist.angular.y = imu.omega.y();
   t.twist.twist.angular.z = imu.omega.z();
-  t.twist.covariance[0] = variance;
-  t.twist.covariance[7] = variance;
+  t.twist.covariance[0] = variance.x();
+  t.twist.covariance[7] = variance.y();
   t.twist.covariance[14] = 0.01;
   t.twist.covariance[21] = kAngularRateVariance;
   t.twist.covariance[28] = kAngularRateVariance;

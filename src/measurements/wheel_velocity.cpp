@@ -5,7 +5,6 @@
 namespace eskf_localizer {
 
 namespace {
-constexpr double kWheelObservationVarianceFloorM2S2 = 0.25;
 constexpr double kNearZeroSpeedMps = 0.2;
 constexpr double kMaximumWheelResidualMps = 5.0;
 } // namespace
@@ -30,7 +29,7 @@ LinearizedObservation WheelVelocityObservation::linearize(const EskfState& x,
   o.H.block<1, 3>(0, 6) = skew(vb).row(0);
   o.H.block<1, 3>(0, 9) = -skew(lever_).row(0);
   // Retain the calibrated base wheel-observation variance in addition to adapter variance.
-  o.R = Eigen::MatrixXd::Constant(1, 1, z.variance + kWheelObservationVarianceFloorM2S2);
+  o.R = Eigen::MatrixXd::Constant(1, 1, z.observationVariance());
   return o;
 }
 

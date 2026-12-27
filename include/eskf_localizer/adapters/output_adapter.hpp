@@ -61,7 +61,7 @@ public:
                        const Estimate& c, const ImuSample& c_imu);
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
-  void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, double variance);
+  void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, const Eigen::Vector2d& variance);
 
 private:
   /// Production-compatible fused state and raw selected-motion publishers.

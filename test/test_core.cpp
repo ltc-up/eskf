@@ -1792,3 +1792,68 @@ TEST(KinematicProcess, ReverseSlopeAndCovariance)
   EXPECT_TRUE(m.F.allFinite());
   EXPECT_TRUE(m.G.allFinite());
 }
+
+TEST(VelocityInputManager, OpticalSelectionAloneCannotRetirePendingWheel)
+{
+  for (bool accepted : {false, true}) {
+    VelocityInputManager manager;
+    OpticalVelocityMeasurement z;
+    z.stamp_ns = 1000000000;
+    z.xy.x() = .99;
+    manager.ingestOptical(z);
+    WheelVelocityMeasurement w;
+    w.stamp_ns = z.stamp_ns + 1000000;
+    EXPECT_TRUE(manager.ingestWheel(w, true).events.empty());
+    z.stamp_ns += 2000000;
+    z.xy.x() = 1.01;
+    z.use_y = false;
+    auto selected = manager.ingestOptical(z);
+    ASSERT_EQ(selected.events.size(), 1u);
+    EXPECT_FALSE(std::get<OpticalVelocityMeasurement>(selected.events.front()).use_y);
+    if (accepted) manager.confirmOpticalX(z);
+    auto drained = manager.drain(w.stamp_ns + manager.kWindowNs, true, true);
+    EXPECT_EQ(drained.events.size(), accepted ? 0u : 1u);
+    manager.reset();
+    z.use_x = false;
+    z.use_y = true;
+    z.xy.x() = -3.;
+    EXPECT_EQ(manager.ingestOptical(z).events.size(), 1u);
+    EXPECT_TRUE(manager.drain(z.stamp_ns + manager.kWindowNs, true, true).events.empty());
+  }
+}
+
+TEST(StateEstimator, RejectedOpticalDoesNotRefreshCachedMotion)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  const auto identity = Eigen::Matrix3d::Identity();
+  StateEstimator estimator({}, {}, zero, zero, zero, identity);
+  ASSERT_TRUE(estimator.acceptInitialPose(zero, identity, 0));
+  ImuSample imu;
+  imu.stamp_ns = 1000000000;
+  imu.force.z() = 9.80665;
+  auto advance = [&] {
+    auto selection = estimator.selectImuSource(imu, true);
+    ASSERT_EQ(selection.samples.size(), 1u);
+    estimator.processSelectedImu(selection.samples.front());
+  };
+  advance();
+  OpticalVelocityMeasurement z;
+  z.status_good = true;
+  z.variance_x = .13;
+  z.variance_y = .52;
+  z.stamp_ns = imu.stamp_ns + 5000000;
+  ASSERT_TRUE(estimator.submit({z.stamp_ns, estimator.nextEventId(), z}, "KISTLER").accepted);
+  const auto first = estimator.rawMotion(z.stamp_ns);
+  ASSERT_TRUE(first.velocity_valid);
+  EXPECT_DOUBLE_EQ(first.variance.x(), .13);
+  EXPECT_DOUBLE_EQ(first.variance.y(), .52);
+  EXPECT_EQ(estimator.fusion().velocity_receive, z.received);
+  z.xy << 80., 80.;
+  for (int i = 0; i < 12; ++i) {
+    imu.stamp_ns += 10000000;
+    advance();
+    z.stamp_ns = imu.stamp_ns;
+    estimator.processOptical(z);
+  }
+  EXPECT_FALSE(estimator.rawMotion(imu.stamp_ns).velocity_valid);
+}

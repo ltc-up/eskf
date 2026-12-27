@@ -512,7 +512,9 @@ StateEstimator::processLegacyWheel(const WheelVelocityMeasurement& sample,
   }
   last_legacy_wheel_output_ns_ = sample.stamp_ns;
   last_legacy_fused_raw_wheel_ns_ = latest_legacy_raw_wheel_ns_;
-  auto reports = processWheel(sample, false);
+  auto timed = sample;
+  timed.received = received;
+  auto reports = processWheel(timed, false);
   if (reports.wheel_suppressed_by_kistler) {
     reject("KISTLER_VX_SELECTED");
   }
@@ -559,15 +561,14 @@ StateEstimator::processSelectedImu(const ImuSample& selected,
 StateEstimator::RawMotionDecision StateEstimator::rawMotion(int64_t imu_stamp_ns) const
 {
   RawMotionDecision output;
+  const auto recent = [imu_stamp_ns](int64_t stamp) {
+    return stamp > 0 && std::abs(imu_stamp_ns - stamp) <= VelocityInputManager::kWindowNs;
+  };
   output.velocity_valid = fusion_.have_velocity && fusion_.have_lateral &&
-                          std::abs(imu_stamp_ns - velocity_input_.lastKistlerStamp()) <=
-                              VelocityInputManager::kWindowNs &&
-                          std::abs(imu_stamp_ns - std::max(velocity_input_.lastKistlerStamp(),
-                                                           velocity_input_.lastWheelStamp())) <=
-                              VelocityInputManager::kWindowNs;
+                          recent(fusion_.velocity_stamp_ns) && recent(fusion_.lateral_stamp_ns);
   if (output.velocity_valid) {
     output.velocity = fusion_.velocity;
-    output.variance = fusion_.velocity_variance;
+    output.variance << fusion_.velocity_variance, fusion_.lateral_variance;
   }
   return output;
 }
@@ -733,9 +734,9 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
     if (d) {
       fusion_.velocity.x() = d->source == "KISTLER" ? d->xy.x() : d->speed_m_s;
       fusion_.velocity_stamp_ns = d->stamp_ns;
-      fusion_.velocity_receive = std::chrono::steady_clock::now();
+      fusion_.velocity_receive = d->received;
       fusion_.velocity_from_wheel = d->source == "WHEEL";
-      fusion_.velocity_variance = d->source == "KISTLER" ? 0.26 : d->variance + 0.25;
+      fusion_.velocity_variance = d->variance;
       fusion_.have_velocity = true;
     } else {
       fusion_.have_velocity = false;
@@ -748,6 +749,7 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
     if (d) {
       fusion_.velocity.y() = d->xy.y();
       fusion_.lateral_stamp_ns = d->stamp_ns;
+      fusion_.lateral_variance = d->lateral_variance;
       fusion_.have_lateral = true;
     } else {
       fusion_.have_lateral = false;
@@ -810,17 +812,19 @@ void StateEstimator::complete(Submission& report,
   }
   if (completed.fused && source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
+    velocity_input_.confirmOpticalX(measurement);
     if (measurement.use_x && event.stamp_ns >= fusion_.velocity_stamp_ns) {
       fusion_.velocity.x() = measurement.xy.x();
       fusion_.velocity_stamp_ns = event.stamp_ns;
-      fusion_.velocity_receive = std::chrono::steady_clock::now();
+      fusion_.velocity_receive = measurement.received;
       fusion_.velocity_from_wheel = false;
-      fusion_.velocity_variance = 0.26;
+      fusion_.velocity_variance = measurement.axisVariance(0);
       fusion_.have_velocity = true;
     }
     if (measurement.use_y && event.stamp_ns >= fusion_.lateral_stamp_ns) {
       fusion_.velocity.y() = measurement.xy.y();
       fusion_.lateral_stamp_ns = event.stamp_ns;
+      fusion_.lateral_variance = measurement.axisVariance(1);
       fusion_.have_lateral = true;
     }
   } else if (completed.fused && source == "WHEEL") {
@@ -828,9 +832,9 @@ void StateEstimator::complete(Submission& report,
     if (event.stamp_ns >= fusion_.velocity_stamp_ns) {
       fusion_.velocity.x() = measurement.speed_m_s;
       fusion_.velocity_stamp_ns = event.stamp_ns;
-      fusion_.velocity_receive = std::chrono::steady_clock::now();
+      fusion_.velocity_receive = measurement.received;
       fusion_.velocity_from_wheel = true;
-      fusion_.velocity_variance = measurement.variance + 0.25;
+      fusion_.velocity_variance = measurement.observationVariance();
       fusion_.have_velocity = true;
     }
   }
@@ -863,12 +867,16 @@ void StateEstimator::complete(Submission& report,
   if (source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
     record.xy = measurement.xy;
+    record.received = measurement.received;
+    record.variance = measurement.axisVariance(0);
+    record.lateral_variance = measurement.axisVariance(1);
     record.use_x = measurement.use_x;
     record.use_y = measurement.use_y;
   } else if (source == "WHEEL") {
     const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
     record.speed_m_s = measurement.speed_m_s;
-    record.variance = measurement.variance;
+    record.received = measurement.received;
+    record.variance = measurement.observationVariance();
   } else if (source == "LIDAR") {
     record.lidar_nis = result.update.nis;
     const auto& A = result.update.reliable_projection;
@@ -942,8 +950,8 @@ void StateEstimator::updateStationaryEvidence()
                                     std::chrono::steady_clock::now() - fusion_.velocity_receive <=
                                         std::chrono::nanoseconds(freshness_ns);
   const bool lateral_recent =
-      fusion_.have_lateral && velocity_input_.lastKistlerStamp() > 0 && last_imu_.stamp_ns > 0 &&
-      std::abs(last_imu_.stamp_ns - velocity_input_.lastKistlerStamp()) <= freshness_ns;
+      fusion_.have_lateral && fusion_.lateral_stamp_ns > 0 && last_imu_.stamp_ns > 0 &&
+      std::abs(last_imu_.stamp_ns - fusion_.lateral_stamp_ns) <= freshness_ns;
   if (!have_imu_ || !selected_speed_valid || last_imu_.stamp_ns <= 0 ||
       std::abs(last_imu_.stamp_ns - fusion_.velocity_stamp_ns) > freshness_ns ||
       std::abs(fusion_.velocity.x()) > max_speed_m_s ||
@@ -1049,8 +1057,8 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
     return false;
   }
   const bool lateral_recent =
-      fusion_.have_lateral && velocity_input_.lastKistlerStamp() > 0 &&
-      std::abs(velocity_input_.lastKistlerStamp() - last_imu_.stamp_ns) <= input_fresh_ns;
+      fusion_.have_lateral && fusion_.lateral_stamp_ns > 0 &&
+      std::abs(fusion_.lateral_stamp_ns - last_imu_.stamp_ns) <= input_fresh_ns;
   if (std::abs(fusion_.velocity.x()) > 0.2 ||
       (lateral_recent && std::abs(fusion_.velocity.y()) > 0.2) || last_imu_.omega.norm() > 0.05) {
     reason = "MOTION_DETECTED";

@@ -27,18 +27,18 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 {
   VelocitySelection selected;
   last_kistler_ns_ = z.stamp_ns;
+  if (!z.use_x) {
+    if (z.use_y) selected.events.emplace_back(z);
+    return selected;
+  }
   last_kistler_vx_ = z.xy.x();
   if (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) {
-    if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
-      pending_wheel_.reset();
-    }
-    auto both = z;
-    both.use_y = true;
-    selected.events.emplace_back(both);
+    // A pending wheel is retired only after replay confirms optical vx.
+    selected.events.emplace_back(z);
   } else {
     auto y = z;
     y.use_x = false;
-    selected.events.emplace_back(y);
+    if (y.use_y) selected.events.emplace_back(y);
     if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       selected.events.emplace_back(*pending_wheel_);
       last_wheel_selected_ns_ = pending_wheel_->stamp_ns;

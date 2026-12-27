@@ -721,7 +721,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     if (motion.velocity_valid) {
       output_->publishRawMotion(step.selected, &motion.velocity, motion.variance);
     } else {
-      output_->publishRawMotion(step.selected, nullptr, 0.0);
+      output_->publishRawMotion(step.selected, nullptr, Eigen::Vector2d::Zero());
     }
     if (estimator_->initialized()) {
       // A committed observation can advance the posterior beyond this IMU.
@@ -1188,6 +1188,7 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
   const double wheel_speed = estimator_->wheelSpeedAt(stampNs(m->header.stamp));
   auto checked = velocity_adapter_.checkedOptical(*m, wheel_speed);
   auto z = checked.measurement;
+  z.received = event_received_;
   z.variance_x = kistler_axis_variance_m2s2_[0];
   z.variance_y = kistler_axis_variance_m2s2_[1];
   if (!z.status_good) {
@@ -1248,6 +1249,7 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
   }
+  z.received = event_received_;
   const auto primary = estimator_->processWheel(z, true);
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);

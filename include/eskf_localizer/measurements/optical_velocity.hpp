@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 
 #include <limits>
 
@@ -22,6 +23,13 @@ struct OpticalVelocityMeasurement
   bool use_y = true;
   /// Original Kistler sample time, nanoseconds.
   int64_t stamp_ns = 0;
+  // Wall time for monitoring only. Replay never uses it in the update.
+  std::chrono::steady_clock::time_point received = std::chrono::steady_clock::now();
+  double axisVariance(int axis) const
+  {
+    const double value = axis == 0 ? variance_x : variance_y;
+    return std::isnan(value) ? variance : value;
+  }
 };
 
 /** @brief Kistler planar velocity observation with angular-rate lever correction. */

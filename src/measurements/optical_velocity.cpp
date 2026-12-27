@@ -44,8 +44,7 @@ LinearizedObservation OpticalVelocityObservation::linearize(
   o.R = Eigen::MatrixXd::Zero(n, n);
   for (int i = 0; i < n; ++i) {
     const int axis = z.use_x ? i : 1;
-    const double axis_variance = axis == 0 ? z.variance_x : z.variance_y;
-    o.R(i, i) = std::isnan(axis_variance) ? z.variance : axis_variance;
+    o.R(i, i) = z.axisVariance(axis);
   }
   return o;
 }

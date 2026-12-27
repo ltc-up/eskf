@@ -208,7 +208,8 @@ public:
     bool have_velocity = false;
     bool have_lateral = false;
     int64_t lateral_stamp_ns = 0;
-    double velocity_variance = 0.26;
+    double velocity_variance = 0.;
+    double lateral_variance = 0.;
     int64_t lidar_stamp_ns = 0;
     Eigen::Vector3d lidar_covariance = Eigen::Vector3d::Zero();
     double lidar_nis = std::numeric_limits<double>::quiet_NaN();
@@ -338,7 +339,7 @@ public:
   {
     bool velocity_valid = false;
     Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
-    double variance = 0.0;
+    Eigen::Vector2d variance = Eigen::Vector2d::Zero();
   };
 
   RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
@@ -422,6 +423,8 @@ private:
     bool use_y = false;
     double speed_m_s = 0.0;
     double variance = 0.0;
+    double lateral_variance = 0.;
+    SteadyClock::time_point received{};
     // LIDAR payload
     double lidar_nis = std::numeric_limits<double>::quiet_NaN();
     Eigen::Vector3d lidar_covariance =
