@@ -47,7 +47,7 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
   if (n.has_parameter("shadow.d_enabled") && n.get_parameter("shadow.d_enabled").as_bool()) {
     shadow_d_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/D", 10);
   }
-  if (n.get_parameter("shadow.local_enabled").as_bool()) {
+  if (n.has_parameter("shadow.local_enabled") && n.get_parameter("shadow.local_enabled").as_bool()) {
     map_odom_ = n.create_publisher<geometry_msgs::msg::TransformStamped>("shadow/MapOdom", 10);
     local_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Local", 10);
     control_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Control", 10);
