@@ -130,6 +130,7 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
       control.x.p = cp + control.x.R * imu_in_base_;
       control.x.v = Z * local.x.v;
       output_->publishLocal(local, control, u);
+      output_->publishMapOdom(slot, local_.exactMap(gb, formal.x.R));
       if (local_status_) {
         diagnostic_msgs::msg::DiagnosticArray msg;
         msg.header.stamp = rclcpp::Time(slot);

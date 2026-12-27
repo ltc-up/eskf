@@ -48,6 +48,7 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
     shadow_d_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/D", 10);
   }
   if (n.get_parameter("shadow.local_enabled").as_bool()) {
+    map_odom_ = n.create_publisher<geometry_msgs::msg::TransformStamped>("shadow/MapOdom", 10);
     local_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Local", 10);
     control_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Control", 10);
   }
@@ -187,6 +188,20 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
     return;
   }
   publishOdometry(e, imu, seed_);
+}
+
+void OutputAdapter::publishMapOdom(int64_t stamp, const Eigen::Isometry3d& t)
+{
+  if (!map_odom_ || !publishing_enabled_.load()) return;
+  geometry_msgs::msg::TransformStamped msg;
+  msg.header.stamp=toStamp(stamp); msg.header.frame_id="map"; msg.child_frame_id="odom";
+  Eigen::Quaterniond q(t.linear());
+  msg.transform.translation.x=t.translation().x();
+  msg.transform.translation.y=t.translation().y();
+  msg.transform.translation.z=t.translation().z();
+  msg.transform.rotation.x=q.x();msg.transform.rotation.y=q.y();
+  msg.transform.rotation.z=q.z();msg.transform.rotation.w=q.w();
+  map_odom_->publish(msg);
 }
 
 void OutputAdapter::publishLocal(const Estimate& local, const Estimate& control, const ImuSample& held)
