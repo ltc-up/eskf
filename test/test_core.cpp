@@ -1986,3 +1986,31 @@ TEST(StateEstimator, SameHeaderPendingWheelOpticalRowsAreOwnedByFirstActualUpdat
     EXPECT_TRUE(e.fusion().have_lateral);
   }
 }
+
+TEST(StateEstimator, BothVelocitySourcesDeferredThenRetryOwnDistinctRows)
+{
+  for(bool wheel_first : {false,true}) for(bool reject_wheel : {false,true}) {
+    const auto zero=Eigen::Vector3d::Zero();
+    StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    initStationaryEstimator(e);
+    OpticalVelocityMeasurement k; WheelVelocityMeasurement w;
+    k.status_good=w.valid=true;k.stamp_ns=w.stamp_ns=2100000000;
+    k.xy<<1.1,.1; w.speed_m_s=reject_wheel?80.:1.1;
+    auto a=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(w):EventData(k)},wheel_first?"WHEEL":"KISTLER");
+    auto b=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(k):EventData(w)},wheel_first?"KISTLER":"WHEEL");
+    ASSERT_FALSE(a.accepted);ASSERT_FALSE(b.accepted);
+    EXPECT_EQ(b.pending_count,2u);
+    std::vector<uint8_t> rows;
+    for(int i=1;i<=12;++i){
+      ImuSample imu;imu.stamp_ns=2000000000+i*10000000LL;imu.force.z()=9.80665;
+      e.processSelectedImu(imu);
+      auto retried=e.retryDeferredAfterImu();
+      for(const auto& c:retried.completed)if(c.source=="WHEEL"||c.source=="KISTLER")rows.push_back(c.result.update.fused_velocity_axes);
+    }
+    ASSERT_EQ(rows.size(),2u);
+    EXPECT_EQ(rows[0]&rows[1],0u);
+    EXPECT_EQ(rows[0]|rows[1],3u);
+    EXPECT_EQ(e.fusion().velocity_from_wheel,wheel_first&&!reject_wheel);
+    EXPECT_TRUE(e.fusion().have_lateral);
+  }
+}
