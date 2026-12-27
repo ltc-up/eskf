@@ -1081,7 +1081,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     const auto* a = std::get_if<OpticalVelocityMeasurement>(&prior.data);
     const auto* b = std::get_if<OpticalVelocityMeasurement>(&e.data);
     if (a && b) {
-      if (a->use_x == b->use_x && a->use_y == b->use_y) {
+      if (a->sharesAxis(*b)) {
         return {false, "DUPLICATE_HEADER_STAMP", 0, {}};
       }
       continue;

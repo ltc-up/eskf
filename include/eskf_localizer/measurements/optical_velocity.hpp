@@ -25,6 +25,12 @@ struct OpticalVelocityMeasurement
   int64_t stamp_ns = 0;
   // Wall time for monitoring only. Replay never uses it in the update.
   std::chrono::steady_clock::time_point received = std::chrono::steady_clock::now();
+  // Equal sensor Headers may be split, but a row must never be consumed twice.
+  bool sharesAxis(const OpticalVelocityMeasurement& other) const
+  {
+    return (use_x && other.use_x) || (use_y && other.use_y);
+  }
+
   double axisVariance(int axis) const
   {
     const double value = axis == 0 ? variance_x : variance_y;

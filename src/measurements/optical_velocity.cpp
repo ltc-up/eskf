@@ -5,7 +5,7 @@ namespace eskf_localizer {
 /** @brief Require a usable status and finite positive variance for Kistler data. */
 bool OpticalVelocityObservation::valid(const OpticalVelocityMeasurement& z) const
 {
-  return z.status_good && z.xy.allFinite() && z.variance > 0. && std::isfinite(z.variance) &&
+  return (z.use_x || z.use_y) && z.status_good && z.xy.allFinite() && z.variance > 0. && std::isfinite(z.variance) &&
          (std::isnan(z.variance_x) || (std::isfinite(z.variance_x) && z.variance_x > 0.)) &&
          (std::isnan(z.variance_y) || (std::isfinite(z.variance_y) && z.variance_y > 0.));
 }

@@ -321,8 +321,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
           }
           const auto* previous = std::get_if<OpticalVelocityMeasurement>(&pending.event.data);
           const auto* incoming = std::get_if<OpticalVelocityMeasurement>(&event.data);
-          return !previous ||
-                 (previous->use_x == incoming->use_x && previous->use_y == incoming->use_y);
+          return !previous || previous->sharesAxis(*incoming);
         });
     if (!duplicate) {
       pending_observations_.push_back({event, source});
@@ -410,7 +409,14 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
     recordSeedCandidate(sample);
   }
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestOptical(sample);
+  auto eligible = sample;
+  // A wheel that arrived first and fused at this exact Header already owns vx.
+  // Keep optical vy and leave rejected/deferred wheel observations out of this test.
+  if (fusion_.have_velocity && fusion_.velocity_from_wheel &&
+      fusion_.velocity_stamp_ns == sample.stamp_ns) {
+    eligible.use_x = false;
+  }
+  const auto selected = velocity_input_.ingestOptical(eligible);
   updateStationaryEvidence();
   dispatchVelocity(selected, reports);
   reports.should_drain = true;
