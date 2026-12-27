@@ -475,6 +475,10 @@ void EskfNode::configureCore()
   const auto pose_observation = get_parameter("lidar.pose_observation").as_string();
   if (pose_observation == "xyz_yaw") {
     lc.pose_observation = LidarObservationManager::PoseObservation::XyzYaw;
+  } else if (pose_observation == "xyz_pitch_yaw") {
+    lc.pose_observation = LidarObservationManager::PoseObservation::XyzPitchYaw;
+  } else if (pose_observation == "xyz_roll_yaw") {
+    lc.pose_observation = LidarObservationManager::PoseObservation::XyzRollYaw;
   } else if (pose_observation != "xyz_rpy") {
     throw std::invalid_argument("unknown lidar.pose_observation");
   }

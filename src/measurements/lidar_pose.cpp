@@ -80,7 +80,30 @@ LinearizedObservation LidarPoseObservation::linearize(const EskfState& x,
   o.H.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
   o.H.block<3, 3>(0, 6) = x.R * skew(lever_);
   o.H.block<3, 3>(3, 6) = Eigen::Matrix3d::Identity();
-  if (z.horizontal_yaw_only) {
+  if (z.euler_zyx) {
+    // R = Rz(yaw) Ry(pitch) Rx(roll), right perturbation R Exp(dtheta).
+    const auto angles = [](const Eigen::Matrix3d& R) {
+      return Eigen::Vector3d(std::atan2(R(2, 1), R(2, 2)),
+                             std::atan2(-R(2, 0), std::hypot(R(0, 0), R(1, 0))),
+                             horizontalYaw(R));
+    };
+    const auto a = angles(x.R);
+    const double c = std::cos(a[1]);
+    if (c < 1e-8) {
+      // The predicted horizontal heading is undefined at gimbal lock.
+      o.residual[5] = std::numeric_limits<double>::quiet_NaN();
+      return o;
+    }
+    o.residual.tail<3>() = (angles(z.R_base) - a).unaryExpr(&wrapAngle);
+    const double sr = std::sin(a[0]), cr = std::cos(a[0]), t = std::tan(a[1]);
+    Eigen::Matrix3d J;
+    J << 1., sr * t, cr * t,
+         0., cr, -sr,
+         0., sr / c, cr / c;
+    o.H.block<3, 3>(3, 6) = J;
+    // Push the legacy right-chart noise into Euler coordinates before marginalizing.
+    o.R.bottomRightCorner<3, 3>() = std::pow(kOrientationStdDevRad, 2) * J * J.transpose();
+  } else if (z.horizontal_yaw_only) {
     const double observed = horizontalYaw(z.R_base);
     o.residual[5] = wrapAngle(observed - horizontalYaw(x.R));
     constexpr double eps = 1e-7;

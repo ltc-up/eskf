@@ -134,14 +134,23 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
           (u.observation_dimension == 4 && u.reliable_projection.rows() == 4 &&
            u.reliable_projection.cols() == 6 &&
            u.reliable_projection.isApprox(LidarPoseObservation::xyzYawProjection(), 1e-12));
-      put("reference_semantics",
-          u.observation_dimension == 6
-              ? "fixed_6d_reference"
-              : (xyz_yaw_axes ? "fixed_xyz_yaw_reference"
-                              : "projected_subspace_reference"));
-      put("residual_axes",
-          xyz_yaw_axes ? "map_position_m,map_horizontal_yaw_rad"
-                       : "map_position_m,prior_body_right_attitude_rad");
+      if (u.observation_dimension == 5 && u.reliable_projection.cols() == 6 &&
+          u.reliable_projection.rows() == 5 && u.reliable_projection(4, 5) == 1. &&
+          (u.reliable_projection(3, 3) == 1. || u.reliable_projection(3, 4) == 1.)) {
+        const bool roll = u.reliable_projection(3, 3) == 1.;
+        put("reference_semantics", roll ? "fixed_xyz_roll_yaw" : "fixed_xyz_pitch_yaw");
+        put("residual_axes", roll ? "map_position_m,zyx_roll_yaw_rad"
+                                  : "map_position_m,zyx_pitch_yaw_rad");
+      } else {
+        put("reference_semantics",
+            u.observation_dimension == 6
+                ? "fixed_6d_reference"
+                : (xyz_yaw_axes ? "fixed_xyz_yaw_reference"
+                                : "projected_subspace_reference"));
+        put("residual_axes",
+            xyz_yaw_axes ? "map_position_m,map_horizontal_yaw_rad"
+                         : "map_position_m,prior_body_right_attitude_rad");
+      }
       matrix("input_covariance", u.input_measurement_covariance);
       matrix("base_R", u.base_measurement_covariance);
       matrix("update_R", u.measurement_covariance);

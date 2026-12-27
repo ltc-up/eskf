@@ -194,8 +194,8 @@ public:
     if (!events_.empty()) {
       throw std::logic_error("lidar policy requires empty replay epoch");
     }
-    const bool xyz_yaw =
-        config.pose_observation == LidarObservationManager::PoseObservation::XyzYaw;
+    const bool reduced_pose =
+        config.reduced();
     const bool stationary_ndt_policy =
         stationary_config_.ndt_horizontal_variance_scale > 1.0 ||
         stationary_config_.creep_ndt_lateral_variance_scale > 1.0 ||
@@ -203,17 +203,17 @@ public:
     if (stationary_ndt_policy && config.mode != LidarObservationManager::Mode::LegacyFixed) {
       throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
     }
-    if (stationary_ndt_policy && xyz_yaw) {
+    if (stationary_ndt_policy && reduced_pose) {
       throw std::invalid_argument(
-          "stationary NDT scale is unsupported with xyz_yaw lidar observation");
+          "stationary NDT scale is unsupported with reduced_pose lidar observation");
     }
     if (stationary_config_.enabled && stationary_config_.lidar_isolation) {
       if (config.mode != LidarObservationManager::Mode::LegacyFixed) {
         throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
       }
-      if (xyz_yaw) {
+      if (reduced_pose) {
         throw std::invalid_argument(
-            "stationary lidar isolation is unsupported with xyz_yaw lidar observation");
+            "stationary lidar isolation is unsupported with reduced_pose lidar observation");
       }
     }
     lidar_manager_ = LidarObservationManager(config);

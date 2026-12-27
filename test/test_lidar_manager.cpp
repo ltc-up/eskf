@@ -1227,3 +1227,73 @@ TEST(LidarManager, XyzYawRejectsLegacyResearchControlsAndStationaryPolicies)
   d.configureLidar(config_yaw);
   EXPECT_THROW(d.configureStationary(isolation), std::invalid_argument);
 }
+
+TEST(LidarManager, FiveAxisLeverJacobianWrapGatesAndReplay)
+{
+  using P = Manager::PoseObservation;
+  using A = Eigen::AngleAxisd;
+  using V = Eigen::Vector3d;
+  const auto rotation = [](double r, double p, double y) {
+    return (A(y, V::UnitZ()) * A(p, V::UnitY()) * A(r, V::UnitX())).toRotationMatrix();
+  };
+  const V lever(1.465, .172, .0403);
+  LidarPoseObservation model(lever);
+  for (auto mode : {P::XyzPitchYaw, P::XyzRollYaw}) {
+    const bool roll = mode == P::XyzRollYaw;
+    Manager::Config cfg;
+    cfg.pose_observation = mode;
+    auto initial = estimate();
+    auto& x = initial.x;
+    x.R = rotation(M_PI - .01, .23, M_PI - .01);
+    auto z = good(x.stamp_ns + 10000000);
+    z.p_base = x.p - x.R * lever;
+    z.R_base = rotation(roll ? -M_PI + .01 : .3, roll ? -.4 : .24, -M_PI + .01);
+    auto effective = z;
+    cfg.selectChart(effective);
+    const auto L = cfg.reducedProjection();
+    const auto o = model.linearize(x, effective);
+    EXPECT_NEAR((L * o.residual)[4], .02, 1e-12);
+    EXPECT_NEAR((L * o.residual)[3], roll ? .02 : .01, 1e-12);
+    EXPECT_TRUE(model.physicalGate(x, effective, L));
+    EXPECT_FALSE(model.physicalGate(x, z));
+    const double eps = 1e-7;
+    for (int i = 0; i < 3; ++i) {
+      auto a = x, b = x;
+      a.R *= so3Exp(eps * V::Unit(i));
+      b.R *= so3Exp(-eps * V::Unit(i));
+      const Eigen::VectorXd fd = (model.linearize(b, effective).residual -
+                                  model.linearize(a, effective).residual) / (2. * eps);
+      EXPECT_LT((L * (fd - o.H.col(6 + i))).norm(), 1e-7);
+    }
+    auto bad = effective;
+    bad.R_base = rotation(2.9, .4, M_PI);
+    EXPECT_FALSE(model.physicalGate(x, bad, L));
+    ImuSample held;
+    held.stamp_ns = x.stamp_ns;
+    held.force.z() = 9.81;
+    auto make = [&] {
+      return DelayedReplay(initial, held, ImuNoise{}, lever, V::Zero(), V::Zero(),
+                           Eigen::Matrix3d::Identity());
+    };
+    auto a = make(), b = make();
+    a.configureLidar(cfg);
+    b.configureLidar(cfg);
+    auto late = z;
+    late.stamp_ns += 10000000;
+    ASSERT_TRUE(a.ingest({late.stamp_ns, 2, late}).update.accepted);
+    auto u = a.ingest({z.stamp_ns, 1, z}).update;
+    ASSERT_TRUE(u.accepted) << u.reason;
+    EXPECT_EQ(u.observation_dimension, 5);
+    EXPECT_DOUBLE_EQ(u.nis_limit, 20.515006);
+    EXPECT_FALSE(u.full_physical_gate_pass);
+    EXPECT_TRUE(u.measurement_covariance.isApprox(L * o.R * L.transpose(), 1e-10));
+    if (roll) EXPECT_GT(std::abs(u.measurement_covariance(3, 4)), 1e-6);
+    ASSERT_TRUE(b.ingest({z.stamp_ns, 1, z}).update.accepted);
+    ASSERT_TRUE(b.ingest({late.stamp_ns, 2, late}).update.accepted);
+    EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+    EXPECT_TRUE(a.current().x.R.isApprox(b.current().x.R, 1e-12));
+    EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p, 1e-12));
+    EXPECT_FALSE(a.ingest({z.stamp_ns, 3, z}).accepted);
+    EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+  }
+}

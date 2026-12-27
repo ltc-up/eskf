@@ -27,6 +27,8 @@ struct LidarPoseMeasurement
   std::optional<Eigen::MatrixXd> reliable_projection;
   // Research-only exact map-horizontal yaw residual; requires projection row [0,1,2,5].
   bool horizontal_yaw_only = false;
+  // Five-axis modes use ZYX Euler coordinates before row selection.
+  bool euler_zyx = false;
   std::optional<Eigen::Matrix<double, 6, 1>> direction_inflation;
 };
 

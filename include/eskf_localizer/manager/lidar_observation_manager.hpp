@@ -16,7 +16,9 @@ public:
   enum class PoseObservation
   {
     XyzRpy,
-    XyzYaw
+    XyzYaw,
+    XyzPitchYaw,
+    XyzRollYaw
   };
   enum class Quality
   {
@@ -38,6 +40,9 @@ public:
   {
     Mode mode = Mode::LegacyFixed;
     PoseObservation pose_observation = PoseObservation::XyzRpy;
+    bool reduced() const { return pose_observation != PoseObservation::XyzRpy; }
+    Eigen::MatrixXd reducedProjection() const;
+    void selectChart(LidarPoseMeasurement& z) const;
     Eigen::Vector3d position_variance = Eigen::Vector3d::Constant(0.25);
     Eigen::Vector3d attitude_variance =
         Eigen::Vector3d::Constant((M_PI / 180.) * (M_PI / 180.)); // right-body chart, rad^2
