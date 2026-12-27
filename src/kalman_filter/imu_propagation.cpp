@@ -111,4 +111,50 @@ bool propagate(Estimate& e,
   }
   return true;
 }
+
+// Split step: inertial forcing and frame transport first, then rear lateral
+// relaxation in the endpoint frame. Do not apply a second NHC likelihood.
+bool propagateRear(Estimate& e, const ImuSample& held, double dt, const ImuNoise& noise,
+                   const Eigen::Vector3d& lever, double sigma, std::string* reason,
+                   PropagationMatrices* matrices, Matrix15* vehicle_q)
+{
+  if (!lever.allFinite() || !(sigma >= .02 && sigma <= 1.)) return false;
+  Estimate next = e;
+  PropagationMatrices m;
+  if (!propagate(next, held, dt, noise, reason, &m)) return false;
+  auto& x = next.x;
+  constexpr double tau = .07630461214661015; // FA61 low-speed SIM training split
+  const double a = std::expm1(-dt / tau);
+  const Eigen::Vector3d n = x.R.col(1);
+  const Eigen::Vector3d body = x.R.transpose() * x.v;
+  const double y = (body - (held.omega - x.bg).cross(lever)).y();
+  Eigen::Matrix<double, 1, 15> h = Eigen::Matrix<double, 1, 15>::Zero();
+  h.segment<3>(3) = n.transpose();
+  h.segment<3>(6) = skew(body).row(1);
+  h.segment<3>(9) = -skew(lever).row(1);
+  Eigen::Matrix<double, 3, 15> D = n * h;
+  D.middleCols<3>(6) -= y * x.R * skew(Eigen::Vector3d::UnitY());
+  Matrix15 J = Matrix15::Identity();
+  J.middleRows<3>(3) += a * D;
+  J.topRows<3>() += .5 * dt * a * D;
+  m.F = (J * m.F).eval();
+  m.G = (J * m.G).eval();
+  // The held gyro noise acts through both INS rotation and the lever.
+  const Eigen::Matrix3d direct = a * n * skew(lever).row(1);
+  m.G.block<3, 3>(3, 0) += direct;
+  m.G.topLeftCorner<3, 3>() += .5 * dt * direct;
+  Vector15 L = Vector15::Zero();
+  L.head<3>() = .5 * dt * n;
+  L.segment<3>(3) = n;
+  const Matrix15 Qv = (-std::expm1(-2. * dt / tau) * sigma * sigma) * L * L.transpose();
+  x.p += .5 * dt * a * y * n;
+  x.v += a * y * n;
+  next.P = m.F * e.P * m.F.transpose() + m.G * m.Q * m.G.transpose() + Qv;
+  next.P = (.5 * (next.P + next.P.transpose())).eval();
+  if (!validNominal(x) || !next.P.allFinite()) return false;
+  e = next;
+  if (matrices) *matrices = m;
+  if (vehicle_q) *vehicle_q = Qv;
+  return true;
+}
 } // namespace eskf_localizer

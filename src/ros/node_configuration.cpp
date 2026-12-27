@@ -61,6 +61,7 @@ void EskfNode::declareParameters()
   declare_startup("radar.max_condition", 100.);
   declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
+  declare_startup("nhc.vehicle_process", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("stationary.enabled", false);
   declare_startup("stationary.strict_radar_stop", false);
@@ -293,7 +294,12 @@ void EskfNode::configureCore()
       radar_lateral_stddev_ > 1.) {
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
-  if (radar_enabled_ && get_parameter("nhc.enabled").as_bool()) {
+  const bool vehicle = get_parameter("nhc.vehicle_process").as_bool();
+  if (vehicle && (get_parameter("nhc.enabled").as_bool() ||
+                  get_parameter("stationary.enabled").as_bool())) {
+    throw std::invalid_argument("vehicle process excludes NHC and stationary policies");
+  }
+  if (radar_enabled_ && (vehicle || get_parameter("nhc.enabled").as_bool())) {
     throw std::invalid_argument("Radar and NHC lateral observations must not overlap");
   }
   radar_policy_.sy = radar_lateral_stddev_;
@@ -367,11 +373,12 @@ void EskfNode::configureCore()
   if (radar_enabled_) {
     radar_adapter_ = std::make_unique<RadarAdapter>();
   }
-  if (get_parameter("nhc.enabled").as_bool()) {
+  if (vehicle || get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
-    estimator_->configureRearConstraint(sigma);
-    RCLCPP_INFO(get_logger(), "Rear axle NHC enabled, lateral sigma %.4f m/s", sigma);
+    estimator_->configureRearConstraint(sigma, vehicle);
+    RCLCPP_INFO(get_logger(), "Rear axle %s enabled, sigma %.4f m/s",
+                vehicle ? "process" : "NHC", sigma);
   }
   {
     StationaryConfig sc;

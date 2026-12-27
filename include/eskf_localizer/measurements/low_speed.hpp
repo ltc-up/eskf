@@ -38,6 +38,30 @@ struct LowSpeedGate {
     slip += alpha * (vy - slip);
     side = t;
   }
+  // Independent of delayed scan arrivals. A fresh lateral measurement owns vy.
+  void vehicleTick(Time t, double yawRate) {
+    const bool gap = !fresh(t, imu, 25000000);
+    imu = t;
+    const bool on = ready && t - ready >= 250000000;
+    if (gap || !fresh(t, velocity, 60000000))
+      reason = Stale;
+    else if (speed > (on ? 8. : 7.))
+      reason = MovingFast;
+    else if (std::abs(yawRate) > (on ? .14 : .09))
+      reason = Turn;
+    else if (fresh(t, side, 100000000))
+      reason = Conflict;
+    else {
+      if (!ready) ready = t;
+      reason = on ? Enabled : Waiting;
+      return;
+    }
+    ready = 0;
+  }
+  bool vehicleActive(Time t) const {
+    return reason == Enabled && fresh(t, imu, 25000000) &&
+           fresh(t, velocity, 60000000) && speed <= 8. && !fresh(t, side, 100000000);
+  }
   bool tick(Time t, double yawRate) {
     bool gap = !fresh(t, imu, 25000000);
     imu = t;

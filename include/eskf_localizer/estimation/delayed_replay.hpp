@@ -230,11 +230,13 @@ public:
   }
 
   /// Enable only for a new replay epoch. Zero preserves the legacy model.
-  void configureRearConstraint(double stddev_mps)
+  void configureRearConstraint(double stddev_mps, bool vehicle = false)
   {
     if (!events_.empty()) throw std::logic_error("NHC requires empty replay epoch");
     if (stddev_mps != 0. && (!std::isfinite(stddev_mps) || stddev_mps < .02 || stddev_mps > 1.))
       throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
+    if (vehicle && stddev_mps == 0.) throw std::invalid_argument("Missing vehicle noise");
+    rear_vehicle_ = vehicle;
     rear_stddev_mps_ = stddev_mps;
   }
   LowSpeedGate rearStatus() const
@@ -318,6 +320,7 @@ private:
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;
   Eigen::Vector3d imu_offset_, optical_offset_;
+  bool rear_vehicle_ = false;
   double rear_stddev_mps_ = 0.;
   StationaryConfig stationary_config_{};
   RadarHandoffConfig handoff_config_{};
