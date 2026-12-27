@@ -1915,3 +1915,17 @@ TEST(StateEstimator, FirstFusedLongitudinalOwnerKeepsExactHeader)
     EXPECT_EQ(e.fusion().velocity_from_wheel, wheel_first);
   }
 }
+
+TEST(RearConstraint, IndependentGateDoesNotRequireScan)
+{
+  LowSpeedGate legacy, independent;
+  for (int64_t t = 1000000000; t <= 1300000000; t += 10000000) {
+    legacy.longitudinal(t, 0.);
+    independent.longitudinal(t, 0.);
+    EXPECT_FALSE(legacy.tick(t, 0.));
+    EXPECT_EQ(independent.tick(t, 0., true), t == 1260000000);
+  }
+  independent.lateral(1310000000, .6);
+  EXPECT_FALSE(independent.tick(1310000000, 0., true));
+  EXPECT_EQ(independent.ready, 0);
+}

@@ -62,17 +62,18 @@ struct LowSpeedGate {
     return reason == Enabled && fresh(t, imu, 25000000) &&
            fresh(t, velocity, 60000000) && speed <= 8. && !fresh(t, side, 100000000);
   }
-  bool tick(Time t, double yawRate) {
+  bool tick(Time t, double yawRate, bool independent = false) {
     bool gap = !fresh(t, imu, 25000000);
     imu = t;
     bool on = ready && t - ready >= 250000000;
-    if (gap || !fresh(t, lidar, 150000000) || !fresh(t, velocity, 60000000) || !fresh(t, span, 500000000))
+    if (gap || !fresh(t, velocity, 60000000) ||
+        (!independent && (!fresh(t, lidar, 150000000) || !fresh(t, span, 500000000))))
       reason = Stale;
-    else if (speed > (on ? 8. : 7.) || translation > (on ? 8.5 : 7.5))
+    else if (speed > (on ? 8. : 7.) || (!independent && translation > (on ? 8.5 : 7.5)))
       reason = MovingFast;
     else if (std::abs(yawRate) > (on ? .14 : .09))
       reason = Turn;
-    else if (std::abs(speed - translation) > 1.5 || (fresh(t, side, 100000000) && std::abs(slip) > .35))
+    else if ((!independent && std::abs(speed - translation) > 1.5) || (fresh(t, side, 100000000) && std::abs(slip) > .35))
       reason = Conflict;
     else {
       if (!ready)

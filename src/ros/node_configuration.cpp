@@ -61,6 +61,7 @@ void EskfNode::declareParameters()
   declare_startup("radar.max_condition", 100.);
   declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
+  declare_startup("nhc.independent_gate", false);
   declare_startup("nhc.vehicle_process", false);
   declare_startup("nhc.kinematic_process", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
@@ -382,7 +383,8 @@ void EskfNode::configureCore()
   if (vehicle || get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
-    estimator_->configureRearConstraint(sigma, vehicle, kinematic);
+    estimator_->configureRearConstraint(sigma, vehicle, kinematic,
+                                         get_parameter("nhc.independent_gate").as_bool());
     RCLCPP_INFO(get_logger(), "Rear axle %s enabled, sigma %.4f m/s",
                 vehicle ? "process" : "NHC", sigma);
   }

@@ -290,7 +290,7 @@ bool DelayedReplay::step(Snapshot& s,
     if (rear_vehicle_) {
       s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
     } else if (rear_stddev_mps_ > 0. && !zupt_active &&
-        s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z())) {
+        s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z(), independent_nhc_)) {
       const auto observation =
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
       if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
