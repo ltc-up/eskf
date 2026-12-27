@@ -137,14 +137,19 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
         auto& st = msg.status.emplace_back();
         st.name = "local_motion_research";
         const double residual = local_.residual(gb);
-        st.level = residual <= .30 ? st.OK : st.ERROR;
-        st.message = residual <= .30 ? "RELATIVE_ONLY" : "GLOBAL_DISAGREEMENT";
+        const double local_gap = (gb - local_.p).head<2>().norm();
+        const bool consistent = residual <= .30 && local_gap <= .30;
+        st.level = consistent ? st.OK : st.ERROR;
+        st.message = consistent ? "RELATIVE_ONLY" : "GLOBAL_DISAGREEMENT";
         auto& kv = st.values.emplace_back();
         kv.key = "global_disagreement_m";
         kv.value = std::to_string(residual);
         auto& cov = st.values.emplace_back();
         cov.key = "covariance_available";
         cov.value = "false";
+        auto& gap = st.values.emplace_back();
+        gap.key = "initial_frame_local_gap_m";
+        gap.value = std::to_string(local_gap);
         local_status_->publish(msg);
       }
     }
