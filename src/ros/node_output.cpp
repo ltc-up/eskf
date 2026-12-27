@@ -130,6 +130,22 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
       control.x.p = cp + control.x.R * imu_in_base_;
       control.x.v = Z * local.x.v;
       output_->publishLocal(local, control, u);
+      if (local_status_) {
+        diagnostic_msgs::msg::DiagnosticArray msg;
+        msg.header.stamp = rclcpp::Time(slot);
+        auto& st = msg.status.emplace_back();
+        st.name = "local_motion_research";
+        const double residual = local_.residual(gb);
+        st.level = residual <= .30 ? st.OK : st.ERROR;
+        st.message = residual <= .30 ? "RELATIVE_ONLY" : "GLOBAL_DISAGREEMENT";
+        auto& kv = st.values.emplace_back();
+        kv.key = "global_disagreement_m";
+        kv.value = std::to_string(residual);
+        auto& cov = st.values.emplace_back();
+        cov.key = "covariance_available";
+        cov.value = "false";
+        local_status_->publish(msg);
+      }
     }
   }
   const auto status = update(formal, d_begin_);
@@ -155,6 +171,8 @@ void EskfNode::checkDDelivery(int64_t t)
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
+  if (get_parameter("shadow.local_enabled").as_bool())
+    local_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/Local_health", 20);
   if (get_parameter("shadow.d_enabled").as_bool()) {
     d_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/D_health", 20);
     d_watchdog_ = create_wall_timer(std::chrono::milliseconds(10), [this] {

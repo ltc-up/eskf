@@ -169,6 +169,7 @@ private:
   void publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal);
   bool handover_history_ = false;
   LocalMotion local_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr local_status_;
   RearTracker d_;
   bool d_begin_ = true;
   int64_t d_input_ns_ = 0;
