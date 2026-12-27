@@ -53,6 +53,7 @@ public:
    *  Deliberately independent of the formal publication gate. */
   void publishSeed(const Estimate& e, const ImuSample& imu);
   void publishD(const Estimate& state, const ImuSample& held);
+  void publishLocal(const Estimate& local, const Estimate& control, const ImuSample& held);
   /// Read-only, trigger-gated research visualization.
   void publishC20Shadow(const Estimate& b, const ImuSample& b_imu,
                        const Estimate& c, const ImuSample& c_imu);
@@ -68,6 +69,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr filtered_twist_cov_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr local_, control_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr shadow_b_, shadow_c20_, shadow_d_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_smooth_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr smoother_diag_;
@@ -85,7 +87,7 @@ private:
   void publishOdometry(const Estimate& e,
                        const ImuSample& imu,
                        const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {},
-                       bool covariance_available = true);
+                       bool covariance_available = true, const char* frame = "map");
   void publishSmootherDiagnostic(const CorrectionSmootherOutput& output,
                                  const Estimate& e,
                                  const ImuSample& imu,

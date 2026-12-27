@@ -1748,3 +1748,28 @@ TEST(RearProcess, FastStepIsIdenticalAndLateInsertionIsDeterministic)
     }
   }
 }
+
+#include "eskf_localizer/estimation/local_motion.hpp"
+TEST(LocalMotion, GlobalJumpDoesNotMoveLocal)
+{
+  eskf_localizer::LocalMotion m;
+  Eigen::Vector3d p=Eigen::Vector3d::Zero(), v=Eigen::Vector3d::Zero();
+  Eigen::Matrix3d r=Eigen::Matrix3d::Identity();
+  ASSERT_TRUE(m.step(1000000000,p,r,v,v));
+  p.y()=1.;
+  ASSERT_TRUE(m.step(1010000000,p,r,v,v));
+  EXPECT_NEAR(m.p.norm(),0.,1e-12);
+  EXPECT_NEAR(m.translation.norm(),.003,1e-10);
+  EXPECT_GT(m.residual(p),.99);
+  EXPECT_FALSE(m.step(1100000000,p,r,v,v));
+}
+TEST(LocalMotion, ReverseAndYawWrap)
+{
+  eskf_localizer::LocalMotion m;
+  Eigen::Vector3d p=Eigen::Vector3d::Zero(), v(-2.,0.,0.), w(0.,0.,.1);
+  auto r=eskf_localizer::so3Exp(Eigen::Vector3d(0.,0.,3.14));
+  ASSERT_TRUE(m.step(1000000000,p,r,v,w));
+  ASSERT_TRUE(m.step(1010000000,p,r,v,w));
+  EXPECT_NEAR(m.p.x(),.02,1e-5);
+  EXPECT_LT(std::abs(m.yaw_offset),.002);
+}

@@ -113,6 +113,25 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
     }
   }
   shadow.x.stamp_ns = slot;
+  if (get_parameter("shadow.local_enabled").as_bool()) {
+    const auto& x = shadow.x;
+    const Eigen::Vector3d w = u.omega - x.bg;
+    const Eigen::Vector3d vb = x.R.transpose() * x.v - w.cross(imu_in_base_);
+    const Eigen::Vector3d gb = formal.x.p - formal.x.R * imu_in_base_;
+    if (local_.step(slot, gb, formal.x.R, vb, w)) {
+      Estimate local = shadow, control = shadow;
+      local.x.R = local_.R;
+      local.x.p = local_.p + local.x.R * imu_in_base_;
+      local.x.v = local.x.R * (vb + w.cross(imu_in_base_));
+      const auto Z = so3Exp(Eigen::Vector3d(0., 0., local_.yaw_offset));
+      control.x.R = Z * local.x.R;
+      Eigen::Vector3d cp = local_.p;
+      cp.head<2>() = LocalMotion::rot(local_.yaw_offset) * local_.p.head<2>() + local_.translation;
+      control.x.p = cp + control.x.R * imu_in_base_;
+      control.x.v = Z * local.x.v;
+      output_->publishLocal(local, control, u);
+    }
+  }
   const auto status = update(formal, d_begin_);
   d_begin_ = false;
   d_input_ns_ = now().nanoseconds();

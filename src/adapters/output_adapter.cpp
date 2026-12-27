@@ -47,6 +47,10 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
   if (n.has_parameter("shadow.d_enabled") && n.get_parameter("shadow.d_enabled").as_bool()) {
     shadow_d_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/D", 10);
   }
+  if (n.get_parameter("shadow.local_enabled").as_bool()) {
+    local_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Local", 10);
+    control_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/Control", 10);
+  }
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
       n.get_parameter("topics.pose_prediction").as_string(), rclcpp::QoS(200).best_effort());
   twist_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -185,6 +189,13 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
   publishOdometry(e, imu, seed_);
 }
 
+void OutputAdapter::publishLocal(const Estimate& local, const Estimate& control, const ImuSample& held)
+{
+  if (!publishing_enabled_.load() || !local_ || !control_) return;
+  publishOdometry(local, held, local_, false, "odom");
+  publishOdometry(control, held, control_, false, "map");
+}
+
 void OutputAdapter::publishD(const Estimate& state, const ImuSample& held)
 {
   // Tracking a posterior does not provide a calibrated output covariance.
@@ -203,11 +214,11 @@ void OutputAdapter::publishC20Shadow(const Estimate& b, const ImuSample& b_imu,
 void OutputAdapter::publishOdometry(
     const Estimate& e,
     const ImuSample& imu,
-    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target, bool covariance_available)
+    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target, bool covariance_available, const char* frame)
 {
   nav_msgs::msg::Odometry m;
   m.header.stamp = toStamp(e.x.stamp_ns);
-  m.header.frame_id = "map";
+  m.header.frame_id = frame;
   m.child_frame_id = "base_link";
 
   // Shift the nominal position and velocity from the IMU origin to base_link.

@@ -1,5 +1,6 @@
 #pragma once
 #include "eskf_localizer/estimation/rear_tracker.hpp"
+#include "eskf_localizer/estimation/local_motion.hpp"
 
 #include <atomic>
 #include <array>
@@ -167,6 +168,7 @@ private:
   // Independent FA20 shadow output. No filter/Seed feedback.
   void publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal);
   bool handover_history_ = false;
+  LocalMotion local_;
   RearTracker d_;
   bool d_begin_ = true;
   int64_t d_input_ns_ = 0;

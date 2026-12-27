@@ -184,6 +184,7 @@ void EskfNode::declareParameters()
   declare_startup("output.formal_100hz", true);
   declare_startup("shadow.c20_enabled", false);
   declare_startup("shadow.d_enabled", false);
+  declare_startup("shadow.local_enabled", false);
   declare_startup("output.handover_history", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
@@ -276,6 +277,8 @@ void EskfNode::configureCore()
   output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_);
   handover_history_ = get_parameter("output.handover_history").as_bool();
   const bool d_enabled = get_parameter("shadow.d_enabled").as_bool();
+  if (get_parameter("shadow.local_enabled").as_bool() && !d_enabled)
+    throw std::invalid_argument("Local research output requires shadow.d_enabled");
   if ((d_enabled || handover_history_) && !get_parameter("output.formal_100hz").as_bool()) {
     throw std::invalid_argument("Research outputs require output.formal_100hz");
   }
