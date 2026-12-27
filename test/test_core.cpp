@@ -1773,3 +1773,22 @@ TEST(LocalMotion, ReverseAndYawWrap)
   EXPECT_NEAR(m.p.x(),.02,1e-5);
   EXPECT_LT(std::abs(m.yaw_offset),.002);
 }
+TEST(KinematicProcess, ReverseSlopeAndCovariance)
+{
+  using namespace eskf_localizer;
+  Estimate e;
+  e.x.stamp_ns=1000000000;
+  e.x.R=so3Exp(Eigen::Vector3d(.1,-.2,2.));
+  e.x.v=e.x.R*Eigen::Vector3d(-2.,0.,0.);
+  ImuSample u;
+  u.omega.setZero();
+  u.force=-e.x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
+  auto prior=e;
+  PropagationMatrices m;
+  ASSERT_TRUE(propagateKinematic(e,u,.01,ImuNoise{},Eigen::Vector3d(1.,0.,.2),.175,nullptr,&m));
+  EXPECT_LT((e.x.p-prior.x.p-prior.x.v*.01).norm(),1e-10);
+  EXPECT_LT((e.x.v-prior.x.v).norm(),1e-10);
+  EXPECT_EQ(e.P.llt().info(),Eigen::Success);
+  EXPECT_TRUE(m.F.allFinite());
+  EXPECT_TRUE(m.G.allFinite());
+}

@@ -62,6 +62,7 @@ void EskfNode::declareParameters()
   declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.vehicle_process", false);
+  declare_startup("nhc.kinematic_process", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
   declare_startup("stationary.enabled", false);
   declare_startup("stationary.strict_radar_stop", false);
@@ -298,6 +299,8 @@ void EskfNode::configureCore()
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
   const bool vehicle = get_parameter("nhc.vehicle_process").as_bool();
+  const bool kinematic = get_parameter("nhc.kinematic_process").as_bool();
+  if (kinematic && !vehicle) throw std::invalid_argument("Kinematic process requires vehicle_process");
   if (vehicle && (get_parameter("nhc.enabled").as_bool() ||
                   get_parameter("stationary.enabled").as_bool())) {
     throw std::invalid_argument("vehicle process excludes NHC and stationary policies");
@@ -379,7 +382,7 @@ void EskfNode::configureCore()
   if (vehicle || get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
-    estimator_->configureRearConstraint(sigma, vehicle);
+    estimator_->configureRearConstraint(sigma, vehicle, kinematic);
     RCLCPP_INFO(get_logger(), "Rear axle %s enabled, sigma %.4f m/s",
                 vehicle ? "process" : "NHC", sigma);
   }

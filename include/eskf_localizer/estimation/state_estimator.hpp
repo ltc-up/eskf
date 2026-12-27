@@ -37,8 +37,8 @@ public:
     replay_.configureLidar(c);
   }
 
-  void configureRearConstraint(double stddev_mps, bool vehicle = false) {
-    replay_.configureRearConstraint(stddev_mps, vehicle);
+  void configureRearConstraint(double stddev_mps, bool vehicle = false, bool kinematic = false) {
+    replay_.configureRearConstraint(stddev_mps, vehicle, kinematic);
   }
   LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
   void configureStationary(const StationaryConfig& config)

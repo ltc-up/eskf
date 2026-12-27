@@ -27,7 +27,7 @@ bool advanceWithHeld(Estimate& estimate,
                      int64_t target_ns,
                      const ImuNoise& noise,
                      std::string& reason, const LowSpeedGate& gate,
-                     double sigma, const Eigen::Vector3d& lever)
+                     double sigma, const Eigen::Vector3d& lever, bool kinematic = false)
 {
   if (target_ns < estimate.x.stamp_ns) {
     reason = "LATE";
@@ -49,7 +49,7 @@ bool advanceWithHeld(Estimate& estimate,
     const bool active = sigma > 0. && gate.vehicleActive(estimate.x.stamp_ns) &&
                         std::abs(held.omega.z() - estimate.x.bg.z()) <= .14 &&
                         estimate.x.v.norm() <= 8.;
-    if (!(active ? propagateRear(estimate, held, step_dt, noise, lever, sigma, &reason)
+    if (!(active ? (kinematic ? propagateKinematic(estimate, held, step_dt, noise, lever, sigma, &reason) : propagateRear(estimate, held, step_dt, noise, lever, sigma, &reason))
                  : propagate(estimate, held, step_dt, noise, &reason))) {
       return false;
     }
@@ -182,7 +182,7 @@ bool DelayedReplay::step(Snapshot& s,
       return false;
     }
   } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason, s.rear,
-                              rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_)) {
+                              rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_)) {
     return false;
   }
   if (handoff_config_.mode != RadarHandoffMode::Off) {
@@ -1273,7 +1273,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         return stationaryPropagate(out, t, noise_, stationary_config_, &why);
       }
       return advanceWithHeld(out, snapshots_[last].held, t, noise_, why,
-                             snapshots_[last].rear, rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_);
+                             snapshots_[last].rear, rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
@@ -1284,7 +1284,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
           return false;
         }
       } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why, prev.rear,
-                                  rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_)) {
+                                  rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_)) {
         return false;
       }
       out = prev.estimate;
