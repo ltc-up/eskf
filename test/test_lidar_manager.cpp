@@ -1287,7 +1287,19 @@ TEST(LidarManager, FiveAxisLeverJacobianWrapGatesAndReplay)
     EXPECT_DOUBLE_EQ(u.nis_limit, 20.515006);
     EXPECT_FALSE(u.full_physical_gate_pass);
     EXPECT_TRUE(u.measurement_covariance.isApprox(L * o.R * L.transpose(), 1e-10));
-    if (roll) EXPECT_GT(std::abs(u.measurement_covariance(3, 4)), 1e-6);
+    if (roll) {
+      EXPECT_GT(std::abs(u.measurement_covariance(3, 4)), 1e-6);
+    }
+    auto gap = held;
+    gap.stamp_ns += 120000000;
+    const auto snapshot = a.current();
+    const auto failed = a.ingest({gap.stamp_ns, 4, gap});
+    EXPECT_FALSE(failed.accepted);
+    EXPECT_EQ(failed.reason, "DEFERRED_IMU_GAP");
+    EXPECT_EQ(a.current().x.stamp_ns, snapshot.x.stamp_ns);
+    EXPECT_TRUE(a.current().P.isApprox(snapshot.P, 0.));
+    EXPECT_TRUE(a.current().x.R.isApprox(snapshot.x.R, 0.));
+    EXPECT_FALSE(a.finalDecision(4));
     ASSERT_TRUE(b.ingest({z.stamp_ns, 1, z}).update.accepted);
     ASSERT_TRUE(b.ingest({late.stamp_ns, 2, late}).update.accepted);
     EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
