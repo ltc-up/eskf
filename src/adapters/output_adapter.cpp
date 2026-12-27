@@ -44,6 +44,9 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
     shadow_b_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/B", 10);
     shadow_c20_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/C20", 10);
   }
+  if (n.has_parameter("shadow.d_enabled") && n.get_parameter("shadow.d_enabled").as_bool()) {
+    shadow_d_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/D", 10);
+  }
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(
       n.get_parameter("topics.pose_prediction").as_string(), rclcpp::QoS(200).best_effort());
   twist_ = n.create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -180,6 +183,12 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
     return;
   }
   publishOdometry(e, imu, seed_);
+}
+
+void OutputAdapter::publishD(const Estimate& state, const ImuSample& held)
+{
+  // Tracking a posterior does not provide a calibrated output covariance.
+  if (publishing_enabled_.load() && shadow_d_) publishOdometry(state, held, shadow_d_, false);
 }
 
 void OutputAdapter::publishC20Shadow(const Estimate& b, const ImuSample& b_imu,

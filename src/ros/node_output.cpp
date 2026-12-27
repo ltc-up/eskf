@@ -9,7 +9,7 @@ namespace eskf_localizer {
 /** FA20 independent first-order 20ms feedback, zero-slot-delay B/C20 pair.
  *  Advance only from selected IMU and its aligned posterior; do not modify posterior.
  */
-void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched)
+void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal)
 {
   constexpr int64_t period_ns = 10000000LL;
   const bool gap = shadow_last_imu_ns_ > 0 &&
@@ -18,8 +18,10 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched)
   const bool pose_reset = pose_epoch > 0 && pose_epoch != shadow_pose_epoch_ns_;
   shadow_last_imu_ns_ = imu.stamp_ns;
   shadow_pose_epoch_ns_ = pose_epoch;
+  if (pose_reset) d_begin_ = true;
   Estimate posterior;
   if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
+    if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
     c20_shadow_->reset(Estimate{}, ImuSample{});
     shadow_next_ns_ = 0;
     return;
@@ -28,15 +30,19 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched)
     c20_shadow_->reset(posterior, imu);
     shadow_next_ns_ = 0;
   } else if (!c20_shadow_->advance(imu, posterior)) {
+    if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
     c20_shadow_->reset(Estimate{}, ImuSample{});
     shadow_next_ns_ = 0;
     return;
   }
   if (!active_ || trackingState(imu.stamp_ns) == TrackingState::LOST) {
+    if (d_status_ && d_.status != RearTracker::Inactive)
+      reportD(imu.stamp_ns, RearTracker::Inactive);
     c20_shadow_->reset(posterior, imu);
     shadow_next_ns_ = 0;
     return;
   }
+  if (d_status_ && formal) trackD(imu, *formal, posterior, source_switched);
   if (!c20_shadow_->ready()) return;
   if (!shadow_next_ns_) shadow_next_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
   shadow_next_ns_ = c20_shadow_->reachableSlot(shadow_next_ns_, period_ns, false);
@@ -51,9 +57,83 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched)
 }
 
 
+void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual)
+{
+  d_.status = status;
+  if (status == RearTracker::Inactive) d_begin_ = true;
+  diagnostic_msgs::msg::DiagnosticArray msg;
+  msg.header.stamp = rclcpp::Time(stamp);
+  auto& s = msg.status.emplace_back();
+  s.name = "rear_tracker";
+  s.hardware_id = "research";
+  static constexpr const char* names[] = {"VALID", "BAD_INPUT", "GAP", "EXCESS", "INACTIVE"};
+  s.message = names[status];
+  s.level = status == RearTracker::Valid ? s.OK : s.ERROR;
+  auto field = [&](const char* name, double value) {
+    auto& kv = s.values.emplace_back();
+    kv.key = name;
+    kv.value = std::to_string(value);
+  };
+  field("valid", status == RearTracker::Valid);
+  field("status", status);
+  field("residual_m", residual);
+  field("correction_x_m", d_.correction.x());
+  field("correction_y_m", d_.correction.y());
+  field("covariance_available", 0);
+  d_status_->publish(msg);
+}
+
+void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
+                      const Estimate& aligned, bool switched)
+{
+  const auto t = imu.stamp_ns;
+  const auto slot = formal.x.stamp_ns;
+  Estimate shadow;
+  ImuSample u;
+  if (slot < t || slot - t > 50000000LL || !c20_shadow_->at(t, shadow, u)) {
+    reportD(slot, RearTracker::BadInput);
+    return;
+  }
+  const auto rear = [&](const Estimate& e) -> Eigen::Vector2d {
+    return (e.x.p - e.x.R * imu_in_base_).head<2>();
+  };
+  auto update = [&](const Estimate& e, bool begin) {
+    const auto& x = shadow.x;
+    const Eigen::Vector3d v = x.v - x.R * ((u.omega - x.bg).cross(imu_in_base_));
+    return d_.update(e.x.stamp_ns, begin, true, rear(e), v.head<2>(),
+                     std::atan2(x.R(1, 0), x.R(0, 0)));
+  };
+  if (!d_begin_ && switched && slot - d_.last > 50000000LL && t > d_.last && t < slot)
+    update(aligned, false);
+  const int count = static_cast<int>(std::ceil((slot - t) * 1e-9 / .025));
+  for (int i = 0; i < count; ++i) {
+    if (!propagate(shadow, u, (slot - t) * 1e-9 / count, ImuNoise{})) {
+      reportD(slot, RearTracker::BadInput);
+      return;
+    }
+  }
+  shadow.x.stamp_ns = slot;
+  const auto status = update(formal, d_begin_);
+  d_begin_ = false;
+  d_input_ns_ = now().nanoseconds();
+  reportD(slot, status, (rear(formal) - d_.p).norm());
+  if (status != RearTracker::Valid) return;
+  shadow.x.p.head<2>() = d_.p + (shadow.x.R * imu_in_base_).head<2>();
+  output_->publishD(shadow, u);
+}
+
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
+  if (get_parameter("shadow.d_enabled").as_bool()) {
+    d_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/D_health", 20);
+    d_watchdog_ = create_wall_timer(std::chrono::milliseconds(10), [this] {
+      std::lock_guard<std::mutex> lock(mutex_);
+      const auto t = now().nanoseconds();
+      if (d_.status == RearTracker::Valid && (t < d_input_ns_ || t - d_input_ns_ > 50000000LL))
+        reportD(t, RearTracker::Gap);
+    });
+  }
   state_pub_ = create_publisher<std_msgs::msg::String>("/eskf_state", 10);
   diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("diagnostics", 10);
   diagnostics_ = std::make_unique<Diagnostics>(get_logger(), state_pub_, diag_pub_);

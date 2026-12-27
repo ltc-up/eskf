@@ -181,6 +181,8 @@ void EskfNode::declareParameters()
   declare_startup("smoothing.diagnostics", true);
   declare_startup("output.formal_100hz", true);
   declare_startup("shadow.c20_enabled", false);
+  declare_startup("shadow.d_enabled", false);
+  declare_startup("output.handover_history", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
                     std::string("localization/twist_estimator/twist_from_ins"));
@@ -270,7 +272,12 @@ void EskfNode::configureCore()
   imu_config.vectornav_fir = get_parameter("imu.vectornav_fir").as_double_array();
 
   output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_);
-  if (get_parameter("shadow.c20_enabled").as_bool()) {
+  handover_history_ = get_parameter("output.handover_history").as_bool();
+  const bool d_enabled = get_parameter("shadow.d_enabled").as_bool();
+  if ((d_enabled || handover_history_) && !get_parameter("output.formal_100hz").as_bool()) {
+    throw std::invalid_argument("Research outputs require output.formal_100hz");
+  }
+  if (get_parameter("shadow.c20_enabled").as_bool() || d_enabled) {
     c20_shadow_ = std::make_unique<OutputPredictor>(ImuNoise{}, 0.02);
   }
   estimator_ = std::make_unique<StateEstimator>(imu_config,

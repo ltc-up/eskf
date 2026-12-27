@@ -261,6 +261,7 @@ void EskfNode::createServices()
           activation_requested_ = false;
           activation_wait_reason_.clear();
           active_ = false;
+          if (d_status_) reportD(now().nanoseconds(), RearTracker::Inactive);
           output_->setPublishingEnabled(false);
           res->success = true;
           res->message = "publication disabled; filtering continues";
@@ -736,12 +737,21 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         output_->publishSeed(current, snapshot.held);
         last_seed_output_ns_ = current.x.stamp_ns;
       }
-      if (formal_100hz_ && (last_formal_output_ns_ == 0 ||
-                            current.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
-        output_->publishEstimate(current, snapshot.held);
-        last_formal_output_ns_ = current.x.stamp_ns;
+      const Estimate* formal = nullptr;
+      Estimate aligned;
+      ImuSample held;
+      const bool historical = useHandoverSnapshot(
+          handover_history_, selection.switched, selected.stamp_ns, current.x.stamp_ns);
+      const bool available = !historical || estimator_->outputAt(selected.stamp_ns, aligned, &held);
+      const auto& slot = historical ? aligned : current;
+      if (formal_100hz_ && available && (last_formal_output_ns_ == 0 ||
+          slot.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
+        output_->publishEstimate(slot, historical ? held : snapshot.held);
+        last_formal_output_ns_ = slot.x.stamp_ns;
+        formal = &slot;
       }
-      if (c20_shadow_) publishC20Shadow(step.selected, selection.switched);
+      if (c20_shadow_) publishC20Shadow(step.selected, selection.switched, formal);
+      if (!available && d_status_) reportD(selected.stamp_ns, RearTracker::BadInput);
     }
   }
   if (activation_requested_) {
