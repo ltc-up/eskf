@@ -57,9 +57,9 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
 }
 
 
-void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual)
+void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual, bool stale)
 {
-  d_.status = status;
+  if (!stale) d_.status = status;
   if (status == RearTracker::Inactive) d_begin_ = true;
   diagnostic_msgs::msg::DiagnosticArray msg;
   msg.header.stamp = rclcpp::Time(stamp);
@@ -67,7 +67,7 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
   s.name = "rear_tracker";
   s.hardware_id = "research";
   static constexpr const char* names[] = {"VALID", "BAD_INPUT", "GAP", "EXCESS", "INACTIVE"};
-  s.message = names[status];
+  s.message = stale ? "DELIVERY_TIMEOUT" : names[status];
   s.level = status == RearTracker::Valid ? s.OK : s.ERROR;
   auto field = [&](const char* name, double value) {
     auto& kv = s.values.emplace_back();
@@ -75,7 +75,7 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
     kv.value = std::to_string(value);
   };
   field("valid", status == RearTracker::Valid);
-  field("status", status);
+  field("status", stale ? 5 : static_cast<int>(status));
   field("residual_m", residual);
   field("correction_x_m", d_.correction.x());
   field("correction_y_m", d_.correction.y());
@@ -122,6 +122,17 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
   output_->publishD(shadow, u);
 }
 
+// A missed delivery deadline invalidates consumption immediately. It is not
+// itself a gap in physical IMU time. Only a checked update can restore OK.
+// Physical gaps and excess residuals remain latched by RearTracker.
+void EskfNode::checkDDelivery(int64_t t)
+{
+  if (!d_status_ || d_.status != RearTracker::Valid) return;
+  if (t < d_input_ns_) reportD(t, RearTracker::Gap);
+  else if (t - d_input_ns_ > 50000000LL)
+    reportD(t, RearTracker::Gap, -1., true);
+}
+
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
@@ -129,9 +140,7 @@ void EskfNode::createPublishers()
     d_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/D_health", 20);
     d_watchdog_ = create_wall_timer(std::chrono::milliseconds(10), [this] {
       std::lock_guard<std::mutex> lock(mutex_);
-      const auto t = now().nanoseconds();
-      if (d_.status == RearTracker::Valid && (t < d_input_ns_ || t - d_input_ns_ > 50000000LL))
-        reportD(t, RearTracker::Gap);
+      checkDDelivery(now().nanoseconds());
     });
   }
   state_pub_ = create_publisher<std_msgs::msg::String>("/eskf_state", 10);

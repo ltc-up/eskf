@@ -172,7 +172,8 @@ private:
   int64_t d_input_ns_ = 0;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr d_status_;
   rclcpp::TimerBase::SharedPtr d_watchdog_;
-  void reportD(int64_t stamp, RearTracker::Status status, double residual = -1.);
+  void checkDDelivery(int64_t now_ns);
+  void reportD(int64_t stamp, RearTracker::Status status, double residual = -1., bool stale = false);
   void trackD(const ImuSample& imu, const Estimate& formal, const Estimate& aligned, bool switched);
   std::unique_ptr<OutputPredictor> c20_shadow_;
   int64_t shadow_next_ns_ = 0, shadow_last_imu_ns_ = 0, shadow_pose_epoch_ns_ = 0;
