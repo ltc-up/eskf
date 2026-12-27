@@ -298,6 +298,7 @@ bool DelayedReplay::step(Snapshot& s,
     return true;
   }
   LinearizedObservation o;
+  uint8_t velocity_axes = 0;
   const auto& lidar_config = lidar_manager_.config();
   const bool lidar_reduced_pose =
       lidar_config.mode == LidarObservationManager::Mode::LegacyFixed &&
@@ -474,6 +475,11 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
     OpticalVelocityMeasurement masked = *p;
+    if (s.velocity_x_owner_ns == e.stamp_ns) masked.use_x = false;
+    if (!masked.use_x && !masked.use_y) {
+      reason = "VELOCITY_X_ALREADY_FUSED";
+      return true;
+    }
     if (handoff_config_.mode != RadarHandoffMode::Off && masked.use_y &&
         !s.stationary.zuptActive() && s.ownership.radarOwnsVy(e.stamp_ns)) {
       masked.use_y = false;
@@ -482,6 +488,7 @@ bool DelayedReplay::step(Snapshot& s,
         return true;
       }
     }
+    velocity_axes = (masked.use_x ? 1 : 0) | (masked.use_y ? 2 : 0);
     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
     // This physical residual bound precedes the statistical NIS test.
     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
@@ -514,6 +521,11 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "WHEEL_INVALID";
       return true;
     }
+    if (s.velocity_x_owner_ns == e.stamp_ns) {
+      reason = "VELOCITY_X_ALREADY_FUSED";
+      return true;
+    }
+    velocity_axes = 1;
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
     if (stationary_config_.enabled) {
@@ -935,11 +947,13 @@ bool DelayedReplay::step(Snapshot& s,
   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
   if (r.accepted) {
+    r.fused_velocity_axes = velocity_axes;
+    if (velocity_axes & 1) s.velocity_x_owner_ns = e.stamp_ns;
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
     if (k) {
       s.ownership.wheel_radar_only_until_ns = 0;
     }
-    if (k && k->use_x) {
+    if (k && (velocity_axes & 1)) {
       s.radar_last_kistler_x_ns = e.stamp_ns;
     }
     if (const auto* radar = std::get_if<RadarLateralMeasurement>(&e.data)) {
@@ -954,7 +968,7 @@ bool DelayedReplay::step(Snapshot& s,
         s.ownership.wheel_radar_only_until_ns = e.stamp_ns + 100000000LL;
       }
     }
-    if (k && k->use_y) {
+    if (k && (velocity_axes & 2)) {
       s.radar_last_kistler_y_ns = e.stamp_ns;
       if (handoff_config_.mode != RadarHandoffMode::Off &&
           !s.ownership.radarOwnsVy(e.stamp_ns)) {
@@ -987,8 +1001,8 @@ bool DelayedReplay::step(Snapshot& s,
     } else if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
       s.rear.longitudinal(e.stamp_ns, z->speed_m_s);
     } else if (auto z = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
-      if (z->use_x) s.rear.longitudinal(e.stamp_ns, z->xy.x());
-      if (z->use_y) {
+      if (velocity_axes & 1) s.rear.longitudinal(e.stamp_ns, z->xy.x());
+      if (velocity_axes & 2) {
         const auto rate = (s.held.omega - s.estimate.x.bg).eval();
         s.rear.lateral(e.stamp_ns, z->xy.y() - rate.cross(optical_offset_).y());
       }
@@ -1133,6 +1147,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
                             u.accepted,
                             u.nis,
                             Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN())};
+    decision.fused_velocity_axes = u.fused_velocity_axes;
     if (u.measurement_covariance.rows() == 6 && u.measurement_covariance.cols() == 6) {
       decision.covariance_diagonal << u.measurement_covariance(0, 0),
           u.measurement_covariance(1, 1), u.measurement_covariance(5, 5);
@@ -1195,7 +1210,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   for (const auto& old : displaced_decisions) {
     const auto updated = finalDecision(old.id);
     if (updated && (updated->reason != old.reason ||
-                    updated->measurement_accepted != old.measurement_accepted)) {
+                    updated->measurement_accepted != old.measurement_accepted ||
+                    updated->fused_velocity_axes != old.fused_velocity_axes)) {
       revised_decisions.push_back(*updated);
     }
   }

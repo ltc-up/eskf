@@ -741,6 +741,7 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   selected = manager.ingestWheel(wheel, false);
   ASSERT_EQ(selected.events.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
+  manager.confirmWheelX(wheel.stamp_ns);
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 100000000LL, true, true).events.empty());
 }
 
@@ -758,6 +759,7 @@ TEST(VelocityInputManager, SelectedWheelPreventsDelayedDuplicateOpticalVx)
     if (i % 5 == 1) {
       wheel.stamp_ns = optical.stamp_ns;
       ASSERT_EQ(manager.ingestWheel(wheel, false).events.size(), 1u);
+      manager.confirmWheelX(wheel.stamp_ns);
     }
     EXPECT_TRUE(manager.drain(optical.stamp_ns, true, true).events.empty());
   }
@@ -1820,9 +1822,11 @@ TEST(VelocityInputManager, OpticalSelectionAloneCannotRetirePendingWheel)
     EXPECT_FALSE(std::get<OpticalVelocityMeasurement>(selected.events.front()).use_y);
     if (accepted) manager.confirmOpticalX(z);
     auto drained = manager.drain(w.stamp_ns + manager.kWindowNs, true, true);
-    ASSERT_EQ(drained.events.size(), 1u);
-    // Without a wheel selection the earlier low-speed X fallback remains eligible.
+    ASSERT_EQ(drained.events.size(), accepted ? 1u : 2u);
+    // A pending wheel dispatch must leave the earlier X fallback available until
+    // the estimator knows whether that wheel actually fused.
     EXPECT_EQ(std::holds_alternative<WheelVelocityMeasurement>(drained.events.front()), !accepted);
+    EXPECT_TRUE(std::holds_alternative<OpticalVelocityMeasurement>(drained.events.back()));
     manager.reset();
     z.use_x = false;
     z.use_y = true;
@@ -1928,4 +1932,57 @@ TEST(RearConstraint, IndependentGateDoesNotRequireScan)
   independent.lateral(1310000000, .6);
   EXPECT_FALSE(independent.tick(1310000000, 0., true));
   EXPECT_EQ(independent.ready, 0);
+}
+
+
+TEST(VelocityInputManager, RejectedOrDeferredWheelDoesNotEraseOpticalFallback)
+{
+  for (bool committed : {false,true}) {
+    VelocityInputManager manager;
+    OpticalVelocityMeasurement k; k.stamp_ns=1000000000; k.xy.x()=.5; k.status_good=true;
+    WheelVelocityMeasurement w; w.stamp_ns=k.stamp_ns+10000000; w.valid=true;
+    ASSERT_EQ(manager.ingestOptical(k).events.size(),1u);
+    ASSERT_EQ(manager.ingestWheel(w,false).events.size(),1u);
+    if (committed) manager.confirmWheelX(w.stamp_ns);
+    auto d=manager.drain(k.stamp_ns+manager.kWindowNs,true,true);
+    ASSERT_EQ(d.events.size(),committed?0u:1u);
+    if (!committed) EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(d.events[0]).use_x);
+  }
+}
+
+TEST(VelocityInputManager, RevokedWheelReleasesStillPendingOpticalFallback)
+{
+  VelocityInputManager manager;
+  OpticalVelocityMeasurement k; k.stamp_ns=1000000000; k.xy.x()=.5;
+  WheelVelocityMeasurement w; w.stamp_ns=k.stamp_ns+10000000;
+  manager.ingestOptical(k);manager.ingestWheel(w,false);
+  manager.confirmWheelX(w.stamp_ns);
+  manager.reviseWheelX(w.stamp_ns,false);
+  const auto d=manager.drain(k.stamp_ns+manager.kWindowNs,true,true);
+  ASSERT_EQ(d.events.size(),1u);
+  EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(d.events[0]).use_x);
+}
+
+TEST(StateEstimator, SameHeaderPendingWheelOpticalRowsAreOwnedByFirstActualUpdate)
+{
+  for(bool wheel_first : {false,true}) for(bool reject_wheel : {false,true}) {
+    const auto zero=Eigen::Vector3d::Zero();
+    StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    initStationaryEstimator(e);
+    OpticalVelocityMeasurement k; WheelVelocityMeasurement w;
+    k.status_good=w.valid=true;
+    k.stamp_ns=w.stamp_ns=2005000000;
+    k.xy<<1.1,.1; w.speed_m_s=reject_wheel?80.:1.1;
+    // Force the two observations through the replay entry directly, as occurs
+    // when both are selected before IMU coverage and retried by the queue.
+    auto a=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(w):EventData(k)},wheel_first?"WHEEL":"KISTLER");
+    auto b=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(k):EventData(w)},wheel_first?"KISTLER":"WHEEL");
+    ASSERT_EQ(a.completed.size(),1u);ASSERT_EQ(b.completed.size(),1u);
+    const auto axesA=a.completed[0].result.update.fused_velocity_axes;
+    const auto axesB=b.completed[0].result.update.fused_velocity_axes;
+    EXPECT_EQ(axesA & axesB,0u);
+    EXPECT_EQ(axesA | axesB,3u);
+    EXPECT_EQ(e.fusion().velocity_from_wheel,wheel_first&&!reject_wheel);
+    EXPECT_TRUE(e.fusion().have_lateral);
+  }
 }

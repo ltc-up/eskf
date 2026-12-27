@@ -64,6 +64,8 @@ struct UpdateResult
   double full_reference_nis = std::numeric_limits<double>::quiet_NaN();
   bool full_physical_gate_pass = false;
   int observation_dimension = 0;
+  /// Actual fused Wheel/Kistler velocity rows (X=1, Y=2), zero for rejected/non-velocity events.
+  uint8_t fused_velocity_axes = 0;
   Eigen::MatrixXd base_measurement_covariance, input_measurement_covariance;
   Eigen::MatrixXd reliable_projection;
   Eigen::Vector3d body_position_correction = Eigen::Vector3d::Zero();

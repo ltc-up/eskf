@@ -367,6 +367,12 @@ void StateEstimator::dispatchVelocity(const VelocitySelection& selection, Veloci
         continue;
       }
       auto selected = *optical;
+      // A wheel and a low-speed X fallback may be returned by one drain.
+      // Its actual result is now known; do not interpret selection as fusion.
+      if (velocity_input_.isLowSpeedFallback(selected) &&
+          velocity_input_.wheelCovers(selected.stamp_ns)) {
+        continue;
+      }
       if (research_velocity_mode_ == 1) {
         selected.use_y = false;
       }
@@ -409,14 +415,9 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
     recordSeedCandidate(sample);
   }
   VelocityReports reports;
-  auto eligible = sample;
-  // A wheel that arrived first and fused at this exact Header already owns vx.
-  // Keep optical vy and leave rejected/deferred wheel observations out of this test.
-  if (fusion_.have_velocity && fusion_.velocity_from_wheel &&
-      fusion_.velocity_stamp_ns == sample.stamp_ns) {
-    eligible.use_x = false;
-  }
-  const auto selected = velocity_input_.ingestOptical(eligible);
+  // The replay snapshot owns exact-time row arbitration: keep the requested
+  // axes so a late replay can reevaluate a previously accepted wheel decision.
+  const auto selected = velocity_input_.ingestOptical(sample);
   updateStationaryEvidence();
   dispatchVelocity(selected, reports);
   reports.should_drain = true;
@@ -681,16 +682,20 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
     // the axes carried by this event, before replacing its previous decision.
     if (it->source == "KISTLER") {
       if (it->use_x) {
-        health_.revise("KISTLER_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+        health_.revise("KISTLER_VX", (it->fused_velocity_axes & 1) != 0,
+                       (rev.fused_velocity_axes & 1) != 0, rev.stamp_ns, rev.reason);
       }
       if (it->use_y) {
-        health_.revise("KISTLER_VY", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+        health_.revise("KISTLER_VY", (it->fused_velocity_axes & 2) != 0,
+                       (rev.fused_velocity_axes & 2) != 0, rev.stamp_ns, rev.reason);
       }
     } else if (it->source == "WHEEL") {
       health_.revise("WHEEL_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
+      velocity_input_.reviseWheelX(rev.stamp_ns,rev.measurement_accepted);
     }
     it->health_accepted = health_now;
     it->fused = rev.measurement_accepted;
+    it->fused_velocity_axes = rev.fused_velocity_axes;
     if (it->source == "LIDAR") {
       it->lidar_nis = rev.nis;
       it->lidar_covariance = rev.covariance_diagonal;
@@ -702,10 +707,10 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
       if (it->use_y && it->stamp_ns == fusion_.lateral_stamp_ns) {
         lateral_touched = true;
       }
-      if (rev.measurement_accepted && it->use_x && it->stamp_ns > fusion_.velocity_stamp_ns) {
+      if ((rev.fused_velocity_axes & 1) && it->stamp_ns >= fusion_.velocity_stamp_ns) {
         velocity_touched = true;
       }
-      if (rev.measurement_accepted && it->use_y && it->stamp_ns > fusion_.lateral_stamp_ns) {
+      if ((rev.fused_velocity_axes & 2) && it->stamp_ns >= fusion_.lateral_stamp_ns) {
         lateral_touched = true;
       }
     } else if (it->source == "WHEEL") {
@@ -735,7 +740,7 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
   };
   if (velocity_touched) {
     const auto* d = latest([](const DecisionRecord& r) {
-      return (r.source == "KISTLER" && r.use_x) || r.source == "WHEEL";
+      return (r.fused_velocity_axes & 1) != 0;
     });
     if (d) {
       fusion_.velocity.x() = d->source == "KISTLER" ? d->xy.x() : d->speed_m_s;
@@ -751,7 +756,7 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
   }
   if (lateral_touched) {
     const auto* d =
-        latest([](const DecisionRecord& r) { return r.source == "KISTLER" && r.use_y; });
+        latest([](const DecisionRecord& r) { return (r.fused_velocity_axes & 2) != 0; });
     if (d) {
       fusion_.velocity.y() = d->xy.y();
       fusion_.lateral_stamp_ns = d->stamp_ns;
@@ -808,18 +813,18 @@ void StateEstimator::complete(Submission& report,
   if (source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
     if (measurement.use_x) {
-      health_.record("KISTLER_VX", completed.fused, event.stamp_ns, result.reason);
+      health_.record("KISTLER_VX", (result.update.fused_velocity_axes & 1) != 0, event.stamp_ns, result.reason);
     }
     if (measurement.use_y) {
-      health_.record("KISTLER_VY", completed.fused, event.stamp_ns, result.reason);
+      health_.record("KISTLER_VY", (result.update.fused_velocity_axes & 2) != 0, event.stamp_ns, result.reason);
     }
   } else if (source == "WHEEL") {
     health_.record("WHEEL_VX", completed.fused, event.stamp_ns, result.reason);
   }
   if (completed.fused && source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
-    velocity_input_.confirmOpticalX(measurement);
-    if (measurement.use_x && event.stamp_ns >= fusion_.velocity_stamp_ns) {
+    if (result.update.fused_velocity_axes & 1) velocity_input_.confirmOpticalX(measurement);
+    if ((result.update.fused_velocity_axes & 1) && event.stamp_ns >= fusion_.velocity_stamp_ns) {
       fusion_.velocity.x() = measurement.xy.x();
       fusion_.velocity_stamp_ns = event.stamp_ns;
       fusion_.velocity_receive = measurement.received;
@@ -827,7 +832,7 @@ void StateEstimator::complete(Submission& report,
       fusion_.velocity_variance = measurement.axisVariance(0);
       fusion_.have_velocity = true;
     }
-    if (measurement.use_y && event.stamp_ns >= fusion_.lateral_stamp_ns) {
+    if ((result.update.fused_velocity_axes & 2) && event.stamp_ns >= fusion_.lateral_stamp_ns) {
       fusion_.velocity.y() = measurement.xy.y();
       fusion_.lateral_stamp_ns = event.stamp_ns;
       fusion_.lateral_variance = measurement.axisVariance(1);
@@ -835,6 +840,7 @@ void StateEstimator::complete(Submission& report,
     }
   } else if (completed.fused && source == "WHEEL") {
     const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
+    velocity_input_.confirmWheelX(event.stamp_ns);
     if (event.stamp_ns >= fusion_.velocity_stamp_ns) {
       fusion_.velocity.x() = measurement.speed_m_s;
       fusion_.velocity_stamp_ns = event.stamp_ns;
@@ -870,6 +876,7 @@ void StateEstimator::complete(Submission& report,
   record.health_accepted = result.accepted && (result.reason == "IN_ORDER" ||
                                                result.reason == "REPROPAGATED" || completed.fused);
   record.fused = completed.fused;
+  record.fused_velocity_axes = result.update.fused_velocity_axes;
   if (source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
     record.xy = measurement.xy;

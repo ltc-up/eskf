@@ -9,7 +9,7 @@ void VelocityInputManager::reset()
 {
   last_kistler_ns_ = 0;
   last_wheel_ns_ = 0;
-  last_wheel_selected_ns_ = 0;
+  fused_wheel_stamps_.clear();
   last_kistler_vx_ = 0.0;
   last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
   pending_optical_x_.clear();
@@ -41,14 +41,13 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
     if (y.use_y) selected.events.emplace_back(y);
     if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       selected.events.emplace_back(*pending_wheel_);
-      last_wheel_selected_ns_ = pending_wheel_->stamp_ns;
       pending_wheel_.reset();
-    } else if (!last_wheel_selected_ns_ ||
-               std::abs(z.stamp_ns - last_wheel_selected_ns_) > kWindowNs) {
-      auto x = z;
-      x.use_y = false;
-      pending_optical_x_.push_back(x);
     }
+    // Keep the fallback until its sensor-time arbitration deadline. A late
+    // replay revision can revoke a previously accepted wheel before then.
+    auto x = z;
+    x.use_y = false;
+    pending_optical_x_.push_back(x);
   }
   return selected;
 }
@@ -71,20 +70,35 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
   }
   if (!kistler_x_fused || last_kistler_ns_ <= 0 || z.stamp_ns - last_kistler_ns_ > kWindowNs) {
     selected.events.emplace_back(z);
-    // Both native and validated legacy wheels own vx in this interval.
-    // Keeping the optical fallback would replay a second vx 100 ms later.
-    last_wheel_selected_ns_ = z.stamp_ns;
-    pending_optical_x_.erase(std::remove_if(pending_optical_x_.begin(),
-                                            pending_optical_x_.end(),
-                                            [&](const auto& x) {
-                                              return std::abs(x.stamp_ns - z.stamp_ns) <=
-                                                     kWindowNs;
-                                            }),
-                             pending_optical_x_.end());
+    // Retain optical fallback candidates until the wheel actually fuses.
   } else {
     pending_wheel_ = z;
   }
   return selected;
+}
+
+bool VelocityInputManager::wheelCovers(int64_t stamp_ns) const
+{
+  const auto it = fused_wheel_stamps_.lower_bound(stamp_ns - kWindowNs);
+  return it != fused_wheel_stamps_.end() && *it <= stamp_ns + kWindowNs;
+}
+
+void VelocityInputManager::confirmWheelX(int64_t stamp_ns)
+{
+  reviseWheelX(stamp_ns, true);
+}
+
+void VelocityInputManager::reviseWheelX(int64_t stamp_ns, bool fused)
+{
+  if (stamp_ns <= 0) return;
+  if (fused) fused_wheel_stamps_.insert(stamp_ns);
+  else fused_wheel_stamps_.erase(stamp_ns);
+  if (!fused_wheel_stamps_.empty()) {
+    // Candidates expire after one window; retain at least the two adjacent
+    // windows for delayed candidates, bounded independently of replay history.
+    const auto cutoff = *fused_wheel_stamps_.rbegin() - 3 * kWindowNs;
+    fused_wheel_stamps_.erase(fused_wheel_stamps_.begin(),fused_wheel_stamps_.lower_bound(cutoff));
+  }
 }
 
 VelocitySelection VelocityInputManager::drain(int64_t now_ns, bool use_kistler, bool use_wheel)
@@ -98,13 +112,12 @@ VelocitySelection VelocityInputManager::drain(int64_t now_ns, bool use_kistler, 
   }
   if (pending_wheel_ && now_ns - pending_wheel_->stamp_ns >= kWindowNs) {
     selected.events.emplace_back(*pending_wheel_);
-    last_wheel_selected_ns_ = pending_wheel_->stamp_ns;
     pending_wheel_.reset();
   }
   while (!pending_optical_x_.empty() && now_ns - pending_optical_x_.front().stamp_ns >= kWindowNs) {
     auto x = pending_optical_x_.front();
     pending_optical_x_.pop_front();
-    if (last_wheel_selected_ns_ && std::abs(x.stamp_ns - last_wheel_selected_ns_) <= kWindowNs) {
+    if (wheelCovers(x.stamp_ns)) {
       continue;
     }
     selected.events.emplace_back(x);

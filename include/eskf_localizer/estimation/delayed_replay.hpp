@@ -75,6 +75,7 @@ struct ReplayDecision
   double nis = std::numeric_limits<double>::quiet_NaN();
   Eigen::Vector3d covariance_diagonal =
       Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  uint8_t fused_velocity_axes = 0;
 };
 
 struct ReplayResult
@@ -297,6 +298,7 @@ private:
     ImuSample held;
     LidarObservationManager::State lidar_state;
     LowSpeedGate rear{};
+    int64_t velocity_x_owner_ns = 0;  // actual accepted Wheel or Kistler X, exact Header only
     int64_t radar_last_kistler_y_ns = 0;
     int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;
     RadarOwnership ownership{};

@@ -418,6 +418,7 @@ private:
     std::string source;
     bool health_accepted = false;
     bool fused = false;
+    uint8_t fused_velocity_axes = 0;
     // KISTLER / WHEEL payload
     Eigen::Vector2d xy = Eigen::Vector2d::Zero();
     bool use_x = false;

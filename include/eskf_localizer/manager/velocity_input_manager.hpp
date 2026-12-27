@@ -4,6 +4,7 @@
 #include <deque>
 #include <limits>
 #include <optional>
+#include <set>
 #include <variant>
 #include <vector>
 
@@ -47,6 +48,15 @@ public:
       pending_wheel_.reset();
     }
   }
+  /// A selected or deferred wheel does not own an axis until the replay commits it.
+  void confirmWheelX(int64_t stamp_ns);
+  void reviseWheelX(int64_t stamp_ns, bool fused);
+  bool wheelCovers(int64_t stamp_ns) const;
+  bool isLowSpeedFallback(const OpticalVelocityMeasurement& sample) const
+  {
+    return !reliability_first_low_speed_ && sample.use_x && !sample.use_y &&
+           sample.xy.x() < kKistlerLowSpeedMps;
+  }
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
   int64_t lastKistlerStamp() const
@@ -68,7 +78,7 @@ private:
   bool reliability_first_low_speed_ = false;
   int64_t last_kistler_ns_ = 0;
   int64_t last_wheel_ns_ = 0;
-  int64_t last_wheel_selected_ns_ = 0;
+  std::set<int64_t> fused_wheel_stamps_;
   double last_kistler_vx_ = 0.0;
   double last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
   std::deque<OpticalVelocityMeasurement> pending_optical_x_;
