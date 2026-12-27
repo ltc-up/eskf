@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <charconv>
 #include <cmath>
@@ -26,12 +27,13 @@ public:
 
   void tick(int64_t now, Clock::time_point wall)
   {
-    if (now < clock_) { entries_.clear(); floor_=0; valid_=false; }
+    if (now < clock_) { entries_.clear(); floor_=retired_floor_=0; valid_=false; }
     clock_=now;
     for(auto it=entries_.begin();it!=entries_.end();) {
-      if (it->first < now-kDeadlineNs || wall-it->second.first>std::chrono::nanoseconds(kDeadlineNs))
+      if (it->first < now-kDeadlineNs || wall-it->second.first>std::chrono::nanoseconds(kDeadlineNs)) {
+        retired_floor_=std::max(retired_floor_,it->first);
         it=entries_.erase(it);
-      else ++it;
+      } else ++it;
     }
     if (valid_ && (std::abs(now-floor_)>kDeadlineNs ||
                   wall-received_>std::chrono::nanoseconds(kDeadlineNs))) valid_=false;
@@ -49,10 +51,11 @@ public:
     const auto& head = raw?raw->header:d?d->header:h->header;
     const int64_t t=int64_t(head.stamp.sec)*1000000000LL + head.stamp.nanosec;
     if (now<=0 || t<=0 || head.stamp.nanosec>=1000000000U || std::abs(t-now)>kDeadlineNs) return {};
+    if (t<=retired_floor_) return {}; // expiry is final within one clock epoch
     const bool valid_h = !h || (h->status.size()==1 && h->status[0].name=="rear_tracker" &&
          h->status[0].hardware_id=="research" && h->status[0].level==0 && h->status[0].message=="VALID");
     if (!valid_h) { invalidate(t); return {}; }
-    if (t<=floor_) return {}; // duplicates cannot renew either clock
+    if (t<=std::max(floor_,retired_floor_)) return {}; // expired or accepted Headers cannot restart pairing
     auto [it,inserted]=entries_.try_emplace(t);
     if (inserted) it->second.first=wall;
     auto& i=it->second;
@@ -60,7 +63,10 @@ public:
     if (d&&!i.d) i.d=std::move(d);
     if (h&&!i.health) i.health=std::move(h);
     if (!(i.raw&&i.d&&i.health)) {
-      while(entries_.size()>kCapacity) entries_.erase(entries_.begin());
+      while(entries_.size()>kCapacity) {
+        retired_floor_=std::max(retired_floor_,entries_.begin()->first);
+        entries_.erase(entries_.begin());
+      }
       return {};
     }
     auto field=[&](const std::string& key) {
@@ -86,7 +92,7 @@ public:
 private:
   struct Item { O::ConstSharedPtr raw,d;H::ConstSharedPtr health;Clock::time_point first{}; };
   std::map<int64_t,Item> entries_;
-  int64_t floor_=0,clock_=0;
+  int64_t floor_=0,retired_floor_=0,clock_=0;
   Clock::time_point received_{};
   bool valid_=false;
   void invalidate(int64_t t) {

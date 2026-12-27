@@ -825,7 +825,10 @@ TEST(DPairGate, RequiresSameHeaderAndFreshThreeParts)
   EXPECT_FALSE(g.put({},{},f.health,f.t,f.wall));EXPECT_FALSE(g.valid());
   g.tick(f.t,f.wall+std::chrono::milliseconds(51));EXPECT_EQ(g.pending(),0u);
   f.d->header.stamp.nanosec=0;
-  EXPECT_FALSE(g.put({},f.d,{},f.t,f.wall+std::chrono::milliseconds(52)));EXPECT_FALSE(g.valid());
+  EXPECT_FALSE(g.put({},f.d,{},f.t,f.wall+std::chrono::milliseconds(52)));
+  EXPECT_FALSE(g.put(f.raw,{},{},f.t,f.wall+std::chrono::milliseconds(52)));
+  EXPECT_FALSE(g.put({},{},f.health,f.t,f.wall+std::chrono::milliseconds(52)));
+  EXPECT_EQ(g.pending(),0u);EXPECT_FALSE(g.valid());
 }
 TEST(DPairGate, RejectsInventedCovarianceAndMalformedHealth)
 {
