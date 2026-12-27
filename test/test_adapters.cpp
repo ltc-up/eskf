@@ -704,3 +704,75 @@ TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
 }
 
 } // namespace eskf_localizer
+
+
+// FA69: the 30 ms candidate reserves time for a real backup sample before the
+// existing 50 ms output deadline. No sample is fabricated on a missing stream.
+TEST(Adapters, ImuDeadlineCandidateFaultMatrix)
+{
+  constexpr int64_t ms = 1000000LL;
+  constexpr int64_t t0 = 1000000000LL;
+  for (bool calibrated : {false, true}) {
+    for (bool backup_present : {false, true}) {
+      ImuInputManager::Config c;
+      c.vectornav_fallback = true;
+      c.bosch_timeout_ns = 30 * ms;
+      c.calibration_min_pairs = calibrated ? 5 : 1000;
+      ImuInputManager m(c);
+      auto b = [&](int64_t t) { ImuSample s; s.stamp_ns=t; s.force.z()=9.8; return s; };
+      auto commit = [&](const ImuSelection& r) {
+        for (const auto& s : r.samples) {
+          EXPECT_GT(s.stamp_ns, m.lastOutputStamp());
+          m.confirmCommitted(s.stamp_ns);
+        }
+      };
+      for (int i=0;i<=40;++i) {
+        commit(m.ingestBosch(b(t0 + i*5*ms)));
+        if (i%2==0) EXPECT_TRUE(m.ingestVectorNav(b(t0+i*5*ms)).samples.empty());
+      }
+      const auto last = t0+200*ms;
+      ASSERT_EQ(m.lastOutputStamp(), last);
+      // Short primary delay does not force a switch.
+      if (backup_present) EXPECT_TRUE(m.ingestVectorNav(b(last+10*ms)).samples.empty());
+      commit(m.ingestBosch(b(last+15*ms)));
+      EXPECT_EQ(m.source(), ImuSource::BOSCH);
+      auto invalid=b(last+20*ms); invalid.omega.x()=std::numeric_limits<double>::quiet_NaN();
+      EXPECT_TRUE(m.ingestVectorNav(invalid).samples.empty());
+      auto duplicate=b(last+15*ms);
+      EXPECT_TRUE(m.ingestBosch(duplicate).samples.empty());
+      if (backup_present) {
+        for (int i=2;i<=5;++i) {
+          auto r=m.ingestVectorNav(b(last+i*10*ms));
+          if (i<5 || !calibrated) EXPECT_TRUE(r.samples.empty());
+          else { ASSERT_TRUE(r.switched); EXPECT_EQ(r.source, ImuSource::VECTORNAV); ASSERT_FALSE(r.samples.empty()); }
+          commit(r);
+        }
+      }
+      if (backup_present && calibrated) {
+        EXPECT_EQ(m.lastOutputStamp(),last+50*ms);
+        EXPECT_FALSE(m.bothUnavailable(last+50*ms));
+        EXPECT_TRUE(m.ingestBosch(b(last+45*ms)).samples.empty());
+        auto recovered=m.ingestBosch(b(last+55*ms));
+        EXPECT_TRUE(recovered.switched);commit(recovered);
+        EXPECT_TRUE(m.ingestVectorNav(b(last+60*ms)).samples.empty());
+        EXPECT_EQ(m.source(),ImuSource::BOSCH);
+        // A second outage is independently bridged by fresh backup data.
+        for (int i=7;i<=9;++i) commit(m.ingestVectorNav(b(last+i*10*ms)));
+        EXPECT_EQ(m.source(),ImuSource::VECTORNAV);
+      } else {
+        EXPECT_EQ(m.lastOutputStamp(),last+15*ms);
+        EXPECT_TRUE(m.bothUnavailable(last+60*ms));
+      }
+      EXPECT_TRUE(m.bothUnavailable(last+200*ms));
+    }
+  }
+}
+
+TEST(Adapters, ImuFutureHeaderCannotRefreshHealth)
+{
+  ImuInputManager m;
+  ImuSample s; s.stamp_ns=2000000000LL; s.force.z()=9.8;
+  EXPECT_FALSE(m.ingestBosch(s).samples.empty());
+  EXPECT_TRUE(m.bothUnavailable(s.stamp_ns-1));
+  EXPECT_FALSE(m.bothUnavailable(s.stamp_ns));
+}

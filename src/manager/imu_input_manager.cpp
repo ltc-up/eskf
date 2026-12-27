@@ -225,11 +225,13 @@ void ImuInputManager::confirmCommitted(int64_t stamp_ns)
 bool ImuInputManager::bothUnavailable(int64_t now_ns) const
 {
   // Freshness is compared with ROS time; an uncalibrated backup is not usable.
-  const bool bosch_fresh =
-      !bosch_unusable_ && last_bosch_ && now_ns - last_bosch_->stamp_ns <= config_.bosch_timeout_ns;
-  const bool vectornav_fresh =
-      config_.vectornav_fallback && calibration_pairs_ >= config_.calibration_min_pairs &&
-      last_vectornav_ && now_ns - last_vectornav_->stamp_ns <= config_.bosch_timeout_ns;
+  const auto fresh = [&](const std::optional<ImuSample>& candidate) {
+    return candidate && candidate->stamp_ns <= now_ns &&
+           now_ns - candidate->stamp_ns <= config_.bosch_timeout_ns;
+  };
+  const bool bosch_fresh = !bosch_unusable_ && fresh(last_bosch_);
+  const bool vectornav_fresh = config_.vectornav_fallback &&
+      calibration_pairs_ >= config_.calibration_min_pairs && fresh(last_vectornav_);
   return !bosch_fresh && !vectornav_fresh;
 }
 
