@@ -39,6 +39,14 @@ def _start_nodes(context):
             arguments=ros_args,
         ),
         Node(
+            condition=IfCondition(LaunchConfiguration("start_research_d_pair_gate")),
+            package="eskf_localizer", executable="eskf_d_pair_gate", namespace=namespace,
+            output="screen", prefix=prefix,
+            parameters=[{"use_sim_time": use_sim_time,
+                         "raw_topic": LaunchConfiguration("research_raw_topic")}],
+            arguments=ros_args,
+        ),
+        Node(
             package="eskf_localizer",
             executable="eskf_node",
             name="eskf_localizer",
@@ -90,6 +98,10 @@ def generate_launch_description():
                 default_value="2-11,18-27",
                 description="taskset CPU list; use 'none' to disable affinity",
             ),
+            DeclareLaunchArgument("start_research_d_pair_gate", default_value="false",
+                                  description="Opt-in shadow-only D pairing validator; not Observer control"),
+            DeclareLaunchArgument("research_raw_topic", default_value="/localization/pose_twist_fusion_filter/kinematic_state",
+                                  description="Raw Odometry used solely to qualify D"),
             OpaqueFunction(function=_start_nodes),
         ]
     )

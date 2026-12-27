@@ -728,12 +728,12 @@ TEST(Adapters, ImuDeadlineCandidateFaultMatrix)
       };
       for (int i=0;i<=40;++i) {
         commit(m.ingestBosch(b(t0 + i*5*ms)));
-        if (i%2==0) EXPECT_TRUE(m.ingestVectorNav(b(t0+i*5*ms)).samples.empty());
+        if (i%2==0) { EXPECT_TRUE(m.ingestVectorNav(b(t0+i*5*ms)).samples.empty()); }
       }
       const auto last = t0+200*ms;
       ASSERT_EQ(m.lastOutputStamp(), last);
       // Short primary delay does not force a switch.
-      if (backup_present) EXPECT_TRUE(m.ingestVectorNav(b(last+10*ms)).samples.empty());
+      if (backup_present) { EXPECT_TRUE(m.ingestVectorNav(b(last+10*ms)).samples.empty()); }
       commit(m.ingestBosch(b(last+15*ms)));
       EXPECT_EQ(m.source(), ImuSource::BOSCH);
       auto invalid=b(last+20*ms); invalid.omega.x()=std::numeric_limits<double>::quiet_NaN();
@@ -775,4 +775,78 @@ TEST(Adapters, ImuFutureHeaderCannotRefreshHealth)
   EXPECT_FALSE(m.ingestBosch(s).samples.empty());
   EXPECT_TRUE(m.bothUnavailable(s.stamp_ns-1));
   EXPECT_FALSE(m.bothUnavailable(s.stamp_ns));
+}
+
+
+#include "eskf_localizer/ros/d_pair_gate.hpp"
+namespace {
+struct PairFixture {
+  using Gate=eskf_localizer::DPairGate;
+  Gate::O::SharedPtr raw=std::make_shared<Gate::O>();
+  Gate::O::SharedPtr d=std::make_shared<Gate::O>();
+  Gate::H::SharedPtr health=std::make_shared<Gate::H>();
+  Gate::Clock::time_point wall=Gate::Clock::now();
+  int64_t t=1000000000LL;
+  PairFixture(){
+    raw->header.stamp.sec=1;raw->header.frame_id="map";raw->child_frame_id="base_link";
+    raw->pose.pose.orientation.w=1.;*d=*raw;d->pose.pose.position.y=.1;
+    d->pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+    d->twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+    health->header.stamp=raw->header.stamp;
+    auto& st=health->status.emplace_back();st.name="rear_tracker";st.hardware_id="research";
+    st.level=st.OK;st.message="VALID";
+    for(auto kv:{std::pair{"valid","1"},std::pair{"status","0"},std::pair{"covariance_available","0"},
+         std::pair{"correction_x_m","0"},std::pair{"correction_y_m","0.1"},std::pair{"residual_m","0.1"}}){
+      auto& k=st.values.emplace_back();k.key=kv.first;k.value=kv.second;
+    }
+  }
+};
+}
+TEST(DPairGate, AllOrdersAndDuplicateDoNotRenewUnknownCovariance)
+{
+  for (const auto order : {std::array{0,1,2},std::array{2,0,1},std::array{1,2,0}}) {
+    PairFixture f;PairFixture::Gate g;
+    for(size_t i=0;i<order.size();++i){
+      auto r=g.put(order[i]==0?f.raw:nullptr,order[i]==1?f.d:nullptr,order[i]==2?f.health:nullptr,f.t,f.wall);
+      EXPECT_EQ(bool(r),i==2);
+      if(r) { EXPECT_EQ(r->sample,f.d);EXPECT_TRUE(std::isnan(r->sample->pose.covariance[0])); }
+    }
+    ASSERT_TRUE(g.valid());
+    EXPECT_FALSE(g.put({},f.d,{},f.t+40000000,f.wall+std::chrono::milliseconds(40)));
+    g.tick(f.t+51000000,f.wall+std::chrono::milliseconds(51));EXPECT_FALSE(g.valid());
+  }
+}
+TEST(DPairGate, RequiresSameHeaderAndFreshThreeParts)
+{
+  PairFixture f;PairFixture::Gate g;
+  EXPECT_FALSE(g.put(f.raw,{},{},f.t,f.wall));
+  f.d->header.stamp.nanosec=1;
+  EXPECT_FALSE(g.put({},f.d,{},f.t,f.wall));
+  EXPECT_FALSE(g.put({},{},f.health,f.t,f.wall));EXPECT_FALSE(g.valid());
+  g.tick(f.t,f.wall+std::chrono::milliseconds(51));EXPECT_EQ(g.pending(),0u);
+  f.d->header.stamp.nanosec=0;
+  EXPECT_FALSE(g.put({},f.d,{},f.t,f.wall+std::chrono::milliseconds(52)));EXPECT_FALSE(g.valid());
+}
+TEST(DPairGate, RejectsInventedCovarianceAndMalformedHealth)
+{
+  for(int c=0;c<3;++c){
+    PairFixture f;PairFixture::Gate g;
+    if(c==0)f.d->pose.covariance=f.raw->pose.covariance;
+    if(c==1)f.raw->pose.covariance[0]=-1;
+    if(c==2)f.health->status[0].values[1].value="0oops";
+    g.put(f.raw,{},{},f.t,f.wall);g.put({},f.d,{},f.t,f.wall);
+    EXPECT_FALSE(g.put({},{},f.health,f.t,f.wall));EXPECT_FALSE(g.valid());
+  }
+}
+TEST(DPairGate, HealthRevokesAndClockRewindResets)
+{
+  PairFixture f;PairFixture::Gate g;
+  g.put(f.raw,{},{},f.t,f.wall);g.put({},f.d,{},f.t,f.wall);
+  ASSERT_TRUE(g.put({},{},f.health,f.t,f.wall));
+  f.health->status[0].message="INACTIVE";
+  EXPECT_FALSE(g.put({},{},f.health,f.t,f.wall));EXPECT_FALSE(g.valid());
+  f.health->status[0].message="VALID";
+  g.tick(f.t-100000000,f.wall);EXPECT_EQ(g.stamp(),0);
+  g.put(f.raw,{},{},f.t,f.wall);g.put({},f.d,{},f.t,f.wall);
+  EXPECT_TRUE(g.put({},{},f.health,f.t,f.wall));
 }

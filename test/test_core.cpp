@@ -1946,7 +1946,7 @@ TEST(VelocityInputManager, RejectedOrDeferredWheelDoesNotEraseOpticalFallback)
     if (committed) manager.confirmWheelX(w.stamp_ns);
     auto d=manager.drain(k.stamp_ns+manager.kWindowNs,true,true);
     ASSERT_EQ(d.events.size(),committed?0u:1u);
-    if (!committed) EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(d.events[0]).use_x);
+    if (!committed) { EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(d.events[0]).use_x); }
   }
 }
 
