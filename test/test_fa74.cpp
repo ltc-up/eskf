@@ -179,3 +179,25 @@ TEST(Directional, InputAndBiasNoiseJacobians)
     EXPECT_LT((directional::difference(evaluate(h),evaluate(-h))/(2*h)-m.G.col(j)).norm(),2e-6);
   }
 }
+
+TEST(Directional, RateAndEventSubdivision)
+{
+  auto run=[](int hz){
+    Estimate e;e.x.stamp_ns=1000000000LL;e.x.R=so3Exp({.1,-.2,.5});
+    e.x.v=e.x.R*Eigen::Vector3d(-.002,.01,0.);
+    e.P=initialCovariance();
+    ImuSample u;u.stamp_ns=e.x.stamp_ns;
+    u.omega={.01,.02,.01};u.force=-e.x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
+    PropagationMatrices m;Matrix15 q;
+    for(int i=0;i<hz;++i)
+      EXPECT_TRUE(directional::predict(e,u,1./hz,{},Eigen::Vector3d(1.465,-.172,.353),m,q));
+    return e;
+  };
+  const auto a=run(100),b=run(200),c=run(400);
+  std::cout<<"Rate 100/400 state "<<directional::difference(a.x,c.x).norm()
+           <<" covariance "<<(a.P-c.P).norm()<<" 200/400 state "
+           <<directional::difference(b.x,c.x).norm()<<" covariance "<<(b.P-c.P).norm()<<std::endl;
+  EXPECT_LT(directional::difference(a.x,c.x).norm(),1e-4);
+  EXPECT_LT((a.P-c.P).norm(),1e-4);
+  EXPECT_LT((b.P-c.P).norm(),1e-4);
+}
