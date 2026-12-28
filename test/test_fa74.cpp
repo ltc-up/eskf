@@ -141,7 +141,7 @@ TEST(Directional, LateVelocityReplaysAcrossContactEntry)
   first.valid=true;first.speed_m_s=-.002;first.stamp_ns=1025000000LL;
   for(int i=1;i<=40;++i){
     imu.stamp_ns+=10000000LL;
-    if(i==3) ASSERT_TRUE(a.ingest({first.stamp_ns,99,first}).accepted);
+    if(i==3) { ASSERT_TRUE(a.ingest({first.stamp_ns,99,first}).accepted); }
     ASSERT_TRUE(a.ingest({imu.stamp_ns,uint64_t(i),imu}).accepted);
     ASSERT_TRUE(b.ingest({imu.stamp_ns,uint64_t(i),imu}).accepted);
     if(i%5==0){
@@ -153,4 +153,29 @@ TEST(Directional, LateVelocityReplaysAcrossContactEntry)
   ASSERT_TRUE(b.ingest({first.stamp_ns,99,first}).accepted);
   EXPECT_LT(directional::difference(a.current().x,b.current().x).norm(),1e-10);
   EXPECT_LT((a.current().P-b.current().P).norm(),1e-10);
+}
+
+TEST(Directional, InputAndBiasNoiseJacobians)
+{
+  Estimate x;
+  x.x.stamp_ns=1000000000LL;
+  x.x.R=so3Exp({.12,-.21,.5});
+  x.x.v={.3,-.1,.02};x.P=initialCovariance();
+  ImuSample u;u.stamp_ns=x.x.stamp_ns;u.omega={.01,.02,-.03};u.force={.1,.2,9.8};
+  const Eigen::Vector3d l(1.465,-.172,.353);
+  PropagationMatrices m;Matrix15 q;auto z=x;
+  ASSERT_TRUE(directional::predict(z,u,.01,{},l,m,q));
+  constexpr double h=1e-5;
+  for(int j=0;j<12;++j){
+    auto evaluate=[&](double d){
+      auto input=u;auto b=x;
+      if(j<3)input.omega[j]+=d;
+      else if(j<6)input.force[j-3]+=d;
+      EXPECT_TRUE(propagate(b,input,.01,{}));
+      if(j>=6 && j<9)b.x.bg[j-6]+=d;
+      if(j>=9)b.x.ba[j-9]+=d;
+      return directional::contact(x.x,b.x,input,l,.01);
+    };
+    EXPECT_LT((directional::difference(evaluate(h),evaluate(-h))/(2*h)-m.G.col(j)).norm(),2e-6);
+  }
 }
