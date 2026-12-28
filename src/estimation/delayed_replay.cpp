@@ -512,6 +512,10 @@ bool DelayedReplay::step(Snapshot& s,
     }
     velocity_axes = (masked.use_x ? 1 : 0) | (masked.use_y ? 2 : 0);
     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
+    if (rear_model_ == RearModel::DirectionalContact) {
+      if (masked.use_x && masked.xy.x() == 0.) o.R(0,0) += .01 * .01 / 3.;
+      if (masked.use_y && masked.xy.y() == 0.) o.R.bottomRightCorner<1,1>()(0,0) += .01 * .01 / 3.;
+    }
     // This physical residual bound precedes the statistical NIS test.
     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
       reason = "OPTICAL_SPEED_MISMATCH";
@@ -549,6 +553,9 @@ bool DelayedReplay::step(Snapshot& s,
     }
     velocity_axes = 1;
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
+    // SIM unsigned CAN zero bin: symmetric signed uncertainty, no sign inference.
+    if (rear_model_ == RearModel::DirectionalContact && p->speed_m_s == 0.)
+      o.R(0,0) += .00775 * .00775 / 3.;
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
     if (rear_model_ == RearModel::DirectionalContact) {
       reason = "RADAR_INVALID";
@@ -858,7 +865,14 @@ bool DelayedReplay::step(Snapshot& s,
   const bool creep_ndt_scale = o.source == "LIDAR" && !stationary_ndt_scale &&
       stationary_config_.creep_ndt_lateral_variance_scale > 1.0 &&
       s.stationary.qualifiedCreep(e.stamp_ns, stationary_config_);
-  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale;
+  // Same-view lateral map information is discounted over one second of
+  // 10 Hz scans. Retain a finite contribution even with no measured travel.
+  const bool repeated_view = rear_model_ == RearModel::DirectionalContact &&
+      o.source == "LIDAR" && o.R.rows() == 6 && e.robust_mode == SensorEvent::RobustMode::None &&
+      s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
+  const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) :
+      stationary_config_.creep_ndt_lateral_variance_scale;
+  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale || repeated_view;
   const Eigen::MatrixXd stationary_base_R = ndt_scale ? o.R : Eigen::MatrixXd{};
   const double stationary_base_nis_limit = ndt_scale ? o.nis_limit : 0.;
   Eigen::VectorXd raw;
@@ -960,7 +974,7 @@ bool DelayedReplay::step(Snapshot& s,
       const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
       const Eigen::Vector2d lateral(-forward.y(), forward.x());
       const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
-          (std::sqrt(stationary_config_.creep_ndt_lateral_variance_scale) - 1.) *
+          (std::sqrt(lateral_scale) - 1.) *
           lateral * lateral.transpose();
       Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
       transform.topLeftCorner<2, 2>() = D;
@@ -1062,9 +1076,9 @@ bool DelayedReplay::step(Snapshot& s,
     }
     r.stationary_ndt_horizontal_variance_scale = stationary_ndt_scale ?
         stationary_config_.ndt_horizontal_variance_scale :
-        (creep_ndt_scale ? stationary_config_.creep_ndt_lateral_variance_scale : 1.0);
+        (ndt_scale ? lateral_scale : 1.0);
     r.stationary_ndt_scale_mode = stationary_ndt_scale ? "strict_xy" :
-                                  (creep_ndt_scale ? "creep_lateral" : "none");
+                                  (repeated_view ? "rolling_lateral" : (creep_ndt_scale ? "creep_lateral" : "none"));
     r.stationary_state_at_observation = stationaryStateName(s.stationary.state());
     if (ndt_scale) {
       r.raw_model_nis = raw_nis;
