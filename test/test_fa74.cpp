@@ -73,3 +73,53 @@ TEST(Directional, ContinuousNoiseComposition)
   Eigen::Matrix2d F;F<<1,t*d,0,1-d;
   EXPECT_LT((Q(2*h)-F*Q(h)*F.transpose()-Q(h)).norm(),1e-15);
 }
+
+#include "eskf_localizer/manager/imu_input_manager.hpp"
+TEST(Directional, CalibratedImuHandoffAndEvidenceExpiry)
+{
+  ImuInputManager::Config cfg;
+  cfg.vectornav_fallback=true;
+  cfg.calibration_min_pairs=3;
+  cfg.bosch_timeout_ns=30000000;
+  ImuInputManager manager(cfg);
+  LowSpeedGate gate;
+  ImuSample primary,backup;
+  primary.force={0.,0.,9.80665};
+  primary.omega={.01,.02,.03};
+  backup=primary;
+  backup.omega.x()+=.02;
+  backup.force.y()+=.1;
+  for(int i=1;i<=10;++i){
+    primary.stamp_ns=backup.stamp_ns=1000000000LL+i*10000000LL;
+    auto p=manager.ingestBosch(primary);
+    ASSERT_EQ(p.samples.size(),1u);
+    manager.confirmCommitted(primary.stamp_ns);
+    manager.ingestVectorNav(backup);
+  }
+  ASSERT_GE(manager.calibrationPairs(),3);
+  ImuSelection selected;
+  for(int i=11;i<=15;++i){
+    backup.stamp_ns=1000000000LL+i*10000000LL;
+    selected=manager.ingestVectorNav(backup);
+    for(const auto& sample:selected.samples){
+      EXPECT_NEAR(sample.omega.x(),primary.omega.x(),1e-12);
+      EXPECT_NEAR(sample.force.y(),primary.force.y(),1e-12);
+      manager.confirmCommitted(sample.stamp_ns);
+    }
+  }
+  EXPECT_EQ(manager.source(),ImuSource::VECTORNAV);
+  EXPECT_TRUE(manager.ingestVectorNav(backup).samples.empty());
+  primary.stamp_ns=1160000000LL;
+  auto recovered=manager.ingestBosch(primary);
+  ASSERT_EQ(recovered.samples.size(),1u);
+  EXPECT_EQ(manager.source(),ImuSource::BOSCH);
+  manager.confirmCommitted(primary.stamp_ns);
+  EXPECT_TRUE(manager.bothUnavailable(1300000000LL));
+  for(int i=0;i<40;++i){
+    auto t=2000000000LL+i*10000000LL;
+    gate.longitudinal(t,-.002);gate.directionalTick(t,0.);
+  }
+  EXPECT_TRUE(gate.directionalActive(2390000000LL));
+  gate.directionalTick(2500000000LL,0.);
+  EXPECT_FALSE(gate.directionalActive(2500000000LL));
+}
