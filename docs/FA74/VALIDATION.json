@@ -1,0 +1,34 @@
+{
+  "mcap": [
+    {
+      "file": "FA74_fault.mcap",
+      "messages": 3871953,
+      "topics": 186,
+      "crc": true,
+      "decoded_all": true
+    },
+    {
+      "file": "FA74_fault_stop.mcap",
+      "messages": 114964,
+      "topics": 186,
+      "crc": true,
+      "decoded_all": true
+    },
+    {
+      "file": "FA74_sim_closed.mcap",
+      "messages": 3925893,
+      "topics": 186,
+      "crc": true,
+      "decoded_all": true
+    },
+    {
+      "file": "FA74_sim_closed_stop.mcap",
+      "messages": 375366,
+      "topics": 186,
+      "crc": true,
+      "decoded_all": true
+    }
+  ],
+  "missing": [],
+  "gui_tested": false
+}

@@ -1,0 +1,15 @@
+case,signal,n,mean,median,std,min,max,unique
+sim_closed,kistler_x,1900,0.0,0.0,0.0,0.0,0.0,1
+sim_closed,kistler_y,1900,0.0,0.0,0.0,0.0,0.0,1
+sim_closed,status,1900,0.0,0.0,0.0,0,0,1
+sim_closed,wheel_fl,1900,0.0,0.0,0.0,0.0,0.0,1
+sim_closed,wheel_fr,1900,0.0,0.0,0.0,0.0,0.0,1
+sim_closed,wheel_rl,1900,0.0,0.0,0.0,0.0,0.0,1
+sim_closed,wheel_rr,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,kistler_x,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,kistler_y,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,status,1900,0.0,0.0,0.0,0,0,1
+fault,wheel_fl,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,wheel_fr,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,wheel_rl,1900,0.0,0.0,0.0,0.0,0.0,1
+fault,wheel_rr,1900,0.0,0.0,0.0,0.0,0.0,1
