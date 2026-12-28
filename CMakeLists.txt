@@ -63,6 +63,10 @@ add_library(eskf_core STATIC
 )
 target_include_directories(eskf_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(eskf_core Eigen3::Eigen)
+option(ESKF_FA74_RESEARCH "Enable FA74 directional contact research model" OFF)
+if(ESKF_FA74_RESEARCH)
+  target_compile_definitions(eskf_core PRIVATE ESKF_FA74_RESEARCH)
+endif()
 add_library(eskf_ros STATIC
   src/adapters/imu_adapter.cpp
   src/adapters/gnss_adapter.cpp
@@ -101,6 +105,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_lidar_manager test/test_lidar_manager.cpp)
   target_link_libraries(test_lidar_manager eskf_core Eigen3::Eigen)
+  ament_add_gtest(test_fa74 test/test_fa74.cpp)
+  target_link_libraries(test_fa74 eskf_core Eigen3::Eigen)
   ament_add_gtest(test_core test/test_core.cpp)
   target_link_libraries(test_core eskf_core Eigen3::Eigen)
   ament_add_gtest(test_stationary test/test_stationary.cpp)

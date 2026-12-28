@@ -1,0 +1,74 @@
+#include <gtest/gtest.h>
+#include "eskf_localizer/kalman_filter/directional.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/measurements/low_speed.hpp"
+using namespace eskf_localizer;
+TEST(Directional, LinearizationAndCovariance)
+{
+  Estimate x;
+  x.x.stamp_ns=1000000000;
+  x.x.R=so3Exp({.12,-.21,.5});
+  x.x.v={.3,-.1,.02};
+  x.P=initialCovariance();
+  ImuSample u;u.stamp_ns=x.x.stamp_ns;u.omega={.01,.02,-.03};
+  u.force={.1,.2,9.8};
+  Eigen::Vector3d l(1.465,-.172,.353);
+  PropagationMatrices m;Matrix15 q;
+  auto z=x;
+  ASSERT_TRUE(directional::predict(z,u,.01,{},l,m,q));
+  EXPECT_LT((z.P-m.F*x.P*m.F.transpose()-m.G*m.Q*m.G.transpose()-q).norm(),1e-10);
+  EXPECT_TRUE(validCovariance(z.P));
+  for(int j=0;j<15;++j){
+    Vector15 d=Vector15::Zero();d[j]=1e-5;
+    auto a=x,b=x;inject(a.x,d);inject(b.x,-d);
+    PropagationMatrices tmp;Matrix15 v;
+    ASSERT_TRUE(directional::predict(a,u,.01,{},l,tmp,v));
+    ASSERT_TRUE(directional::predict(b,u,.01,{},l,tmp,v));
+    EXPECT_LT((directional::difference(a.x,b.x)/2e-5-m.F.col(j)).norm(),2e-5);
+  }
+}
+TEST(Directional, ReverseAndExpiry)
+{
+  LowSpeedGate g;
+  for(int i=1;i<80;++i){
+    auto t=1000000000LL+i*10000000LL;
+    g.longitudinal(t,-.002);g.directionalTick(t,0.);
+  }
+  EXPECT_TRUE(g.directionalActive(1790000000));
+  EXPECT_FALSE(g.directionalActive(1900000000));
+  g.directionalTick(1800000000,.5);
+  EXPECT_FALSE(g.directionalActive(1800000000));
+}
+
+TEST(Directional, ContactReactionPreservesLongitudinalMotion)
+{
+  Estimate x;
+  x.x.stamp_ns=1000000000;
+  x.x.R=so3Exp({.1,-.12,.7});
+  x.x.v=x.x.R*Eigen::Vector3d(-.002,.03,.01);
+  x.P=initialCovariance();
+  ImuSample u;u.stamp_ns=x.x.stamp_ns;u.omega.setZero();
+  ImuNoise noise;
+  u.force=-x.x.R.transpose()*noise.gravity_map_m_s2+Eigen::Vector3d(0.,2.,0.);
+  const auto before=x;
+  PropagationMatrices m;Matrix15 q;
+  ASSERT_TRUE(directional::predict(x,u,.01,noise,Eigen::Vector3d::Zero(),m,q));
+  EXPECT_NEAR(directional::rearY(x.x,u,Eigen::Vector3d::Zero()),.03*std::exp(-.01/directional::tau),1e-10);
+  EXPECT_NEAR((before.x.R.transpose()*x.x.v).x(),-.002,1e-10);
+  EXPECT_LT((q-q.transpose()).norm(),1e-12);
+  EXPECT_TRUE(validCovariance(q));
+}
+TEST(Directional, ContinuousNoiseComposition)
+{
+  const double h=.01,t=directional::tau,s=directional::lateral_std;
+  auto Q=[&](double dt) {
+    double d=-std::expm1(-dt/t),d2=-std::expm1(-2*dt/t);
+    Eigen::Matrix2d q;
+    q<<2*s*s*t*(dt-2*t*d+.5*t*d2),s*s*t*d*d,
+       s*s*t*d*d,s*s*d2;
+    return q;
+  };
+  double d=-std::expm1(-h/t);
+  Eigen::Matrix2d F;F<<1,t*d,0,1-d;
+  EXPECT_LT((Q(2*h)-F*Q(h)*F.transpose()-Q(h)).norm(),1e-15);
+}
