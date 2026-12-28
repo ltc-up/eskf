@@ -1,0 +1,3 @@
+case,observer_accepted,observer_rejected,actual_ego_state_messages,actual_ego_loc_messages,observer_status_messages
+sim_closed,40551,0,40556,40556,42076
+fault,40551,0,40556,40556,42076

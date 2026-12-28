@@ -1,0 +1,3 @@
+case,elapsed,cpu,max_rss_kib,exit_status,frontier_age_sample_count,frontier_age_max_ms,lost_log_count,queue_drop_log_count
+sim_closed,7:23.36,62%,493104,0,384,2.57,0,0
+fault,7:23.36,61%,493360,0,384,7.57,0,0
