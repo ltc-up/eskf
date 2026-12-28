@@ -6,7 +6,7 @@ namespace eskf_localizer::directional {
 // Lateral rear velocity follows an Ornstein–Uhlenbeck process under rolling
 // contact. Longitudinal and vertical motion retain the inertial transition.
 constexpr double tau = .30;
-constexpr double lateral_std = .05;
+constexpr double lateral_std = .005;
 
 inline double rearY(const EskfState& x, const ImuSample& u, const Eigen::Vector3d& l)
 {
