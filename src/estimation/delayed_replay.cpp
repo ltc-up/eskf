@@ -325,15 +325,6 @@ bool DelayedReplay::step(Snapshot& s,
     }
     return true;
   }
-#ifdef ESKF_FA73_RESEARCH
-  if (parked::age(e.stamp_ns) >= 0. &&
-      (std::holds_alternative<WheelVelocityMeasurement>(e.data) ||
-       std::holds_alternative<OpticalVelocityMeasurement>(e.data))) {
-    reason = "PARK_EVIDENCE_ONLY";
-    if (update) update->reason = reason;
-    return true;
-  }
-#endif
   LinearizedObservation o;
   uint8_t velocity_axes = 0;
   const auto& lidar_config = lidar_manager_.config();
@@ -981,7 +972,8 @@ bool DelayedReplay::step(Snapshot& s,
     raw_nis = base_result.nis;
   }
 #ifdef ESKF_FA73_RESEARCH
-  if (o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0.) {
+  if (o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0. &&
+      !std::getenv("FA73_NATIVE_MAP")) {
     // Finite total scan information for a repeated stationary viewpoint.
     o.R *= std::pow(1. + parked::age(e.stamp_ns), 2);
   }
