@@ -11,6 +11,13 @@ struct LowSpeedGate {
   uint64_t applied = 0;
   Time lidar = 0, anchor = 0, velocity = 0, side = 0, imu = 0, ready = 0, last = 0, span = 0;
   Time lateral_release = 0;
+  double lateral_force_reference = 0.;
+  bool priorDue(Time t) const {
+    constexpr Time cadence = 47500000;
+    constexpr Time release_duration = 1000000000;
+    return directionalActive(t) && t - last >= cadence &&
+           (!lateral_release || t - lateral_release >= release_duration + cadence);
+  }
   Eigen::Vector2d start = Eigen::Vector2d::Zero();
   double translation = 1e6, speed = 1e6, slip = 0;
   enum Reason { Stale, MovingFast, Turn, Conflict, Waiting, Enabled } reason = Stale;

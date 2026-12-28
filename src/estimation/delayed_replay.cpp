@@ -303,10 +303,12 @@ bool DelayedReplay::step(Snapshot& s,
       const double vy = (v - w.cross(imu_offset_)).y();
       const double ay = (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 -
                          w.cross(v)).y();
-      const bool transient = std::abs(p->force.y() - previous_held.force.y()) > .04;
+      // Compare with the start of this qualification run. Adjacent differences
+      // alone miss smooth ramps and change with the IMU sampling frequency.
+      if (!s.rear.ready) s.rear.lateral_force_reference = p->force.y();
+      const bool transient = std::abs(p->force.y() - s.rear.lateral_force_reference) > .04;
       s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay, transient);
-      if (s.rear.directionalActive(e.stamp_ns) && e.stamp_ns - s.rear.last >= 47500000 &&
-          (!s.rear.lateral_release || e.stamp_ns - s.rear.lateral_release >= 1047500000LL)) {
+      if (s.rear.priorDue(e.stamp_ns)) {
         s.rear.last = e.stamp_ns;
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
