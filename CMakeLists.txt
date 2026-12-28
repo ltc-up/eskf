@@ -87,6 +87,7 @@ target_link_libraries(eskf_node eskf_ros)
 # Standalone opt-in research pairing target, never a production output route.
 ament_auto_add_executable(eskf_d_pair_gate src/ros/d_pair_gate_node.cpp)
 target_include_directories(eskf_d_pair_gate PRIVATE include)
+target_link_libraries(eskf_d_pair_gate Eigen3::Eigen)
 ament_target_dependencies(eskf_d_pair_gate rclcpp nav_msgs diagnostic_msgs)
 foreach(target eskf_core eskf_ros eskf_node)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)

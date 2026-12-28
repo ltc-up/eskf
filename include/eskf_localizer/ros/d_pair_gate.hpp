@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Eigen/Eigenvalues>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <charconv>
 #include <cmath>
@@ -124,6 +126,24 @@ private:
     if(t<floor_) return;
     floor_=t;valid_=false;entries_.erase(entries_.begin(),entries_.upper_bound(t));
   }
+  static bool covarianceValid(const std::array<double, 36>& values) {
+    // Normalize each axis independently so mixed units and large variances
+    // cannot hide an invalid small block. Permit singular PSD matrices.
+    Eigen::Matrix<double, 6, 6> correlation;
+    for (int i = 0; i < 6; ++i) {
+      for (int j = 0; j < 6; ++j) {
+        const double scale = std::sqrt(values[7*i]) * std::sqrt(values[7*j]);
+        const double entry = values[6*i+j];
+        if (scale == 0. && entry != 0.) return false;
+        correlation(i,j) = scale == 0. ? 0. : entry / scale;
+      }
+    }
+    constexpr double tolerance = 1e-10;
+    if (!correlation.allFinite() || correlation.cwiseAbs().maxCoeff() > 1. + tolerance ||
+        (correlation - correlation.transpose()).cwiseAbs().maxCoeff() > tolerance) return false;
+    Eigen::SelfAdjointEigenSolver<decltype(correlation)> solver(correlation, Eigen::EigenvaluesOnly);
+    return solver.info() == Eigen::Success && solver.eigenvalues().minCoeff() >= -tolerance;
+  }
   static bool odomValid(const O& m,bool unknown) {
     if(m.header.frame_id!="map" || m.child_frame_id!="base_link") return false;
     const auto& p=m.pose.pose.position;const auto& q=m.pose.pose.orientation;
@@ -135,7 +155,7 @@ private:
       if(unknown) { if(!(std::isnan(a)&&std::isnan(b))) return false; }
       else if(!std::isfinite(a)||!std::isfinite(b)||(i%7==0&&(a<0||b<0)))return false;
     }
-    return true;
+    return unknown || (covarianceValid(m.pose.covariance) && covarianceValid(m.twist.covariance));
   }
 };
 } // namespace eskf_localizer

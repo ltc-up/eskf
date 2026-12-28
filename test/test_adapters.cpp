@@ -898,3 +898,22 @@ TEST(DPairGate, FuturePartialExpiryDoesNotRetireOtherHeadersOrMaskRevocation)
     EXPECT_EQ(gate.pending(), 0u);
   }
 }
+
+TEST(DPairGate, RejectsAsymmetricAndIndefiniteRawPoseAndTwist)
+{
+  for (bool pose : {false, true}) {
+    for (bool symmetric : {false, true}) {
+      PairFixture f;
+      PairFixture::Gate gate;
+      auto& c = pose ? f.raw->pose.covariance : f.raw->twist.covariance;
+      for (int j = 0; j < 6; ++j) c[7*j] = 1.;
+      // Every two-axis principal minor is positive, but the 3x3 block is indefinite.
+      c[1] = c[2] = c[8] = -.75;
+      if (symmetric) c[6] = c[12] = c[13] = -.75;
+      gate.put(f.raw, {}, {}, f.t, f.wall);
+      gate.put({}, f.d, {}, f.t, f.wall);
+      EXPECT_FALSE(gate.put({}, {}, f.health, f.t, f.wall));
+      EXPECT_FALSE(gate.valid());
+    }
+  }
+}
