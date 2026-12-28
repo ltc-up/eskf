@@ -1,0 +1,441 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 53f3842..4366007 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -63,10 +63,6 @@ add_library(eskf_core STATIC
+ )
+ target_include_directories(eskf_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+ target_link_libraries(eskf_core Eigen3::Eigen)
+-option(ESKF_FA74_RESEARCH "Deprecated compatibility flag (no model selection)" OFF)
+-if(ESKF_FA74_RESEARCH)
+-  message(WARNING "FA74 is per estimator. Select nhc.directional_contact explicitly.")
+-endif()
+ add_library(eskf_ros STATIC
+   src/adapters/imu_adapter.cpp
+   src/adapters/gnss_adapter.cpp
+@@ -105,6 +101,8 @@ if(BUILD_TESTING)
+   find_package(ament_cmake_gtest REQUIRED)
+   ament_add_gtest(test_lidar_manager test/test_lidar_manager.cpp)
+   target_link_libraries(test_lidar_manager eskf_core Eigen3::Eigen)
++  ament_add_gtest(test_fa75 test/test_fa75.cpp)
++  target_link_libraries(test_fa75 eskf_core Eigen3::Eigen)
+   ament_add_gtest(test_fa74 test/test_fa74.cpp)
+   target_link_libraries(test_fa74 eskf_core Eigen3::Eigen)
+   ament_add_gtest(test_core test/test_core.cpp)
+diff --git a/include/eskf_localizer/kalman_filter/parked_schedule.hpp b/include/eskf_localizer/kalman_filter/parked_schedule.hpp
+deleted file mode 100644
+index 52d9840..0000000
+--- a/include/eskf_localizer/kalman_filter/parked_schedule.hpp
++++ /dev/null
+@@ -1,29 +0,0 @@
+-#pragma once
+-#include <fstream>
+-#include <map>
+-#include <cstdlib>
+-namespace eskf_localizer::parked {
+-// Immutable per-process research input. Half-open intervals in physical ns.
+-inline double age(int64_t t)
+-{
+-  static const auto intervals = [] {
+-    std::map<int64_t,int64_t> result;
+-    if (auto path = std::getenv("FA73_INTERVALS")) {
+-      std::ifstream f(path);
+-      if (!f) throw std::runtime_error("missing qualification file");
+-      int64_t a,b;
+-      while (f >> a) {
+-        if (!(f >> b) || a >= b || (!result.empty() && result.rbegin()->second > a))
+-          throw std::runtime_error("bad qualification interval");
+-        result.emplace(a,b);
+-      }
+-      if (!f.eof()) throw std::runtime_error("bad qualification file");
+-    }
+-    return result;
+-  }();
+-  auto i = intervals.upper_bound(t);
+-  if (i == intervals.begin()) return -1.;
+-  --i;
+-  return t < i->second ? (t - i->first)*1e-9 : -1.;
+-}
+-}
+diff --git a/include/eskf_localizer/measurements/low_speed.hpp b/include/eskf_localizer/measurements/low_speed.hpp
+index 8ecc8e9..cd0198d 100644
+--- a/include/eskf_localizer/measurements/low_speed.hpp
++++ b/include/eskf_localizer/measurements/low_speed.hpp
+@@ -10,6 +10,14 @@ struct LowSpeedGate {
+   using Time = int64_t;
+   uint64_t applied = 0;
+   Time lidar = 0, anchor = 0, velocity = 0, side = 0, imu = 0, ready = 0, last = 0, span = 0;
++  Time lateral_release = 0;
++  double lateral_force_reference = 0.;
++  bool priorDue(Time t) const {
++    constexpr Time cadence = 47500000;
++    constexpr Time release_duration = 1000000000;
++    return directionalActive(t) && t - last >= cadence &&
++           (!lateral_release || t - lateral_release >= release_duration + cadence);
++  }
+   Eigen::Vector2d start = Eigen::Vector2d::Zero();
+   double translation = 1e6, speed = 1e6, slip = 0;
+   enum Reason { Stale, MovingFast, Turn, Conflict, Waiting, Enabled } reason = Stale;
+@@ -59,11 +67,14 @@ struct LowSpeedGate {
+     ready = 0;
+   }
+   // Directional rolling permits fresh lateral measurements and reverse motion.
+-  void directionalTick(Time t, double yawRate) {
++  void directionalTick(Time t, double yawRate, double vy = 0., double ay = 0., bool transient = false) {
++    // Release for one second so a slow ramp can accumulate inertial evidence.
++    if (transient && directionalActive(imu)) lateral_release = t;
+     bool on = ready && t-ready >= 250000000;
+-    bool good = fresh(t, imu, 25000000) && fresh(t, velocity, 100000000) &&
++    bool good = !transient && fresh(t, imu, 25000000) && fresh(t, velocity, 100000000) &&
+                 speed < (on ? 8. : 7.) && std::abs(yawRate) < (on ? .14 : .09) &&
+-                (!fresh(t, side, 100000000) || std::abs(slip) < .35);
++                std::abs(vy) < .04 && std::abs(ay) < .20 &&
++                (!fresh(t, side, 100000000) || std::abs(slip) < .02);
+     imu=t;
+     if (!good) { ready=0; reason=Conflict; return; }
+     if (!ready) ready=t;
+diff --git a/src/estimation/delayed_replay.cpp b/src/estimation/delayed_replay.cpp
+index 0b2464d..2e68d8c 100644
+--- a/src/estimation/delayed_replay.cpp
++++ b/src/estimation/delayed_replay.cpp
+@@ -6,11 +6,7 @@
+ 
+ #include "eskf_localizer/estimation/delayed_replay.hpp"
+ 
+-#ifdef ESKF_FA73_RESEARCH
+-#include "eskf_localizer/kalman_filter/parked.hpp"
+-#include "eskf_localizer/kalman_filter/parked_schedule.hpp"
+-#endif
+-#include "eskf_localizer/kalman_filter/directional.hpp"
++
+ namespace eskf_localizer {
+ 
+ namespace {
+@@ -53,32 +49,6 @@ bool advanceWithHeld(Estimate& estimate,
+   const size_t steps = static_cast<size_t>(std::ceil(dt / max_step));
+   const double step_dt = dt / static_cast<double>(steps);
+   for (size_t i = 0; i < steps; ++i) {
+-#ifdef ESKF_FA73_RESEARCH
+-    if (model != RearModel::DirectionalContact && parked::age(estimate.x.stamp_ns) >= 0.) {
+-      Estimate next = estimate;
+-      const auto obs = parked::likelihood(next.x, held, noise, step_dt);
+-      const auto result = josephUpdate(next, obs);
+-      if (!result.accepted) {
+-        if (!propagate(estimate, held, step_dt, noise, &reason)) return false;
+-        continue;
+-      }
+-      PropagationMatrices m;
+-      if (!parked::predict(next, held, noise, step_dt, lever, m)) {
+-        reason = "PARK_PREDICTION";
+-        return false;
+-      }
+-      estimate = next;
+-      continue;
+-    }
+-#endif
+-    if (model == RearModel::DirectionalContact && gate.directionalActive(estimate.x.stamp_ns)) {
+-      PropagationMatrices m;
+-      Matrix15 q;
+-      if (!directional::predict(estimate,held,step_dt,noise,lever,m,q)) {
+-        reason="DIRECTIONAL_PREDICTION";return false;
+-      }
+-      continue;
+-    }
+     const bool kinematic = model == RearModel::Kinematic;
+     const bool active = (kinematic || model == RearModel::Vehicle) &&
+                         gate.vehicleActive(estimate.x.stamp_ns) &&
+@@ -233,12 +203,6 @@ bool DelayedReplay::step(Snapshot& s,
+     }
+   }
+   if (auto p = std::get_if<ImuSample>(&e.data)) {
+-#ifdef ESKF_FA73_RESEARCH
+-    if (rear_model_ != RearModel::DirectionalContact && parked::age(e.stamp_ns) >= 0.) {
+-      s.held = *p;
+-      return true;
+-    }
+-#endif
+     const ImuSample previous_held = s.held;
+     s.held = *p;
+     UpdateResult stationary_update;
+@@ -331,7 +295,24 @@ bool DelayedReplay::step(Snapshot& s,
+     }
+     const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
+     if (rear_model_ == RearModel::DirectionalContact) {
+-      s.rear.directionalTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
++      // Always propagate the held IMU. A rolling prior is a separate, finite
++      // information update, vetoed before fusion by evidence of side motion.
++      const auto& x = s.estimate.x;
++      const Eigen::Vector3d w = p->omega - x.bg;
++      const Eigen::Vector3d v = x.R.transpose() * x.v;
++      const double vy = (v - w.cross(imu_offset_)).y();
++      const double ay = (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 -
++                         w.cross(v)).y();
++      // Compare with the start of this qualification run. Adjacent differences
++      // alone miss smooth ramps and change with the IMU sampling frequency.
++      if (!s.rear.ready) s.rear.lateral_force_reference = p->force.y();
++      const bool transient = std::abs(p->force.y() - s.rear.lateral_force_reference) > .04;
++      s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay, transient);
++      if (s.rear.priorDue(e.stamp_ns)) {
++        s.rear.last = e.stamp_ns;
++        const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
++        if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
++      }
+     } else if (rear_model_ == RearModel::Vehicle || rear_model_ == RearModel::Kinematic) {
+       s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
+     } else if (rear_model_ == RearModel::SoftNHC && !zupt_active &&
+@@ -535,6 +516,10 @@ bool DelayedReplay::step(Snapshot& s,
+     }
+     velocity_axes = (masked.use_x ? 1 : 0) | (masked.use_y ? 2 : 0);
+     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
++    if (rear_model_ == RearModel::DirectionalContact) {
++      if (masked.use_x && masked.xy.x() == 0.) o.R(0,0) += .01 * .01 / 3.;
++      if (masked.use_y && masked.xy.y() == 0.) o.R(o.R.rows()-1,o.R.cols()-1) += .01 * .01 / 3.;
++    }
+     // This physical residual bound precedes the statistical NIS test.
+     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
+       reason = "OPTICAL_SPEED_MISMATCH";
+@@ -572,6 +557,9 @@ bool DelayedReplay::step(Snapshot& s,
+     }
+     velocity_axes = 1;
+     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
++    // SIM unsigned CAN zero bin: symmetric signed uncertainty, no sign inference.
++    if (rear_model_ == RearModel::DirectionalContact && p->speed_m_s == 0.)
++      o.R(0,0) += .00775 * .00775 / 3.;
+   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+     if (rear_model_ == RearModel::DirectionalContact) {
+       reason = "RADAR_INVALID";
+@@ -881,7 +869,14 @@ bool DelayedReplay::step(Snapshot& s,
+   const bool creep_ndt_scale = o.source == "LIDAR" && !stationary_ndt_scale &&
+       stationary_config_.creep_ndt_lateral_variance_scale > 1.0 &&
+       s.stationary.qualifiedCreep(e.stamp_ns, stationary_config_);
+-  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale;
++  // Same-view lateral map information is discounted over one second of
++  // 10 Hz scans. Retain a finite contribution even with no measured travel.
++  const bool repeated_view = rear_model_ == RearModel::DirectionalContact &&
++      o.source == "LIDAR" && o.R.rows() == 6 && e.robust_mode == SensorEvent::RobustMode::None &&
++      s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
++  const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) :
++      stationary_config_.creep_ndt_lateral_variance_scale;
++  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale || repeated_view;
+   const Eigen::MatrixXd stationary_base_R = ndt_scale ? o.R : Eigen::MatrixXd{};
+   const double stationary_base_nis_limit = ndt_scale ? o.nis_limit : 0.;
+   Eigen::VectorXd raw;
+@@ -983,7 +978,7 @@ bool DelayedReplay::step(Snapshot& s,
+       const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
+       const Eigen::Vector2d lateral(-forward.y(), forward.x());
+       const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
+-          (std::sqrt(stationary_config_.creep_ndt_lateral_variance_scale) - 1.) *
++          (std::sqrt(lateral_scale) - 1.) *
+           lateral * lateral.transpose();
+       Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
+       transform.topLeftCorner<2, 2>() = D;
+@@ -992,13 +987,6 @@ bool DelayedReplay::step(Snapshot& s,
+     o.nis_limit = 0.; // acceptance was decided under the base covariance
+     raw_nis = base_result.nis;
+   }
+-#ifdef ESKF_FA73_RESEARCH
+-  if (rear_model_ != RearModel::DirectionalContact && o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0. &&
+-      !std::getenv("FA73_NATIVE_MAP")) {
+-    // Finite total scan information for a repeated stationary viewpoint.
+-    o.R *= std::pow(1. + parked::age(e.stamp_ns), 2);
+-  }
+-#endif
+   const Estimate update_before = s.estimate;
+   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
+   auto r = josephUpdate(s.estimate, o, research_gain_rows);
+@@ -1092,9 +1080,9 @@ bool DelayedReplay::step(Snapshot& s,
+     }
+     r.stationary_ndt_horizontal_variance_scale = stationary_ndt_scale ?
+         stationary_config_.ndt_horizontal_variance_scale :
+-        (creep_ndt_scale ? stationary_config_.creep_ndt_lateral_variance_scale : 1.0);
++        (ndt_scale ? lateral_scale : 1.0);
+     r.stationary_ndt_scale_mode = stationary_ndt_scale ? "strict_xy" :
+-                                  (creep_ndt_scale ? "creep_lateral" : "none");
++                                  (repeated_view ? "rolling_lateral" : (creep_ndt_scale ? "creep_lateral" : "none"));
+     r.stationary_state_at_observation = stationaryStateName(s.stationary.state());
+     if (ndt_scale) {
+       r.raw_model_nis = raw_nis;
+diff --git a/test/test_fa74.cpp b/test/test_fa74.cpp
+index 2fb96c4..8e6698e 100644
+--- a/test/test_fa74.cpp
++++ b/test/test_fa74.cpp
+@@ -246,7 +246,7 @@ TEST(Directional, InstanceOwnership)
+ {
+   Estimate e;
+   e.x.stamp_ns=1000000000LL;
+-  e.x.v={1., .2, 0.};
++  e.x.v={1., .01, 0.};
+   e.P=initialCovariance();
+   ImuSample imu; imu.stamp_ns=e.x.stamp_ns; imu.force={0.,0.,9.80665};
+   const auto z=Eigen::Vector3d::Zero();
+@@ -271,7 +271,7 @@ TEST(Directional, InstanceOwnership)
+   }
+   EXPECT_EQ(native.rearStatus().applied,0u);
+   EXPECT_GT(soft.rearStatus().applied,0u);
+-  EXPECT_EQ(directional.rearStatus().applied,0u);
++  EXPECT_GT(directional.rearStatus().applied,0u);
+   ASSERT_TRUE(directional.rearStatus().directionalActive(imu.stamp_ns));
+   EXPECT_LT(std::abs(directional.current().x.v.y()),std::abs(native.current().x.v.y()));
+   EXPECT_TRUE(native.current().P.isApprox(native_ref.current().P,0.));
+diff --git a/test/test_fa75.cpp b/test/test_fa75.cpp
+new file mode 100644
+index 0000000..e6670a4
+--- /dev/null
++++ b/test/test_fa75.cpp
+@@ -0,0 +1,156 @@
++#include <gtest/gtest.h>
++#include "eskf_localizer/estimation/delayed_replay.hpp"
++#include "eskf_localizer/kalman_filter/covariance.hpp"
++#include <random>
++
++namespace eskf_localizer {
++namespace {
++using V = Eigen::Vector3d;
++constexpr int64_t start = 1000000000LL;
++struct Scenario {
++  double vx, ax, ay;
++  int optical_from;
++  bool quantized = false;
++  double roll_error = 0., bias = 0., noise = 0.;
++  bool slow = false;
++};
++// Straight motion on a fixed grade. A held acceleration starts at 0.5 s
++// and ends at 0.7 s. Samples at the right endpoint describe the next cell.
++Estimate straight(Scenario cfg, int hz = 100, bool split = false) {
++  const Eigen::Matrix3d R = so3Exp({.04,-.08,.3});
++  const V l(1.465,-.172,.353), optical(3.157,0.,.497);
++  Estimate e;
++  e.x.stamp_ns=start;
++  e.x.p=R*l;
++  e.x.v=R*V(cfg.vx,0,0);
++  e.x.R=R*so3Exp({cfg.roll_error,0,0});
++  e.P=initialCovariance();
++  ImuSample u;
++  u.stamp_ns=start;
++  u.force=-R.transpose()*ImuNoise{}.gravity_map_m_s2;
++  const V gravity=u.force;
++  DelayedReplay r(e,u,{},l,V::Zero(),optical-l,Eigen::Matrix3d::Identity());
++  r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
++  std::mt19937 gen(75);
++  std::normal_distribution<double> normal;
++  const int64_t dt=1000000000LL/hz;
++  const int64_t end = start + (cfg.slow ? 1500000000LL : 700000000LL);
++  const double duration = cfg.slow ? 1. : .2;
++  for(int i=1;i<=(cfg.slow?25:17)*hz/10;++i) {
++    const int64_t t=start+i*dt;
++    const double elapsed=std::clamp((t-start-500000000LL)*1e-9,0.,duration);
++    const double vx=cfg.vx+cfg.ax*elapsed,vy=cfg.ay*elapsed;
++    const bool ramp=t>=start+500000000LL && t<end;
++    u.stamp_ns=t;
++    u.force=gravity+V(ramp?cfg.ax:0.,(ramp?cfg.ay:0.)+cfg.bias+normal(gen)*cfg.noise,0.);
++    if(split) {
++      auto mid=u; mid.stamp_ns-=dt/2;
++      mid.force=gravity+((mid.stamp_ns>=start+500000000LL && mid.stamp_ns<end)?
++          V(cfg.ax,cfg.ay,0.):V::Zero());
++      EXPECT_TRUE(r.ingest({mid.stamp_ns,uint64_t(4*i-1),mid}).accepted);
++    }
++    EXPECT_TRUE(r.ingest({t,uint64_t(4*i),u}).accepted);
++    if(i%(hz/100)) continue;
++    WheelVelocityMeasurement w{cfg.quantized?std::trunc(std::abs(vx)/.00775)*.00775:vx,.01,t,true};
++    EXPECT_TRUE(r.ingest({t,uint64_t(4*i+1),w}).accepted);
++    if(cfg.optical_from<2000000000 && t-start>=cfg.optical_from) {
++      OpticalVelocityMeasurement z;
++      z.stamp_ns=t; z.status_good=true; z.use_x=false; z.use_y=true;
++      z.xy={vx,vy};
++      EXPECT_TRUE(r.ingest({t,uint64_t(4*i+2),z}).update.accepted);
++    }
++  }
++  e=r.current();
++  EXPECT_TRUE(validCovariance(e.P));
++  const V rear=R.transpose()*(e.x.p-e.x.R*l);
++  const double gain=duration*(1.+duration/2);
++  const V truth((1.5+duration)*cfg.vx+gain*cfg.ax,gain*cfg.ay,0.);
++  const double tolerance=cfg.quantized?.004:(cfg.bias||cfg.roll_error||cfg.noise?.025:1e-6);
++  EXPECT_LT((rear-truth).norm(),tolerance);
++  if(cfg.quantized) EXPECT_GT(e.P(3,3),cfg.vx*cfg.vx);
++  if(cfg.ay) EXPECT_NEAR((R.transpose()*e.x.v).y(),duration*cfg.ay,1e-6);
++  return e;
++}
++TEST(Physics, RestTiltBiasAndNoise) {
++  straight({0,0,0,0});
++  straight({0,0,0,0,false,.002});
++  straight({0,0,0,0,false,0,.01,.015});
++}
++TEST(Physics, RollingReverseLaunchBrakeAndBlindBin) {
++  for(double v:{-.002,.002,-.2,.2}) straight({v,0,0,0});
++  straight({0.,2.,0.,0}); straight({.4,-2.,0.,0});
++  straight({-.002,0.,0.,0,true});
++}
++TEST(Physics, TrueSlipWithWithoutAndRecoveringOptical) {
++  for(double v:{.05,.15,.5,-.15})
++    for(int from:{0,2000000000,850000000}) straight({1.,0.,v/.2,from});
++}
++TEST(Physics, SlowOnsetWithAndWithoutOptical) {
++  for(double v:{.05,.15,.5,-.15})
++    for(int from:{0,2000000000}) straight({1.,0.,v,from,false,0.,0.,0.,true});
++}
++TEST(Physics, RatesAndSubdivision) {
++  Scenario s{1.,0.,.75,0};
++  auto a=straight(s),b=straight(s,200),c=straight(s,100,true);
++  EXPECT_LT((a.x.p-b.x.p).norm(),1e-6);
++  EXPECT_LT((b.x.p-c.x.p).norm(),1e-6);
++  EXPECT_LT((b.P-c.P).norm(),1e-8);
++}
++TEST(Physics, TurningRigidBody) {
++  const V l(1.465,-.172,.353),opt(3.157,0.,.497),w(0,0,.25);
++  const V v=V(2,0,0)+w.cross(l);
++  Estimate e; e.x.stamp_ns=start; e.x.p=l; e.x.v=v; e.P=initialCovariance();
++  ImuSample u;u.omega=w;u.force=w.cross(v)-ImuNoise{}.gravity_map_m_s2;u.stamp_ns=start;
++  DelayedReplay r(e,u,{},l,V::Zero(),opt-l,Eigen::Matrix3d::Identity());
++  r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
++  for(int i=1;i<=100;++i){
++    u.stamp_ns+=10000000;
++    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i),u}).accepted);
++    WheelVelocityMeasurement m{2,.01,u.stamp_ns,true};
++    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i+1),m}).accepted);
++    OpticalVelocityMeasurement z;z.stamp_ns=u.stamp_ns; z.use_y=true;z.use_x=false;z.status_good=true;
++    z.xy=(V(2,0,0)+w.cross(opt)).head<2>();
++    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i+2),z}).update.accepted);
++  }
++  const auto& x=r.current().x;
++  EXPECT_LT((x.p-x.R*l-V(8*std::sin(.25),8*(1-std::cos(.25)),0)).norm(),1e-5);
++  EXPECT_EQ(r.rearStatus().applied,0u);
++}
++TEST(Physics, SmoothSlipRamp) {
++  for (double target : {.05, .15, .50, -.15}) {
++    for (bool optical : {false, true}) {
++      Estimate e;
++      e.x.stamp_ns = start;
++      e.x.v = {1., 0., 0.};
++      e.P = initialCovariance();
++      ImuSample u;
++      u.stamp_ns = start;
++      u.force = -ImuNoise{}.gravity_map_m_s2;
++      DelayedReplay r(e, u, {}, V::Zero(), V::Zero(), V::Zero(), Eigen::Matrix3d::Identity());
++      r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
++      auto speed = [target](int i) {
++        const double phase = std::clamp((i - 50) / 100., 0., 1.);
++        return target * .5 * (1. - std::cos(M_PI * phase));
++      };
++      for (int i = 1; i <= 250; ++i) {
++        u.stamp_ns += 10000000;
++        u.force.y() = (speed(i + 1) - speed(i)) / .01;
++        ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i), u}).accepted);
++        WheelVelocityMeasurement w{1., .01, u.stamp_ns, true};
++        ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i+1), w}).accepted);
++        if (optical) {
++          OpticalVelocityMeasurement z;
++          z.stamp_ns = u.stamp_ns;
++          z.xy = {1., speed(i)};
++          z.use_x = false;
++          z.use_y = z.status_good = true;
++          ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i+2), z}).update.accepted);
++        }
++      }
++      EXPECT_NEAR(r.current().x.p.y(), 1.5 * target, optical ? .004 : .015);
++      EXPECT_TRUE(validCovariance(r.current().P));
++    }
++  }
++}
++} // namespace
++} // namespace eskf_localizer

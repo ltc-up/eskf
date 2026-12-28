@@ -1,0 +1,20 @@
+{
+  "mcap": [
+    {
+      "file": "FA75_fault.mcap",
+      "messages": 4870247,
+      "topics": 228,
+      "crc": true,
+      "decoded_all": true
+    },
+    {
+      "file": "FA75_sim_closed.mcap",
+      "messages": 4941185,
+      "topics": 228,
+      "crc": true,
+      "decoded_all": true
+    }
+  ],
+  "missing": [],
+  "gui_tested": false
+}

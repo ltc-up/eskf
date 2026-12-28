@@ -1,0 +1,17 @@
+case,arm,stream,n,same_headers,max_pose_twist_diff
+fault,REF,0,40552,True,0.0
+fault,REF,1,40551,True,0.0
+fault,REF,2,37043,True,0.0
+fault,REF,3,40551,True,0.0
+fault,DIR,0,40552,True,0.0
+fault,DIR,1,40551,True,0.0
+fault,DIR,2,37043,True,0.0
+fault,DIR,3,40551,True,0.0
+sim_closed,REF,0,40552,True,0.0
+sim_closed,REF,1,40551,True,0.0
+sim_closed,REF,2,36145,True,0.0
+sim_closed,REF,3,40551,True,0.0
+sim_closed,DIR,0,40552,True,0.0
+sim_closed,DIR,1,40551,True,0.0
+sim_closed,DIR,2,36145,True,0.0
+sim_closed,DIR,3,40551,True,0.0
