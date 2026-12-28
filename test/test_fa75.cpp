@@ -1,0 +1,112 @@
+#include <gtest/gtest.h>
+#include "eskf_localizer/estimation/delayed_replay.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include <random>
+
+namespace eskf_localizer {
+namespace {
+using V = Eigen::Vector3d;
+constexpr int64_t start = 1000000000LL;
+struct Scenario {
+  double vx, ax, ay;
+  int optical_from;
+  bool quantized = false;
+  double roll_error = 0., bias = 0., noise = 0.;
+};
+// Straight motion on a fixed grade. A held acceleration starts at 0.5 s
+// and ends at 0.7 s. Samples at the right endpoint describe the next cell.
+Estimate straight(Scenario cfg, int hz = 100, bool split = false) {
+  const Eigen::Matrix3d R = so3Exp({.04,-.08,.3});
+  const V l(1.465,-.172,.353), optical(3.157,0.,.497);
+  Estimate e;
+  e.x.stamp_ns=start;
+  e.x.p=R*l;
+  e.x.v=R*V(cfg.vx,0,0);
+  e.x.R=R*so3Exp({cfg.roll_error,0,0});
+  e.P=initialCovariance();
+  ImuSample u;
+  u.stamp_ns=start;
+  u.force=-R.transpose()*ImuNoise{}.gravity_map_m_s2;
+  const V gravity=u.force;
+  DelayedReplay r(e,u,{},l,V::Zero(),optical-l,Eigen::Matrix3d::Identity());
+  r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+  std::mt19937 gen(75);
+  std::normal_distribution<double> normal;
+  const int64_t dt=1000000000LL/hz;
+  for(int i=1;i<=17*hz/10;++i) {
+    const int64_t t=start+i*dt;
+    const double elapsed=std::clamp((t-start-500000000LL)*1e-9,0.,.2);
+    const double vx=cfg.vx+cfg.ax*elapsed,vy=cfg.ay*elapsed;
+    const bool ramp=t>=start+500000000LL && t<start+700000000LL;
+    u.stamp_ns=t;
+    u.force=gravity+V(ramp?cfg.ax:0.,(ramp?cfg.ay:0.)+cfg.bias+normal(gen)*cfg.noise,0.);
+    if(split) {
+      auto mid=u; mid.stamp_ns-=dt/2;
+      mid.force=gravity+((mid.stamp_ns>=start+500000000LL && mid.stamp_ns<start+700000000LL)?
+          V(cfg.ax,cfg.ay,0.):V::Zero());
+      EXPECT_TRUE(r.ingest({mid.stamp_ns,uint64_t(4*i-1),mid}).accepted);
+    }
+    EXPECT_TRUE(r.ingest({t,uint64_t(4*i),u}).accepted);
+    if(i%(hz/100)) continue;
+    WheelVelocityMeasurement w{cfg.quantized?std::trunc(std::abs(vx)/.00775)*.00775:vx,.01,t,true};
+    EXPECT_TRUE(r.ingest({t,uint64_t(4*i+1),w}).accepted);
+    if(t-start>=cfg.optical_from) {
+      OpticalVelocityMeasurement z;
+      z.stamp_ns=t; z.status_good=true; z.use_x=false; z.use_y=true;
+      z.xy={vx,vy};
+      EXPECT_TRUE(r.ingest({t,uint64_t(4*i+2),z}).update.accepted);
+    }
+  }
+  e=r.current();
+  EXPECT_TRUE(validCovariance(e.P));
+  const V rear=R.transpose()*(e.x.p-e.x.R*l);
+  const V truth(1.7*cfg.vx+.22*cfg.ax,.22*cfg.ay,0.);
+  const double tolerance=cfg.quantized?.004:(cfg.bias||cfg.roll_error||cfg.noise?.025:1e-6);
+  EXPECT_LT((rear-truth).norm(),tolerance);
+  if(cfg.quantized) EXPECT_GT(e.P(3,3),cfg.vx*cfg.vx);
+  if(cfg.ay) EXPECT_NEAR((R.transpose()*e.x.v).y(),.2*cfg.ay,1e-6);
+  return e;
+}
+TEST(Physics, RestTiltBiasAndNoise) {
+  straight({0,0,0,0});
+  straight({0,0,0,0,false,.002});
+  straight({0,0,0,0,false,0,.01,.015});
+}
+TEST(Physics, RollingReverseLaunchBrakeAndBlindBin) {
+  for(double v:{-.002,.002,-.2,.2}) straight({v,0,0,0});
+  straight({0.,2.,0.,0}); straight({.4,-2.,0.,0});
+  straight({-.002,0.,0.,0,true});
+}
+TEST(Physics, TrueSlipWithWithoutAndRecoveringOptical) {
+  for(double v:{.05,.15,.5,-.15})
+    for(int from:{0,2000000000,850000000}) straight({1.,0.,v/.2,from});
+}
+TEST(Physics, RatesAndSubdivision) {
+  Scenario s{1.,0.,.75,0};
+  auto a=straight(s),b=straight(s,200),c=straight(s,100,true);
+  EXPECT_LT((a.x.p-b.x.p).norm(),1e-6);
+  EXPECT_LT((b.x.p-c.x.p).norm(),1e-6);
+  EXPECT_LT((b.P-c.P).norm(),1e-8);
+}
+TEST(Physics, TurningRigidBody) {
+  const V l(1.465,-.172,.353),opt(3.157,0.,.497),w(0,0,.25);
+  const V v=V(2,0,0)+w.cross(l);
+  Estimate e; e.x.stamp_ns=start; e.x.p=l; e.x.v=v; e.P=initialCovariance();
+  ImuSample u;u.omega=w;u.force=w.cross(v)-ImuNoise{}.gravity_map_m_s2;u.stamp_ns=start;
+  DelayedReplay r(e,u,{},l,V::Zero(),opt-l,Eigen::Matrix3d::Identity());
+  r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+  for(int i=1;i<=100;++i){
+    u.stamp_ns+=10000000;
+    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i),u}).accepted);
+    WheelVelocityMeasurement m{2,.01,u.stamp_ns,true};
+    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i+1),m}).accepted);
+    OpticalVelocityMeasurement z;z.stamp_ns=u.stamp_ns; z.use_y=true;z.use_x=false;z.status_good=true;
+    z.xy=(V(2,0,0)+w.cross(opt)).head<2>();
+    ASSERT_TRUE(r.ingest({u.stamp_ns,uint64_t(3*i+2),z}).update.accepted);
+  }
+  const auto& x=r.current().x;
+  EXPECT_LT((x.p-x.R*l-V(8*std::sin(.25),8*(1-std::cos(.25)),0)).norm(),1e-5);
+  EXPECT_EQ(r.rearStatus().applied,0u);
+}
+} // namespace
+} // namespace eskf_localizer
