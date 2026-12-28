@@ -202,3 +202,39 @@ TEST(Directional, RateAndEventSubdivision)
   // refinement. The exact OU sub-block is tested separately.
   EXPECT_LT((b.P-c.P).norm(),.5*(a.P-c.P).norm());
 }
+
+TEST(Directional, SlipVetoAndForcedModeRisk)
+{
+  LowSpeedGate gate;
+  int64_t t=1000000000LL;
+  auto tick=[&](double vx,double vy,double yaw) {
+    t+=10000000LL;
+    gate.longitudinal(t,vx);
+    gate.lateral(t,vy);
+    gate.directionalTick(t,yaw);
+  };
+  for(int i=0;i<40;++i) tick(-.002,0.,0.);
+  ASSERT_TRUE(gate.directionalActive(t));
+  for(int i=0;i<20;++i) tick(-.002,.8,0.);
+  EXPECT_FALSE(gate.directionalActive(t));
+  for(int i=0;i<120;++i) tick(-.002,0.,0.);
+  EXPECT_TRUE(gate.directionalActive(t));
+  tick(9.,0.,0.);
+  EXPECT_FALSE(gate.directionalActive(t));
+  for(int i=0;i<40;++i) tick(1.,0.,0.);
+  ASSERT_TRUE(gate.directionalActive(t));
+  tick(1.,0.,.2);
+  EXPECT_FALSE(gate.directionalActive(t));
+
+  // Deliberately force the contact model during an unobserved sustained slip.
+  // The resulting bias illustrates why qualification is necessary.
+  Estimate e;e.x.stamp_ns=1000000000LL;e.x.v={1.,.5,0.};
+  e.P=initialCovariance();
+  ImuSample u;u.stamp_ns=e.x.stamp_ns;u.omega.setZero();
+  u.force=-ImuNoise{}.gravity_map_m_s2;
+  PropagationMatrices m;Matrix15 q;
+  for(int i=0;i<100;++i)
+    ASSERT_TRUE(directional::predict(e,u,.01,{},Eigen::Vector3d::Zero(),m,q));
+  std::cout<<"Forced contact slip displacement "<<e.x.p.y()<<" m; true 0.5 m"<<std::endl;
+  EXPECT_GT(.5-e.x.p.y(),.3);
+}
