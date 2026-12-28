@@ -10,6 +10,9 @@
 #include "eskf_localizer/kalman_filter/parked.hpp"
 #include "eskf_localizer/kalman_filter/parked_schedule.hpp"
 #endif
+#ifdef ESKF_FA74_RESEARCH
+#include "eskf_localizer/kalman_filter/directional.hpp"
+#endif
 namespace eskf_localizer {
 
 namespace {
@@ -65,6 +68,16 @@ bool advanceWithHeld(Estimate& estimate,
         return false;
       }
       estimate = next;
+      continue;
+    }
+#endif
+#ifdef ESKF_FA74_RESEARCH
+    if (gate.directionalActive(estimate.x.stamp_ns)) {
+      PropagationMatrices m;
+      Matrix15 q;
+      if (!directional::predict(estimate,held,step_dt,noise,lever,m,q)) {
+        reason="DIRECTIONAL_PREDICTION";return false;
+      }
       continue;
     }
 #endif
@@ -315,6 +328,9 @@ bool DelayedReplay::step(Snapshot& s,
       }
     }
     const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
+#ifdef ESKF_FA74_RESEARCH
+    s.rear.directionalTick(e.stamp_ns,p->omega.z()-s.estimate.x.bg.z());
+#else
     if (rear_vehicle_) {
       s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
     } else if (rear_stddev_mps_ > 0. && !zupt_active &&
@@ -323,6 +339,7 @@ bool DelayedReplay::step(Snapshot& s,
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
       if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
     }
+#endif
     return true;
   }
   LinearizedObservation o;
@@ -1030,7 +1047,11 @@ bool DelayedReplay::step(Snapshot& s,
     r.robust_distance = robust_distance;
     r.gate_measurement_covariance = gate_R;
   }
+#ifdef ESKF_FA74_RESEARCH
+  if (r.accepted) {
+#else
   if (rear_stddev_mps_ > 0. && r.accepted) {
+#endif
     if (auto z = std::get_if<LidarPoseMeasurement>(&e.data)) {
       s.rear.scan(e.stamp_ns, z->p_base.head<2>());
     } else if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {

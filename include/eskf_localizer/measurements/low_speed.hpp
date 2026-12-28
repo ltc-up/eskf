@@ -58,6 +58,20 @@ struct LowSpeedGate {
     }
     ready = 0;
   }
+  // Directional rolling permits fresh lateral measurements and reverse motion.
+  void directionalTick(Time t, double yawRate) {
+    bool on = ready && t-ready >= 250000000;
+    bool good = fresh(t, imu, 25000000) && fresh(t, velocity, 100000000) &&
+                speed < (on ? 8. : 7.) && std::abs(yawRate) < (on ? .14 : .09) &&
+                (!fresh(t, side, 100000000) || std::abs(slip) < .35);
+    imu=t;
+    if (!good) { ready=0; reason=Conflict; return; }
+    if (!ready) ready=t;
+    reason=on ? Enabled : Waiting;
+  }
+  bool directionalActive(Time t) const {
+    return reason==Enabled && fresh(t,imu,25000000) && fresh(t,velocity,100000000);
+  }
   bool vehicleActive(Time t) const {
     return reason == Enabled && fresh(t, imu, 25000000) &&
            fresh(t, velocity, 60000000) && speed <= 8. && !fresh(t, side, 100000000);
