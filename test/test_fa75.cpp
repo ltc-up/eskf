@@ -116,5 +116,41 @@ TEST(Physics, TurningRigidBody) {
   EXPECT_LT((x.p-x.R*l-V(8*std::sin(.25),8*(1-std::cos(.25)),0)).norm(),1e-5);
   EXPECT_EQ(r.rearStatus().applied,0u);
 }
+TEST(Physics, SmoothSlipRamp) {
+  for (double target : {.05, .15, .50, -.15}) {
+    for (bool optical : {false, true}) {
+      Estimate e;
+      e.x.stamp_ns = start;
+      e.x.v = {1., 0., 0.};
+      e.P = initialCovariance();
+      ImuSample u;
+      u.stamp_ns = start;
+      u.force = -ImuNoise{}.gravity_map_m_s2;
+      DelayedReplay r(e, u, {}, V::Zero(), V::Zero(), V::Zero(), Eigen::Matrix3d::Identity());
+      r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+      auto speed = [target](int i) {
+        const double phase = std::clamp((i - 50) / 100., 0., 1.);
+        return target * .5 * (1. - std::cos(M_PI * phase));
+      };
+      for (int i = 1; i <= 250; ++i) {
+        u.stamp_ns += 10000000;
+        u.force.y() = (speed(i + 1) - speed(i)) / .01;
+        ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i), u}).accepted);
+        WheelVelocityMeasurement w{1., .01, u.stamp_ns, true};
+        ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i+1), w}).accepted);
+        if (optical) {
+          OpticalVelocityMeasurement z;
+          z.stamp_ns = u.stamp_ns;
+          z.xy = {1., speed(i)};
+          z.use_x = false;
+          z.use_y = z.status_good = true;
+          ASSERT_TRUE(r.ingest({u.stamp_ns, uint64_t(3*i+2), z}).update.accepted);
+        }
+      }
+      EXPECT_NEAR(r.current().x.p.y(), 1.5 * target, optical ? .004 : .015);
+      EXPECT_TRUE(validCovariance(r.current().P));
+    }
+  }
+}
 } // namespace
 } // namespace eskf_localizer
