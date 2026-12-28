@@ -1,0 +1,21 @@
+{
+  "linear": {
+    "max_batch_mean_cov_error": 4.996003610813204e-16,
+    "initial_relative_variance_max": 0.0,
+    "final_relative_covariance_eigenvalues": [
+      0.006011442022639551,
+      0.014752869580719394
+    ],
+    "pass": true
+  },
+  "geometry": {
+    "rear_jacobian_max_error": 1.7629184223544314e-10,
+    "reset_jacobian_max_error": 1.0953564444360353e-11,
+    "nonzero_lever_m": [
+      1.465,
+      0.172,
+      0.0403
+    ],
+    "pass_": true
+  }
+}
