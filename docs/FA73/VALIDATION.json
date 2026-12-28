@@ -1,0 +1,54 @@
+{
+  "mcap": [
+    {
+      "file": "FA73_fault.mcap",
+      "messages": 2775471,
+      "decoded_topics": 120,
+      "crc": true
+    },
+    {
+      "file": "FA73_fault_stop.mcap",
+      "messages": 73895,
+      "decoded_topics": 120,
+      "crc": true
+    },
+    {
+      "file": "FA73_l44.mcap",
+      "messages": 5260988,
+      "decoded_topics": 99,
+      "crc": true
+    },
+    {
+      "file": "FA73_l44_stop.mcap",
+      "messages": 411928,
+      "decoded_topics": 98,
+      "crc": true
+    },
+    {
+      "file": "FA73_l7.mcap",
+      "messages": 6956475,
+      "decoded_topics": 98,
+      "crc": true
+    },
+    {
+      "file": "FA73_l7_stop.mcap",
+      "messages": 1930816,
+      "decoded_topics": 98,
+      "crc": true
+    },
+    {
+      "file": "FA73_sim_closed.mcap",
+      "messages": 2823555,
+      "decoded_topics": 120,
+      "crc": true
+    },
+    {
+      "file": "FA73_sim_closed_stop.mcap",
+      "messages": 259673,
+      "decoded_topics": 120,
+      "crc": true
+    }
+  ],
+  "layout_missing": [],
+  "gui_tested": false
+}
