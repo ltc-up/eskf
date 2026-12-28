@@ -1,0 +1,58 @@
+[
+  {
+    "file": "FA71_sim_closed.mcap",
+    "messages": 941436,
+    "topics": 81,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_sim_closed_windows.mcap",
+    "messages": 196755,
+    "topics": 81,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_fault.mcap",
+    "messages": 896823,
+    "topics": 81,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_fault_windows.mcap",
+    "messages": 180937,
+    "topics": 81,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_l44.mcap",
+    "messages": 2449496,
+    "topics": 75,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_l44_windows.mcap",
+    "messages": 249544,
+    "topics": 75,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_l7.mcap",
+    "messages": 2984830,
+    "topics": 71,
+    "invalid": 0,
+    "xml_missing": []
+  },
+  {
+    "file": "FA71_l7_windows.mcap",
+    "messages": 708757,
+    "topics": 71,
+    "invalid": 0,
+    "xml_missing": []
+  }
+]

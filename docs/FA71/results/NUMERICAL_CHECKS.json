@@ -1,0 +1,38 @@
+[
+  {
+    "case": "sim_closed",
+    "final_steps": 16658,
+    "propagations": 16658,
+    "update_invocations": 12048,
+    "eskf_max_predict_error": 1.0408340855860843e-17,
+    "eskf_max_gain_error": 4.440892098500626e-16,
+    "prod_max_predict_error": 0.0
+  },
+  {
+    "case": "fault",
+    "final_steps": 12001,
+    "propagations": 12001,
+    "update_invocations": 7391,
+    "eskf_max_predict_error": 1.0408340855860843e-17,
+    "eskf_max_gain_error": 4.440892098500626e-16,
+    "prod_max_predict_error": 0.0
+  },
+  {
+    "case": "l44",
+    "final_steps": 26330,
+    "propagations": 26283,
+    "update_invocations": 13144,
+    "eskf_max_predict_error": 1.0408340855860843e-17,
+    "eskf_max_gain_error": 3.3306690738754696e-16,
+    "prod_max_predict_error": 0.0
+  },
+  {
+    "case": "l7",
+    "final_steps": 96806,
+    "propagations": 96785,
+    "update_invocations": 61370,
+    "eskf_max_predict_error": 6.938893903907228e-18,
+    "eskf_max_gain_error": 8.326672684688674e-17,
+    "prod_max_predict_error": 0.0
+  }
+]
