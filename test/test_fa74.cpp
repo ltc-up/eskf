@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <Eigen/Eigenvalues>
 #include "eskf_localizer/kalman_filter/directional.hpp"
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
@@ -56,7 +57,7 @@ TEST(Directional, ContactReactionPreservesLongitudinalMotion)
   EXPECT_NEAR(directional::rearY(x.x,u,Eigen::Vector3d::Zero()),.03*std::exp(-.01/directional::tau),1e-10);
   EXPECT_NEAR((before.x.R.transpose()*x.x.v).x(),-.002,1e-10);
   EXPECT_LT((q-q.transpose()).norm(),1e-12);
-  EXPECT_TRUE(validCovariance(q));
+  EXPECT_GE(Eigen::SelfAdjointEigenSolver<Matrix15>(q).eigenvalues().minCoeff(),-1e-12);
 }
 TEST(Directional, ContinuousNoiseComposition)
 {
