@@ -6,6 +6,10 @@
 
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 
+#ifdef ESKF_FA73_RESEARCH
+#include "eskf_localizer/kalman_filter/parked.hpp"
+#include "eskf_localizer/kalman_filter/parked_schedule.hpp"
+#endif
 namespace eskf_localizer {
 
 namespace {
@@ -46,6 +50,24 @@ bool advanceWithHeld(Estimate& estimate,
   const size_t steps = static_cast<size_t>(std::ceil(dt / max_step));
   const double step_dt = dt / static_cast<double>(steps);
   for (size_t i = 0; i < steps; ++i) {
+#ifdef ESKF_FA73_RESEARCH
+    if (parked::age(estimate.x.stamp_ns) >= 0.) {
+      Estimate next = estimate;
+      const auto obs = parked::likelihood(next.x, held, noise, step_dt);
+      const auto result = josephUpdate(next, obs);
+      if (!result.accepted) {
+        if (!propagate(estimate, held, step_dt, noise, &reason)) return false;
+        continue;
+      }
+      PropagationMatrices m;
+      if (!parked::predict(next, held, noise, step_dt, lever, m)) {
+        reason = "PARK_PREDICTION";
+        return false;
+      }
+      estimate = next;
+      continue;
+    }
+#endif
     const bool active = sigma > 0. && gate.vehicleActive(estimate.x.stamp_ns) &&
                         std::abs(held.omega.z() - estimate.x.bg.z()) <= .14 &&
                         estimate.x.v.norm() <= 8.;
@@ -196,6 +218,12 @@ bool DelayedReplay::step(Snapshot& s,
     }
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
+#ifdef ESKF_FA73_RESEARCH
+    if (parked::age(e.stamp_ns) >= 0.) {
+      s.held = *p;
+      return true;
+    }
+#endif
     const ImuSample previous_held = s.held;
     s.held = *p;
     UpdateResult stationary_update;
@@ -297,6 +325,15 @@ bool DelayedReplay::step(Snapshot& s,
     }
     return true;
   }
+#ifdef ESKF_FA73_RESEARCH
+  if (parked::age(e.stamp_ns) >= 0. &&
+      (std::holds_alternative<WheelVelocityMeasurement>(e.data) ||
+       std::holds_alternative<OpticalVelocityMeasurement>(e.data))) {
+    reason = "PARK_EVIDENCE_ONLY";
+    if (update) update->reason = reason;
+    return true;
+  }
+#endif
   LinearizedObservation o;
   uint8_t velocity_axes = 0;
   const auto& lidar_config = lidar_manager_.config();
@@ -943,6 +980,12 @@ bool DelayedReplay::step(Snapshot& s,
     o.nis_limit = 0.; // acceptance was decided under the base covariance
     raw_nis = base_result.nis;
   }
+#ifdef ESKF_FA73_RESEARCH
+  if (o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0.) {
+    // Finite total scan information for a repeated stationary viewpoint.
+    o.R *= std::pow(1. + parked::age(e.stamp_ns), 2);
+  }
+#endif
   const Estimate update_before = s.estimate;
   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
