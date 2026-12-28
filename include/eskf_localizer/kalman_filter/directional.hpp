@@ -17,13 +17,12 @@ inline EskfState contact(const EskfState& a, EskfState b, const ImuSample& u,
 {
   const double y0=rearY(a,u,l), y1=rearY(b,u,l);
   const double e=std::exp(-h/tau), d=-std::expm1(-h/tau);
-  const double k=tau*d/h;
-  // Constant inertial forcing over the interval. Integrate the damped
-  // velocity analytically and subtract the undamped trapezoid.
-  const double dy=(e-1)*y0+(k-1)*(y1-y0);
-  const double dp=(tau*d-h)*y0+(tau*(1-k)-.5*h)*(y1-y0);
-  b.p+=a.R*so3Exp(so3Log(a.R.transpose()*b.R)*.5)*Eigen::Vector3d::UnitY()*dp;
-  b.v+=b.R.col(1)*dy;
+  // Contact supplies the lateral reaction. Integrate the lateral OU
+  // velocity independently of the measured lateral specific force.
+  const Eigen::Vector3d normal=(a.R*so3Exp(so3Log(a.R.transpose()*b.R)*.5)).col(1);
+  const Eigen::Vector3d rear_delta=(b.p-b.R*l)-(a.p-a.R*l);
+  b.p+=normal*(tau*d*y0-normal.dot(rear_delta));
+  b.v+=b.R.col(1)*(e*y0-y1);
   return b;
 }
 inline Vector15 difference(const EskfState& a,const EskfState& b)
