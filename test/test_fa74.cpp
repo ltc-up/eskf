@@ -246,7 +246,7 @@ TEST(Directional, InstanceOwnership)
 {
   Estimate e;
   e.x.stamp_ns=1000000000LL;
-  e.x.v={1., .2, 0.};
+  e.x.v={1., .01, 0.};
   e.P=initialCovariance();
   ImuSample imu; imu.stamp_ns=e.x.stamp_ns; imu.force={0.,0.,9.80665};
   const auto z=Eigen::Vector3d::Zero();
@@ -271,7 +271,7 @@ TEST(Directional, InstanceOwnership)
   }
   EXPECT_EQ(native.rearStatus().applied,0u);
   EXPECT_GT(soft.rearStatus().applied,0u);
-  EXPECT_EQ(directional.rearStatus().applied,0u);
+  EXPECT_GT(directional.rearStatus().applied,0u);
   ASSERT_TRUE(directional.rearStatus().directionalActive(imu.stamp_ns));
   EXPECT_LT(std::abs(directional.current().x.v.y()),std::abs(native.current().x.v.y()));
   EXPECT_TRUE(native.current().P.isApprox(native_ref.current().P,0.));

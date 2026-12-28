@@ -6,7 +6,7 @@
 
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 
-#include "eskf_localizer/kalman_filter/directional.hpp"
+
 namespace eskf_localizer {
 
 namespace {
@@ -49,14 +49,6 @@ bool advanceWithHeld(Estimate& estimate,
   const size_t steps = static_cast<size_t>(std::ceil(dt / max_step));
   const double step_dt = dt / static_cast<double>(steps);
   for (size_t i = 0; i < steps; ++i) {
-    if (model == RearModel::DirectionalContact && gate.directionalActive(estimate.x.stamp_ns)) {
-      PropagationMatrices m;
-      Matrix15 q;
-      if (!directional::predict(estimate,held,step_dt,noise,lever,m,q)) {
-        reason="DIRECTIONAL_PREDICTION";return false;
-      }
-      continue;
-    }
     const bool kinematic = model == RearModel::Kinematic;
     const bool active = (kinematic || model == RearModel::Vehicle) &&
                         gate.vehicleActive(estimate.x.stamp_ns) &&
@@ -303,7 +295,20 @@ bool DelayedReplay::step(Snapshot& s,
     }
     const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
     if (rear_model_ == RearModel::DirectionalContact) {
-      s.rear.directionalTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
+      // Always propagate the held IMU. A rolling prior is a separate, finite
+      // information update, vetoed before fusion by evidence of side motion.
+      const auto& x = s.estimate.x;
+      const Eigen::Vector3d w = p->omega - x.bg;
+      const Eigen::Vector3d v = x.R.transpose() * x.v;
+      const double vy = (v - w.cross(imu_offset_)).y();
+      const double ay = (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 -
+                         w.cross(v)).y();
+      s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay);
+      if (s.rear.directionalActive(e.stamp_ns) && e.stamp_ns - s.rear.last >= 47500000) {
+        s.rear.last = e.stamp_ns;
+        const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
+        if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
+      }
     } else if (rear_model_ == RearModel::Vehicle || rear_model_ == RearModel::Kinematic) {
       s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
     } else if (rear_model_ == RearModel::SoftNHC && !zupt_active &&
