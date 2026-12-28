@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <Eigen/Eigenvalues>
 #include "eskf_localizer/kalman_filter/directional.hpp"
+#include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
 using namespace eskf_localizer;
@@ -122,4 +123,34 @@ TEST(Directional, CalibratedImuHandoffAndEvidenceExpiry)
   EXPECT_TRUE(gate.directionalActive(2390000000LL));
   gate.directionalTick(2500000000LL,0.);
   EXPECT_FALSE(gate.directionalActive(2500000000LL));
+}
+
+TEST(Directional, LateVelocityReplaysAcrossContactEntry)
+{
+  Estimate e;
+  e.x.stamp_ns=1000000000LL;
+  e.x.R=so3Exp({.08,-.1,.4});
+  e.x.v=e.x.R*Eigen::Vector3d(-.002,.01,0.);
+  e.P=initialCovariance();
+  ImuSample imu;
+  imu.stamp_ns=e.x.stamp_ns;
+  imu.force=-e.x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
+  DelayedReplay a(e,imu,{},Eigen::Vector3d(1.465,-.172,.353),{},{},Eigen::Matrix3d::Identity());
+  auto b=a;
+  WheelVelocityMeasurement first;
+  first.valid=true;first.speed_m_s=-.002;first.stamp_ns=1025000000LL;
+  for(int i=1;i<=40;++i){
+    imu.stamp_ns+=10000000LL;
+    if(i==3) ASSERT_TRUE(a.ingest({first.stamp_ns,99,first}).accepted);
+    ASSERT_TRUE(a.ingest({imu.stamp_ns,uint64_t(i),imu}).accepted);
+    ASSERT_TRUE(b.ingest({imu.stamp_ns,uint64_t(i),imu}).accepted);
+    if(i%5==0){
+      auto w=first;w.stamp_ns=imu.stamp_ns;
+      ASSERT_TRUE(a.ingest({w.stamp_ns,uint64_t(100+i),w}).accepted);
+      ASSERT_TRUE(b.ingest({w.stamp_ns,uint64_t(100+i),w}).accepted);
+    }
+  }
+  ASSERT_TRUE(b.ingest({first.stamp_ns,99,first}).accepted);
+  EXPECT_LT(directional::difference(a.current().x,b.current().x).norm(),1e-10);
+  EXPECT_LT((a.current().P-b.current().P).norm(),1e-10);
 }
