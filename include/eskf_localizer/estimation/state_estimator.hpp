@@ -37,6 +37,14 @@ public:
     replay_.configureLidar(c);
   }
 
+  using RearModel = DelayedReplay::RearModel;
+  void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
+  {
+    if (model == RearModel::DirectionalContact && radar_enabled_)
+      throw std::invalid_argument("directional contact excludes Radar");
+    replay_.configureRearModel(model, sigma, independent);
+  }
+
   void configureRearConstraint(double stddev_mps, bool vehicle = false, bool kinematic = false,
                                bool independent = false) {
     replay_.configureRearConstraint(stddev_mps, vehicle, kinematic, independent);
@@ -109,7 +117,12 @@ public:
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
 
-  void configureRadar(bool enabled) { radar_enabled_=enabled; }
+  void configureRadar(bool enabled)
+  {
+    if (enabled && replay_.rearModel() == RearModel::DirectionalContact)
+      throw std::invalid_argument("directional contact excludes Radar");
+    radar_enabled_ = enabled;
+  }
   bool initialized() const
   {
     return replay_.current().x.stamp_ns > 0;

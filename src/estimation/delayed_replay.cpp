@@ -10,9 +10,7 @@
 #include "eskf_localizer/kalman_filter/parked.hpp"
 #include "eskf_localizer/kalman_filter/parked_schedule.hpp"
 #endif
-#ifdef ESKF_FA74_RESEARCH
 #include "eskf_localizer/kalman_filter/directional.hpp"
-#endif
 namespace eskf_localizer {
 
 namespace {
@@ -29,12 +27,14 @@ double directionalDistance(const Eigen::VectorXd& residual,
   return std::sqrt(squared);
 }
 
+using RearModel = DelayedReplay::RearModel;
+
 bool advanceWithHeld(Estimate& estimate,
                      const ImuSample& held,
                      int64_t target_ns,
                      const ImuNoise& noise,
                      std::string& reason, const LowSpeedGate& gate,
-                     double sigma, const Eigen::Vector3d& lever, bool kinematic = false)
+                     RearModel model, double sigma, const Eigen::Vector3d& lever)
 {
   if (target_ns < estimate.x.stamp_ns) {
     reason = "LATE";
@@ -54,7 +54,7 @@ bool advanceWithHeld(Estimate& estimate,
   const double step_dt = dt / static_cast<double>(steps);
   for (size_t i = 0; i < steps; ++i) {
 #ifdef ESKF_FA73_RESEARCH
-    if (parked::age(estimate.x.stamp_ns) >= 0.) {
+    if (model != RearModel::DirectionalContact && parked::age(estimate.x.stamp_ns) >= 0.) {
       Estimate next = estimate;
       const auto obs = parked::likelihood(next.x, held, noise, step_dt);
       const auto result = josephUpdate(next, obs);
@@ -71,8 +71,7 @@ bool advanceWithHeld(Estimate& estimate,
       continue;
     }
 #endif
-#ifdef ESKF_FA74_RESEARCH
-    if (gate.directionalActive(estimate.x.stamp_ns)) {
+    if (model == RearModel::DirectionalContact && gate.directionalActive(estimate.x.stamp_ns)) {
       PropagationMatrices m;
       Matrix15 q;
       if (!directional::predict(estimate,held,step_dt,noise,lever,m,q)) {
@@ -80,8 +79,9 @@ bool advanceWithHeld(Estimate& estimate,
       }
       continue;
     }
-#endif
-    const bool active = sigma > 0. && gate.vehicleActive(estimate.x.stamp_ns) &&
+    const bool kinematic = model == RearModel::Kinematic;
+    const bool active = (kinematic || model == RearModel::Vehicle) &&
+                        gate.vehicleActive(estimate.x.stamp_ns) &&
                         std::abs(held.omega.z() - estimate.x.bg.z()) <= .14 &&
                         estimate.x.v.norm() <= 8.;
     if (!(active ? (kinematic ? propagateKinematic(estimate, held, step_dt, noise, lever, sigma, &reason) : propagateRear(estimate, held, step_dt, noise, lever, sigma, &reason))
@@ -136,6 +136,8 @@ void DelayedReplay::configureStationary(const StationaryConfig& config)
   if (!config.valid(&why)) {
     throw std::invalid_argument("stationary config: " + why);
   }
+  if (config.enabled && rear_model_ == RearModel::DirectionalContact)
+    throw std::invalid_argument("directional contact excludes stationary policies");
   const auto& lidar_config = lidar_manager_.config();
   const bool reduced_pose =
       lidar_config.reduced();
@@ -217,7 +219,7 @@ bool DelayedReplay::step(Snapshot& s,
       return false;
     }
   } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason, s.rear,
-                              rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_)) {
+                              rear_model_, rear_stddev_mps_, imu_offset_)) {
     return false;
   }
   if (handoff_config_.mode != RadarHandoffMode::Off) {
@@ -232,7 +234,7 @@ bool DelayedReplay::step(Snapshot& s,
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
 #ifdef ESKF_FA73_RESEARCH
-    if (parked::age(e.stamp_ns) >= 0.) {
+    if (rear_model_ != RearModel::DirectionalContact && parked::age(e.stamp_ns) >= 0.) {
       s.held = *p;
       return true;
     }
@@ -328,18 +330,16 @@ bool DelayedReplay::step(Snapshot& s,
       }
     }
     const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
-#ifdef ESKF_FA74_RESEARCH
-    s.rear.directionalTick(e.stamp_ns,p->omega.z()-s.estimate.x.bg.z());
-#else
-    if (rear_vehicle_) {
+    if (rear_model_ == RearModel::DirectionalContact) {
+      s.rear.directionalTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
+    } else if (rear_model_ == RearModel::Vehicle || rear_model_ == RearModel::Kinematic) {
       s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
-    } else if (rear_stddev_mps_ > 0. && !zupt_active &&
+    } else if (rear_model_ == RearModel::SoftNHC && !zupt_active &&
         s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z(), independent_nhc_)) {
       const auto observation =
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
       if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
     }
-#endif
     return true;
   }
   LinearizedObservation o;
@@ -573,6 +573,10 @@ bool DelayedReplay::step(Snapshot& s,
     velocity_axes = 1;
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+    if (rear_model_ == RearModel::DirectionalContact) {
+      reason = "RADAR_INVALID";
+      return true;
+    }
     if (stationary_config_.enabled) {
       bool radar_valid = false;
       bool complete = false;
@@ -989,7 +993,7 @@ bool DelayedReplay::step(Snapshot& s,
     raw_nis = base_result.nis;
   }
 #ifdef ESKF_FA73_RESEARCH
-  if (o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0. &&
+  if (rear_model_ != RearModel::DirectionalContact && o.source == "LIDAR" && parked::age(e.stamp_ns) >= 0. &&
       !std::getenv("FA73_NATIVE_MAP")) {
     // Finite total scan information for a repeated stationary viewpoint.
     o.R *= std::pow(1. + parked::age(e.stamp_ns), 2);
@@ -1047,11 +1051,7 @@ bool DelayedReplay::step(Snapshot& s,
     r.robust_distance = robust_distance;
     r.gate_measurement_covariance = gate_R;
   }
-#ifdef ESKF_FA74_RESEARCH
-  if (r.accepted) {
-#else
-  if (rear_stddev_mps_ > 0. && r.accepted) {
-#endif
+  if (rear_model_ != RearModel::Inertial && r.accepted) {
     if (auto z = std::get_if<LidarPoseMeasurement>(&e.data)) {
       s.rear.scan(e.stamp_ns, z->p_base.head<2>());
     } else if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
@@ -1345,7 +1345,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         return stationaryPropagate(out, t, noise_, stationary_config_, &why);
       }
       return advanceWithHeld(out, snapshots_[last].held, t, noise_, why,
-                             snapshots_[last].rear, rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_);
+                             snapshots_[last].rear, rear_model_, rear_stddev_mps_, imu_offset_);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
@@ -1356,7 +1356,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
           return false;
         }
       } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why, prev.rear,
-                                  rear_vehicle_ ? rear_stddev_mps_ : 0., imu_offset_, rear_kinematic_)) {
+                                  rear_model_, rear_stddev_mps_, imu_offset_)) {
         return false;
       }
       out = prev.estimate;

@@ -230,20 +230,43 @@ public:
     return lidar_manager_.phaseAt(lidarState(), now_ns);
   }
 
-  /// Enable only for a new replay epoch. Zero preserves the legacy model.
+  // One owner for the entire replay epoch, including historical queries.
+  enum class RearModel { Inertial, SoftNHC, Vehicle, Kinematic, DirectionalContact };
+  RearModel rearModel() const { return rear_model_; }
+  void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
+  {
+    if (!events_.empty()) throw std::logic_error("rear model requires empty replay epoch");
+    if (independent && model != RearModel::SoftNHC)
+      throw std::invalid_argument("Independent gate requires soft NHC");
+    switch (model) {
+      case RearModel::DirectionalContact:
+        if (stationary_config_.enabled)
+          throw std::invalid_argument("directional contact excludes stationary policies");
+        [[fallthrough]];
+      case RearModel::Inertial:
+        if (sigma != 0.) throw std::invalid_argument("unexpected rear sigma");
+        break;
+      case RearModel::SoftNHC:
+      case RearModel::Vehicle:
+      case RearModel::Kinematic:
+        if (!std::isfinite(sigma) || sigma < .02 || sigma > 1.)
+          throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
+        break;
+      default:
+        throw std::invalid_argument("unknown rear model");
+    }
+    independent_nhc_ = independent;
+    rear_model_ = model;
+    rear_stddev_mps_ = sigma;
+  }
+
   void configureRearConstraint(double stddev_mps, bool vehicle = false, bool kinematic = false,
                                bool independent = false)
   {
-    if (!events_.empty()) throw std::logic_error("NHC requires empty replay epoch");
-    if (stddev_mps != 0. && (!std::isfinite(stddev_mps) || stddev_mps < .02 || stddev_mps > 1.))
-      throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
-    if (vehicle && stddev_mps == 0.) throw std::invalid_argument("Missing vehicle noise");
-    if (independent && (vehicle || kinematic || stddev_mps == 0.))
-      throw std::invalid_argument("Independent gate requires soft NHC");
-    independent_nhc_ = independent;
-    rear_vehicle_ = vehicle;
-    rear_kinematic_ = kinematic;
-    rear_stddev_mps_ = stddev_mps;
+    if (kinematic && !vehicle) throw std::invalid_argument("kinematic requires vehicle process");
+    const auto model = vehicle ? (kinematic ? RearModel::Kinematic : RearModel::Vehicle)
+                               : (stddev_mps == 0. ? RearModel::Inertial : RearModel::SoftNHC);
+    configureRearModel(model, stddev_mps, independent);
   }
   LowSpeedGate rearStatus() const
   {
@@ -328,8 +351,7 @@ private:
   WheelVelocityObservation wheel_;
   Eigen::Vector3d imu_offset_, optical_offset_;
   bool independent_nhc_ = false;
-  bool rear_vehicle_ = false;
-  bool rear_kinematic_ = false;
+  RearModel rear_model_ = RearModel::Inertial;
   double rear_stddev_mps_ = 0.;
   StationaryConfig stationary_config_{};
   RadarHandoffConfig handoff_config_{};

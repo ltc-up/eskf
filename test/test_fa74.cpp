@@ -136,6 +136,7 @@ TEST(Directional, LateVelocityReplaysAcrossContactEntry)
   imu.stamp_ns=e.x.stamp_ns;
   imu.force=-e.x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
   DelayedReplay a(e,imu,{},Eigen::Vector3d(1.465,-.172,.353),{},{},Eigen::Matrix3d::Identity());
+  a.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
   auto b=a;
   WheelVelocityMeasurement first;
   first.valid=true;first.speed_m_s=-.002;first.stamp_ns=1025000000LL;
@@ -151,6 +152,8 @@ TEST(Directional, LateVelocityReplaysAcrossContactEntry)
     }
   }
   ASSERT_TRUE(b.ingest({first.stamp_ns,99,first}).accepted);
+  ASSERT_TRUE(b.rearStatus().directionalActive(imu.stamp_ns));
+  EXPECT_EQ(a.rearStatus().ready, b.rearStatus().ready);
   EXPECT_LT(directional::difference(a.current().x,b.current().x).norm(),1e-10);
   EXPECT_LT((a.current().P-b.current().P).norm(),1e-10);
 }
@@ -237,4 +240,45 @@ TEST(Directional, SlipVetoAndForcedModeRisk)
     ASSERT_TRUE(directional::predict(e,u,.01,{},Eigen::Vector3d::Zero(),m,q));
   std::cout<<"Forced contact slip displacement "<<e.x.p.y()<<" m; true 0.5 m"<<std::endl;
   EXPECT_GT(.5-e.x.p.y(),.3);
+}
+
+TEST(Directional, InstanceOwnership)
+{
+  Estimate e;
+  e.x.stamp_ns=1000000000LL;
+  e.x.v={1., .2, 0.};
+  e.P=initialCovariance();
+  ImuSample imu; imu.stamp_ns=e.x.stamp_ns; imu.force={0.,0.,9.80665};
+  const auto z=Eigen::Vector3d::Zero();
+  auto make=[&]{ return DelayedReplay(e,imu,{},z,z,z,Eigen::Matrix3d::Identity()); };
+  auto native=make(), native_ref=make(), soft=make(), directional=make();
+  using Mode=DelayedReplay::RearModel;
+  soft.configureRearConstraint(.175,false,false,true);
+  directional.configureRearModel(Mode::DirectionalContact);
+  EXPECT_EQ(native.rearModel(),Mode::Inertial);
+  EXPECT_EQ(soft.rearModel(),Mode::SoftNHC);
+  EXPECT_EQ(directional.rearModel(),Mode::DirectionalContact);
+  EXPECT_THROW(directional.configureRearModel(Mode::DirectionalContact,.175),std::invalid_argument);
+  StationaryConfig stationary; stationary.enabled=true;
+  EXPECT_THROW(directional.configureStationary(stationary),std::invalid_argument);
+  for(int i=1;i<=80;++i){
+    imu.stamp_ns+=10000000LL;
+    WheelVelocityMeasurement w{1.,.01,imu.stamp_ns,true};
+    for(auto *r:{&native,&soft,&directional,&native_ref}){
+      ASSERT_TRUE(r->ingest({imu.stamp_ns,uint64_t(2*i),imu}).accepted);
+      ASSERT_TRUE(r->ingest({imu.stamp_ns,uint64_t(2*i+1),w}).accepted);
+    }
+  }
+  EXPECT_EQ(native.rearStatus().applied,0u);
+  EXPECT_GT(soft.rearStatus().applied,0u);
+  EXPECT_EQ(directional.rearStatus().applied,0u);
+  ASSERT_TRUE(directional.rearStatus().directionalActive(imu.stamp_ns));
+  EXPECT_LT(std::abs(directional.current().x.v.y()),std::abs(native.current().x.v.y()));
+  EXPECT_TRUE(native.current().P.isApprox(native_ref.current().P,0.));
+  EXPECT_TRUE(native.current().x.v.isApprox(native_ref.current().x.v,0.));
+  EXPECT_THROW(directional.configureRearModel(Mode::Inertial),std::logic_error);
+  Estimate n,d;
+  ASSERT_TRUE(native.at(imu.stamp_ns-5000000LL,n));
+  ASSERT_TRUE(directional.at(imu.stamp_ns-5000000LL,d));
+  EXPECT_LT(std::abs(d.x.v.y()),std::abs(n.x.v.y()));
 }

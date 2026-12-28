@@ -63,9 +63,9 @@ add_library(eskf_core STATIC
 )
 target_include_directories(eskf_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(eskf_core Eigen3::Eigen)
-option(ESKF_FA74_RESEARCH "Enable FA74 directional contact research model" OFF)
+option(ESKF_FA74_RESEARCH "Deprecated compatibility flag (no model selection)" OFF)
 if(ESKF_FA74_RESEARCH)
-  target_compile_definitions(eskf_core PRIVATE ESKF_FA74_RESEARCH)
+  message(WARNING "FA74 is per estimator. Select nhc.directional_contact explicitly.")
 endif()
 add_library(eskf_ros STATIC
   src/adapters/imu_adapter.cpp
