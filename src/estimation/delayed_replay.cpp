@@ -303,8 +303,10 @@ bool DelayedReplay::step(Snapshot& s,
       const double vy = (v - w.cross(imu_offset_)).y();
       const double ay = (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 -
                          w.cross(v)).y();
-      s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay);
-      if (s.rear.directionalActive(e.stamp_ns) && e.stamp_ns - s.rear.last >= 47500000) {
+      const bool transient = std::abs(p->force.y() - previous_held.force.y()) > .04;
+      s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay, transient);
+      if (s.rear.directionalActive(e.stamp_ns) && e.stamp_ns - s.rear.last >= 47500000 &&
+          (!s.rear.lateral_release || e.stamp_ns - s.rear.lateral_release >= 1047500000LL)) {
         s.rear.last = e.stamp_ns;
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
@@ -514,7 +516,7 @@ bool DelayedReplay::step(Snapshot& s,
     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
     if (rear_model_ == RearModel::DirectionalContact) {
       if (masked.use_x && masked.xy.x() == 0.) o.R(0,0) += .01 * .01 / 3.;
-      if (masked.use_y && masked.xy.y() == 0.) o.R.bottomRightCorner<1,1>()(0,0) += .01 * .01 / 3.;
+      if (masked.use_y && masked.xy.y() == 0.) o.R(o.R.rows()-1,o.R.cols()-1) += .01 * .01 / 3.;
     }
     // This physical residual bound precedes the statistical NIS test.
     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {

@@ -10,6 +10,7 @@ struct LowSpeedGate {
   using Time = int64_t;
   uint64_t applied = 0;
   Time lidar = 0, anchor = 0, velocity = 0, side = 0, imu = 0, ready = 0, last = 0, span = 0;
+  Time lateral_release = 0;
   Eigen::Vector2d start = Eigen::Vector2d::Zero();
   double translation = 1e6, speed = 1e6, slip = 0;
   enum Reason { Stale, MovingFast, Turn, Conflict, Waiting, Enabled } reason = Stale;
@@ -59,9 +60,11 @@ struct LowSpeedGate {
     ready = 0;
   }
   // Directional rolling permits fresh lateral measurements and reverse motion.
-  void directionalTick(Time t, double yawRate, double vy = 0., double ay = 0.) {
+  void directionalTick(Time t, double yawRate, double vy = 0., double ay = 0., bool transient = false) {
+    // Release for one second so a slow ramp can accumulate inertial evidence.
+    if (transient && directionalActive(imu)) lateral_release = t;
     bool on = ready && t-ready >= 250000000;
-    bool good = fresh(t, imu, 25000000) && fresh(t, velocity, 100000000) &&
+    bool good = !transient && fresh(t, imu, 25000000) && fresh(t, velocity, 100000000) &&
                 speed < (on ? 8. : 7.) && std::abs(yawRate) < (on ? .14 : .09) &&
                 std::abs(vy) < .04 && std::abs(ay) < .20 &&
                 (!fresh(t, side, 100000000) || std::abs(slip) < .02);

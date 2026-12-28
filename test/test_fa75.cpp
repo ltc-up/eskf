@@ -12,6 +12,7 @@ struct Scenario {
   int optical_from;
   bool quantized = false;
   double roll_error = 0., bias = 0., noise = 0.;
+  bool slow = false;
 };
 // Straight motion on a fixed grade. A held acceleration starts at 0.5 s
 // and ends at 0.7 s. Samples at the right endpoint describe the next cell.
@@ -33,16 +34,18 @@ Estimate straight(Scenario cfg, int hz = 100, bool split = false) {
   std::mt19937 gen(75);
   std::normal_distribution<double> normal;
   const int64_t dt=1000000000LL/hz;
-  for(int i=1;i<=17*hz/10;++i) {
+  const int64_t end = start + (cfg.slow ? 1500000000LL : 700000000LL);
+  const double duration = cfg.slow ? 1. : .2;
+  for(int i=1;i<=(cfg.slow?25:17)*hz/10;++i) {
     const int64_t t=start+i*dt;
-    const double elapsed=std::clamp((t-start-500000000LL)*1e-9,0.,.2);
+    const double elapsed=std::clamp((t-start-500000000LL)*1e-9,0.,duration);
     const double vx=cfg.vx+cfg.ax*elapsed,vy=cfg.ay*elapsed;
-    const bool ramp=t>=start+500000000LL && t<start+700000000LL;
+    const bool ramp=t>=start+500000000LL && t<end;
     u.stamp_ns=t;
     u.force=gravity+V(ramp?cfg.ax:0.,(ramp?cfg.ay:0.)+cfg.bias+normal(gen)*cfg.noise,0.);
     if(split) {
       auto mid=u; mid.stamp_ns-=dt/2;
-      mid.force=gravity+((mid.stamp_ns>=start+500000000LL && mid.stamp_ns<start+700000000LL)?
+      mid.force=gravity+((mid.stamp_ns>=start+500000000LL && mid.stamp_ns<end)?
           V(cfg.ax,cfg.ay,0.):V::Zero());
       EXPECT_TRUE(r.ingest({mid.stamp_ns,uint64_t(4*i-1),mid}).accepted);
     }
@@ -50,7 +53,7 @@ Estimate straight(Scenario cfg, int hz = 100, bool split = false) {
     if(i%(hz/100)) continue;
     WheelVelocityMeasurement w{cfg.quantized?std::trunc(std::abs(vx)/.00775)*.00775:vx,.01,t,true};
     EXPECT_TRUE(r.ingest({t,uint64_t(4*i+1),w}).accepted);
-    if(t-start>=cfg.optical_from) {
+    if(cfg.optical_from<2000000000 && t-start>=cfg.optical_from) {
       OpticalVelocityMeasurement z;
       z.stamp_ns=t; z.status_good=true; z.use_x=false; z.use_y=true;
       z.xy={vx,vy};
@@ -60,11 +63,12 @@ Estimate straight(Scenario cfg, int hz = 100, bool split = false) {
   e=r.current();
   EXPECT_TRUE(validCovariance(e.P));
   const V rear=R.transpose()*(e.x.p-e.x.R*l);
-  const V truth(1.7*cfg.vx+.22*cfg.ax,.22*cfg.ay,0.);
+  const double gain=duration*(1.+duration/2);
+  const V truth((1.5+duration)*cfg.vx+gain*cfg.ax,gain*cfg.ay,0.);
   const double tolerance=cfg.quantized?.004:(cfg.bias||cfg.roll_error||cfg.noise?.025:1e-6);
   EXPECT_LT((rear-truth).norm(),tolerance);
   if(cfg.quantized) EXPECT_GT(e.P(3,3),cfg.vx*cfg.vx);
-  if(cfg.ay) EXPECT_NEAR((R.transpose()*e.x.v).y(),.2*cfg.ay,1e-6);
+  if(cfg.ay) EXPECT_NEAR((R.transpose()*e.x.v).y(),duration*cfg.ay,1e-6);
   return e;
 }
 TEST(Physics, RestTiltBiasAndNoise) {
@@ -80,6 +84,10 @@ TEST(Physics, RollingReverseLaunchBrakeAndBlindBin) {
 TEST(Physics, TrueSlipWithWithoutAndRecoveringOptical) {
   for(double v:{.05,.15,.5,-.15})
     for(int from:{0,2000000000,850000000}) straight({1.,0.,v/.2,from});
+}
+TEST(Physics, SlowOnsetWithAndWithoutOptical) {
+  for(double v:{.05,.15,.5,-.15})
+    for(int from:{0,2000000000}) straight({1.,0.,v,from,false,0.,0.,0.,true});
 }
 TEST(Physics, RatesAndSubdivision) {
   Scenario s{1.,0.,.75,0};
