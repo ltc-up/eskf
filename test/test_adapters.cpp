@@ -874,3 +874,27 @@ TEST(DPairGate, CompleteFutureTripleWaitsForPhysicalTimeWithoutReplacingPriorPai
   EXPECT_TRUE(g.takeReady(f.t+10000000,f.wall+std::chrono::milliseconds(10)));
   EXPECT_EQ(g.stamp(),f.t+10000000);
 }
+
+TEST(DPairGate, FuturePartialExpiryDoesNotRetireOtherHeadersOrMaskRevocation)
+{
+  using namespace std::chrono_literals;
+  for (bool revoke : {false, true}) {
+    PairFixture f, future;
+    PairFixture::Gate gate;
+    future.raw->header.stamp.nanosec = 10000000;
+    gate.put(future.raw, {}, {}, f.t, f.wall);
+    gate.put(f.raw, {}, {}, f.t, f.wall + 40ms);
+    gate.put({}, f.d, {}, f.t, f.wall + 41ms);
+    if (revoke) {
+      ASSERT_TRUE(gate.put({}, {}, f.health, f.t, f.wall + 42ms));
+      f.health->status[0].message = "INACTIVE";
+      gate.put({}, {}, f.health, f.t, f.wall + 51ms);
+      EXPECT_FALSE(gate.valid());
+    } else {
+      EXPECT_TRUE(gate.put({}, {}, f.health, f.t, f.wall + 51ms));
+      EXPECT_EQ(gate.firstReceipt(), f.wall + 40ms);
+    }
+    gate.put(future.raw, {}, {}, f.t, f.wall + 52ms);
+    EXPECT_EQ(gate.pending(), 0u);
+  }
+}

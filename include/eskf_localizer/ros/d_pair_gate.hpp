@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <set>
 #include <limits>
 #include <optional>
 #include <string>
@@ -27,11 +28,20 @@ public:
 
   void tick(int64_t now, Clock::time_point wall)
   {
-    if (now < clock_) { entries_.clear(); floor_=retired_floor_=0; valid_=false; }
+    if (now < clock_) { entries_.clear(); expired_.clear(); floor_=retired_floor_=0; valid_=false; }
     clock_=now;
+    expired_.erase(expired_.begin(), expired_.lower_bound(now-kDeadlineNs));
     for(auto it=entries_.begin();it!=entries_.end();) {
       if (it->first < now-kDeadlineNs || wall-it->second.first>std::chrono::nanoseconds(kDeadlineNs)) {
-        retired_floor_=std::max(retired_floor_,it->first);
+        // Steady expiry is per Header. A future partial can expire before
+        // an older, still fresh triple while ROS time is paused.
+        if (it->first >= now-kDeadlineNs) {
+          expired_.insert(it->first);
+          if (expired_.size() > kCapacity) {
+            retired_floor_ = std::max(retired_floor_, *expired_.begin());
+            expired_.erase(expired_.begin());
+          }
+        }
         it=entries_.erase(it);
       } else ++it;
     }
@@ -52,11 +62,10 @@ public:
     const auto& head = raw?raw->header:d?d->header:h->header;
     const int64_t t=int64_t(head.stamp.sec)*1000000000LL + head.stamp.nanosec;
     if (now<=0 || t<=0 || head.stamp.nanosec>=1000000000U || std::abs(t-now)>kDeadlineNs) return {};
-    if (t<=retired_floor_) return {}; // expiry is final within one clock epoch
     const bool valid_h = !h || (h->status.size()==1 && h->status[0].name=="rear_tracker" &&
          h->status[0].hardware_id=="research" && h->status[0].level==0 && h->status[0].message=="VALID");
     if (!valid_h) { invalidate(t); return {}; }
-    if (t<=std::max(floor_,retired_floor_)) return {}; // expired or accepted Headers cannot restart pairing
+    if (expired_.count(t) || t<=std::max(floor_,retired_floor_)) return {}; // expired or accepted Headers cannot restart pairing
     auto [it,inserted]=entries_.try_emplace(t);
     if (inserted) it->second.first=wall;
     auto& i=it->second;
@@ -107,6 +116,7 @@ public:
 private:
   struct Item { O::ConstSharedPtr raw,d;H::ConstSharedPtr health;Clock::time_point first{}; };
   std::map<int64_t,Item> entries_;
+  std::set<int64_t> expired_;
   int64_t floor_=0,retired_floor_=0,clock_=0;
   Clock::time_point received_{};
   bool valid_=false;
