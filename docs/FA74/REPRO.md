@@ -1,5 +1,7 @@
 # 复现
 
+> 历史复现说明：本文件描述 5300726 时的编译宏实现。FA74B 将其改为实例级配置，原宏不再切换模型；不要在当前工作树直接按旧宏假设运行历史脚本。原实验产物和源码提交仍可审计。FA74B 复现使用其独立文档和运行参数。
+
 研究 checkout 为 ~/flyagle/eskf_localizer。数据和产物在 /media/ltc/新加卷/autoeagle/eskf_data/experiments/FA74。脚本依赖既有 FA57、FA69、FA71、FA72、FA73 外置实验材料。不要在生产仓构建。ROS Jazzy 和项目消息 overlay 需可用。
 
 ## 研究构建
