@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <iterator>
 
 #include <Eigen/Cholesky>
 
@@ -1082,8 +1083,12 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   }
   // Callback-generated IDs alone cannot detect retransmissions. Sensor identity is the
   // Header stamp and observation channel; Kistler x/y split is intentional.
-  for (const auto& prior : events_) {
-    if (prior.stamp_ns != e.stamp_ns || prior.data.index() != e.data.index()) {
+  const auto first = std::lower_bound(events_.begin(), events_.end(), e.stamp_ns,
+      [](const SensorEvent& event, int64_t stamp) { return event.stamp_ns < stamp; });
+  for (auto prior_it = first; prior_it != events_.end() && prior_it->stamp_ns == e.stamp_ns;
+       ++prior_it) {
+    const auto& prior = *prior_it;
+    if (prior.data.index() != e.data.index()) {
       continue;
     }
     const auto* a = std::get_if<OpticalVelocityMeasurement>(&prior.data);
@@ -1117,9 +1122,13 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   events_.insert(it, e);
   const size_t start = std::min(index, snapshots_.size());
   // Preserve the affected suffix so an IMU gap cannot leave partial replay state committed.
-  const std::deque<Snapshot> displaced(snapshots_.begin() + start, snapshots_.end());
+  std::vector<Snapshot> displaced(std::make_move_iterator(snapshots_.begin() + start),
+                                  std::make_move_iterator(snapshots_.end()));
   const std::deque<ReplayDecision> displaced_decisions(decisions_.begin() + start,
                                                        decisions_.end());
+  auto restore_snapshots = [&]() {
+    for (auto& snapshot : displaced) snapshots_.push_back(std::move(snapshot));
+  };
   while (snapshots_.size() > start) {
     snapshots_.pop_back();
   }
@@ -1163,7 +1172,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
             !std::get<RadarLateralMeasurement>(e.data).hasReplayEvidence())) &&
           !inserted_update.accepted) {
         events_.erase(events_.begin() + index);
-        snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+        restore_snapshots();
         decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
         return {false, reason, 0, std::move(inserted_update)};
       }
@@ -1188,7 +1197,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     while (decisions_.size() > start) {
       decisions_.pop_back();
     }
-    snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
+    restore_snapshots();
     decisions_.insert(decisions_.end(), displaced_decisions.begin(), displaced_decisions.end());
     // The inserted event did not commit. Do not expose its temporary update as
     // an observation correction when a later replay step forced transaction rollback.
@@ -1201,12 +1210,15 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   // the checkpoint forward while retaining the configured rollback horizon.
   seen_.insert(e.id);
   std::vector<ReplayDecision> revised_decisions;
+  // Insertion shifts each retained decision by exactly one slot. Avoid an
+  // O(history * replayed) search for every delayed sensor packet.
+  size_t revised_index = start + 1;
   for (const auto& old : displaced_decisions) {
-    const auto updated = finalDecision(old.id);
-    if (updated && (updated->reason != old.reason ||
-                    updated->measurement_accepted != old.measurement_accepted ||
-                    updated->fused_velocity_axes != old.fused_velocity_axes)) {
-      revised_decisions.push_back(*updated);
+    const auto& updated = decisions_[revised_index++];
+    if (updated.reason != old.reason ||
+        updated.measurement_accepted != old.measurement_accepted ||
+        updated.fused_velocity_axes != old.fused_velocity_axes) {
+      revised_decisions.push_back(updated);
     }
   }
   const int64_t newest = current().x.stamp_ns;
