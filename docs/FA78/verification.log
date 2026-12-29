@@ -1,0 +1,8 @@
+sim_closed A same physical inventory state plus marginal sigma max 0.0
+sim_closed B same physical inventory state plus marginal sigma max 0.0
+sim_closed same Header baseline n/rms/p99/max mm 36055 0.10651527089768859 0.6532090583786277 1.5398558085635075
+fault A same physical inventory state plus marginal sigma max 0.0
+fault B same physical inventory state plus marginal sigma max 0.0
+fault same Header baseline n/rms/p99/max mm 36949 0.1138020856547651 0.6928504999811255 1.5431073628253729
+Native RearTracker vs common Python implementation 40552 max difference 5.551115123125783e-17 PASS
+PASS

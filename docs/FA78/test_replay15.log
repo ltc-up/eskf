@@ -1,0 +1,5 @@
+sim_closed A same physical inventory state plus marginal sigma max 0.0
+sim_closed B same physical inventory state plus marginal sigma max 0.0
+fault A same physical inventory state plus marginal sigma max 0.0
+fault B same physical inventory state plus marginal sigma max 0.0
+PASS

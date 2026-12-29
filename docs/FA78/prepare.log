@@ -1,0 +1,8 @@
+sim_closed_base ideal 102419 Counter({2: 40553, 0: 40552, 1: 17261, 3: 4053}) 40552 blocked 0
+sim_closed_base arrival 102419 Counter({2: 40553, 0: 40552, 1: 17261, 3: 4053}) 40552 blocked 0
+fault_base ideal 88118 Counter({0: 40552, 2: 26264, 1: 17261, 3: 4041}) 40552 blocked 0
+fault_base arrival 88118 Counter({0: 40552, 2: 26264, 1: 17261, 3: 4041}) 40552 blocked 0
+sim_closed_dropout ideal 102383 Counter({0: 40552, 2: 40231, 1: 17547, 3: 4053}) 40552 blocked 0
+sim_closed_dropout arrival 102383 Counter({0: 40552, 2: 40231, 1: 17547, 3: 4053}) 40552 blocked 0
+sim_closed_noise_delay ideal 102419 Counter({2: 40553, 0: 40552, 1: 17261, 3: 4053}) 40552 blocked 0
+sim_closed_noise_delay arrival 102419 Counter({2: 40553, 0: 40552, 1: 17261, 3: 4053}) 40552 blocked 0
