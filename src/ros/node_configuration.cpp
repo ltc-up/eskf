@@ -62,6 +62,8 @@ void EskfNode::declareParameters()
   declare_startup("radar.max_std", .15);
   declare_startup("nhc.enabled", false);
   declare_startup("nhc.directional_contact", false);
+  declare_startup("nhc.directional_sim_zero_bin", true);
+  declare_startup("lidar.directional_map_projection", false);
   declare_startup("nhc.independent_gate", false);
   declare_startup("nhc.vehicle_process", false);
   declare_startup("nhc.kinematic_process", false);
@@ -303,7 +305,12 @@ void EskfNode::configureCore()
   const bool vehicle = get_parameter("nhc.vehicle_process").as_bool();
   const bool kinematic = get_parameter("nhc.kinematic_process").as_bool();
   const bool directional = get_parameter("nhc.directional_contact").as_bool();
-  if (directional && (vehicle || radar_enabled_ || get_parameter("nhc.enabled").as_bool() ||
+  const bool directional_map = get_parameter("lidar.directional_map_projection").as_bool();
+  if(directional_map && (!directional || get_parameter("lidar.mode").as_string()!="legacy_fixed" ||
+      get_parameter("lidar.pose_observation").as_string()!="xyz_rpy"))
+    throw std::invalid_argument("directional map requires directional contact and legacy full 6D lidar");
+  estimator_->configureDirectionalMap(directional_map,get_parameter("nhc.directional_sim_zero_bin").as_bool());
+  if (directional && (vehicle || (radar_enabled_ && !directional_map) || get_parameter("nhc.enabled").as_bool() ||
                       get_parameter("nhc.independent_gate").as_bool() ||
                       get_parameter("stationary.enabled").as_bool())) {
     throw std::invalid_argument("directional contact excludes NHC, vehicle, Radar and stationary policies");

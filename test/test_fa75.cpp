@@ -152,5 +152,57 @@ TEST(Physics, SmoothSlipRamp) {
     }
   }
 }
+
+TEST(DirectionalMap, CausalQualificationRecoveryAndWheelFault) {
+  DirectionalMapGate g;
+  const V quiet(0,0,9.80665);
+  for(int i=1;i<=100;++i){
+    auto t=start+i*10000000LL;
+    g.observeWheel(t,0,0);g.observeSide(t,0);
+    g.tick(t,V::Zero(),quiet,9.80665,false);
+    if(i%10==0){double f=g.factor(t);if(i<50)EXPECT_EQ(f,1.);g.observeScan(t,{0,0},0);}
+  }
+  const auto t=start+1000000000LL;
+  EXPECT_EQ(g.factor(t),0.);
+  g.observeWheel(t+10000000,0,.8); // derived zero, raw wheels moving
+  EXPECT_FALSE(g.qualified(t+10000000));
+  EXPECT_GT(g.factor(t+10000000),0.);
+  EXPECT_GT(g.factor(t+1000000000),.6);
+  EXPECT_EQ(g.factor(t+6000000000LL),1.);
+  g.rejectScan();EXPECT_FALSE(g.qualified(t+6000000000LL));
+}
+TEST(DirectionalMap, ReplayProjectsOnlyMapLateralRowAndIsOrderInvariant) {
+  Estimate e;e.x.stamp_ns=start;e.P=initialCovariance();
+  ImuSample u;u.stamp_ns=start;u.force={0,0,9.80665};
+  auto make=[&](){DelayedReplay r(e,u,{},V::Zero(),V::Zero(),V::Zero(),Eigen::Matrix3d::Identity());
+    r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+    r.configureDirectionalMap(true);return r;};
+  auto a=make(),b=make();uint64_t id=0;
+  SensorEvent last;bool projected=false;
+  for(int i=1;i<=120;i++){
+    auto t=start+i*10000000LL;u.stamp_ns=t;
+    SensorEvent imu(t,++id,u);
+    WheelVelocityMeasurement z{0.,.01,t,true};z.raw_max_mps=0;z.raw_median_mps=0;
+    SensorEvent wheel(t,++id,z);
+    OpticalVelocityMeasurement o;o.stamp_ns=t;o.status_good=true;o.use_x=false;o.use_y=true;
+    SensorEvent optical(t,++id,o);
+    for(auto* r:{&a,&b}){ASSERT_TRUE(r->ingest(imu).accepted);ASSERT_TRUE(r->ingest(wheel).accepted);ASSERT_TRUE(r->ingest(optical).accepted);}
+    if(i%10==0){
+      LidarPoseMeasurement p;p.stamp_ns=t;p.p_base={.002,.01,0};
+      SensorEvent scan(t,++id,p);ObservationUpdateTrace tr;
+      auto ret=a.ingest(scan,&tr);ASSERT_TRUE(ret.accepted);ASSERT_TRUE(ret.update.accepted);
+      if(ret.update.observation_dimension==5){
+        projected=true;EXPECT_EQ(tr.observation.H.rows(),5);
+        EXPECT_NEAR(tr.observation.H(0,1),0.,1e-12);
+        EXPECT_NEAR(ret.update.reliable_projection(0,0),1.,1e-12);
+      }
+      if(i==20)last=scan;else ASSERT_TRUE(b.ingest(scan).accepted);
+    }
+    if(i==25)ASSERT_TRUE(b.ingest(last).accepted);
+  }
+  EXPECT_TRUE(projected);
+  EXPECT_TRUE(a.current().P.isApprox(b.current().P,1e-12));
+  EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
+}
 } // namespace
 } // namespace eskf_localizer

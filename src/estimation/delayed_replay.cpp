@@ -308,7 +308,9 @@ bool DelayedReplay::step(Snapshot& s,
       if (!s.rear.ready) s.rear.lateral_force_reference = p->force.y();
       const bool transient = std::abs(p->force.y() - s.rear.lateral_force_reference) > .04;
       s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay, transient);
-      if (s.rear.priorDue(e.stamp_ns)) {
+      const bool fresh_radar = directional_map_ &&
+          DirectionalMapGate::fresh(e.stamp_ns,s.radar_y_ns,100000000);
+      if (s.rear.priorDue(e.stamp_ns) && !fresh_radar) {
         s.rear.last = e.stamp_ns;
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
@@ -320,6 +322,11 @@ bool DelayedReplay::step(Snapshot& s,
       const auto observation =
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
       if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
+    }
+    if (directional_map_) {
+      const bool rolling = s.rear.directionalActive(e.stamp_ns) &&
+          DirectionalMapGate::fresh(e.stamp_ns,s.rear.last,75000000);
+      s.map_gate.tick(e.stamp_ns,p->omega,p->force,gravity_norm,rolling);
     }
     return true;
   }
@@ -420,6 +427,7 @@ bool DelayedReplay::step(Snapshot& s,
         ? lidar_.physicalGate(s.estimate.x, effective, lidar_projection)
         : lidar_.physicalGate(s.estimate.x, effective);
     if (!physical_gate_pass) {
+      if (directional_map_) s.map_gate.rejectScan();
       if (update) {
         UpdateResult raw;
         raw.reason = "PHYSICAL_GATE";
@@ -506,7 +514,7 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "VELOCITY_X_ALREADY_FUSED";
       return true;
     }
-    if (handoff_config_.mode != RadarHandoffMode::Off && masked.use_y &&
+    if (!directional_map_ && handoff_config_.mode != RadarHandoffMode::Off && masked.use_y &&
         !s.stationary.zuptActive() && s.ownership.radarOwnsVy(e.stamp_ns)) {
       masked.use_y = false;
       if (!masked.use_x) {
@@ -516,7 +524,7 @@ bool DelayedReplay::step(Snapshot& s,
     }
     velocity_axes = (masked.use_x ? 1 : 0) | (masked.use_y ? 2 : 0);
     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
-    if (rear_model_ == RearModel::DirectionalContact) {
+    if (rear_model_ == RearModel::DirectionalContact && directional_sim_zero_bin_) {
       if (masked.use_x && masked.xy.x() == 0.) o.R(0,0) += .01 * .01 / 3.;
       if (masked.use_y && masked.xy.y() == 0.) o.R(o.R.rows()-1,o.R.cols()-1) += .01 * .01 / 3.;
     }
@@ -526,6 +534,10 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
   } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (directional_map_) {
+      s.map_gate.observeWheel(e.stamp_ns,p->speed_m_s,p->valid?p->raw_max_mps:
+          std::numeric_limits<double>::quiet_NaN());
+    }
     if (handoff_config_.mode != RadarHandoffMode::Off) {
       s.handoff.wheel_present = true;
       s.handoff.wheel_stamp_ns = e.stamp_ns;
@@ -558,10 +570,10 @@ bool DelayedReplay::step(Snapshot& s,
     velocity_axes = 1;
     o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
     // SIM unsigned CAN zero bin: symmetric signed uncertainty, no sign inference.
-    if (rear_model_ == RearModel::DirectionalContact && p->speed_m_s == 0.)
+    if (rear_model_ == RearModel::DirectionalContact && directional_sim_zero_bin_ && p->speed_m_s == 0.)
       o.R(0,0) += .00775 * .00775 / 3.;
   } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
-    if (rear_model_ == RearModel::DirectionalContact) {
+    if (rear_model_ == RearModel::DirectionalContact && !directional_map_) {
       reason = "RADAR_INVALID";
       return true;
     }
@@ -591,6 +603,11 @@ bool DelayedReplay::step(Snapshot& s,
           e.stamp_ns, radar_valid, complete, speed, stationary_config_,
           p->evidence_available_ns);
       s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
+    }
+    if (directional_map_ && (p->research || DirectionalMapGate::fresh(
+          e.stamp_ns,s.radar_last_kistler_y_ns,100000000))) {
+      reason = "RADAR_KISTLER_PRIORITY";
+      return true;
     }
     const bool handoff_r0 = handoff_config_.mode != RadarHandoffMode::Off && !p->research &&
                             p->quality_points && p->stamp_ns == e.stamp_ns;
@@ -871,7 +888,13 @@ bool DelayedReplay::step(Snapshot& s,
       s.stationary.qualifiedCreep(e.stamp_ns, stationary_config_);
   // Same-view lateral map information is discounted over one second of
   // 10 Hz scans. Retain a finite contribution even with no measured travel.
-  const bool repeated_view = rear_model_ == RearModel::DirectionalContact &&
+  const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6 &&
+      e.robust_mode == SensorEvent::RobustMode::None;
+  Eigen::MatrixXd map_projection;
+  Eigen::VectorXd map_raw;
+  Eigen::MatrixXd map_R;
+  double map_f=1., map_nis=0., map_gate_limit=0.;
+  const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
       o.source == "LIDAR" && o.R.rows() == 6 && e.robust_mode == SensorEvent::RobustMode::None &&
       s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
   const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) :
@@ -987,6 +1010,35 @@ bool DelayedReplay::step(Snapshot& s,
     o.nis_limit = 0.; // acceptance was decided under the base covariance
     raw_nis = base_result.nis;
   }
+  if (project_map) {
+    // Full legacy reference gate is evaluated once on a disposable copy.
+    Estimate probe=s.estimate;
+    const auto gate=josephUpdate(probe,o);
+    if(!gate.accepted) {
+      s.map_gate.rejectScan();
+      if(update)*update=gate;
+      reason=o.source+":"+gate.reason;
+      return true;
+    }
+    map_raw=o.residual;map_R=o.R;map_nis=gate.nis;map_gate_limit=o.nis_limit;
+    map_f=s.map_gate.factor(e.stamp_ns);
+    const double heading=s.map_gate.scans.empty()?std::atan2(s.estimate.x.R(1,0),s.estimate.x.R(0,0)):
+      s.map_gate.scans.back().yaw;
+    const Eigen::Vector2d u(std::cos(heading),std::sin(heading)),n(-u.y(),u.x());
+    if(map_f==0.) {
+      map_projection=Eigen::MatrixXd::Zero(5,6);
+      map_projection.block<1,2>(0,0)=u.transpose();
+      map_projection.block<4,4>(1,2)=Eigen::Matrix4d::Identity();
+      o.residual=(map_projection*o.residual).eval();
+      o.H=(map_projection*o.H).eval();
+      o.R=(map_projection*o.R*map_projection.transpose()).eval();
+    } else if(map_f<1.) {
+      Eigen::MatrixXd T=Eigen::MatrixXd::Identity(6,6);
+      T.topLeftCorner<2,2>()+=(1./std::sqrt(map_f)-1.)*n*n.transpose();
+      o.R=(T*o.R*T.transpose()).eval();
+    }
+    o.nis_limit=0.;
+  }
   const Estimate update_before = s.estimate;
   const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
   auto r = josephUpdate(s.estimate, o, research_gain_rows);
@@ -1052,6 +1104,18 @@ bool DelayedReplay::step(Snapshot& s,
       }
     }
   }
+  if (directional_map_ && r.accepted) {
+    if (const auto* z=std::get_if<LidarPoseMeasurement>(&e.data)) {
+      s.map_gate.observeScan(e.stamp_ns,z->p_base.head<2>(),std::atan2(z->R_base(1,0),z->R_base(0,0)));
+    } else if (const auto* z=std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+      if (velocity_axes&2) {
+        const auto rate=(s.held.omega-s.estimate.x.bg).eval();
+        s.map_gate.observeSide(e.stamp_ns,z->xy.y()-rate.cross(optical_offset_).y());
+      }
+    } else if (const auto* z=std::get_if<RadarLateralMeasurement>(&e.data)) {
+      s.map_gate.observeSide(e.stamp_ns,z->vy_mps);
+    }
+  }
   if (o.source == "LIDAR") {
     const auto& z = std::get<LidarPoseMeasurement>(e.data);
     r.quality = "UNASSESSED_LEGACY";
@@ -1087,6 +1151,15 @@ bool DelayedReplay::step(Snapshot& s,
     if (ndt_scale) {
       r.raw_model_nis = raw_nis;
       r.nis_limit = stationary_base_nis_limit;
+    }
+    if(project_map) {
+      r.observation_dimension=o.H.rows();
+      if(map_projection.rows()>0)r.reliable_projection=map_projection;
+      r.raw_innovation=map_raw;r.raw_model_nis=r.raw_nis=map_nis;
+      r.base_measurement_covariance=map_R;r.gate_measurement_covariance=map_R;
+      r.nis_limit=map_gate_limit;
+      r.stationary_ndt_scale_mode=map_f==0.?"directional_projection":map_f<1.?"directional_recovery":"directional_full";
+      r.stationary_ndt_horizontal_variance_scale=map_f==0.?std::numeric_limits<double>::infinity():1./map_f;
     }
   }
   if (update) {

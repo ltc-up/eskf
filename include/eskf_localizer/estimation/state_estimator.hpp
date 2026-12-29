@@ -40,7 +40,7 @@ public:
   using RearModel = DelayedReplay::RearModel;
   void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
   {
-    if (model == RearModel::DirectionalContact && radar_enabled_)
+    if (model == RearModel::DirectionalContact && radar_enabled_ && !replay_.directionalMapEnabled())
       throw std::invalid_argument("directional contact excludes Radar");
     replay_.configureRearModel(model, sigma, independent);
   }
@@ -117,9 +117,10 @@ public:
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
 
+  void configureDirectionalMap(bool enabled, bool sim_zero_bin) { replay_.configureDirectionalMap(enabled, sim_zero_bin); }
   void configureRadar(bool enabled)
   {
-    if (enabled && replay_.rearModel() == RearModel::DirectionalContact)
+    if (enabled && replay_.rearModel() == RearModel::DirectionalContact && !replay_.directionalMapEnabled())
       throw std::invalid_argument("directional contact excludes Radar");
     radar_enabled_ = enabled;
   }

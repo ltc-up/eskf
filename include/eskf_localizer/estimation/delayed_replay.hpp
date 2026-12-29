@@ -18,6 +18,7 @@
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
+#include "eskf_localizer/measurements/directional_map.hpp"
 #include "eskf_localizer/measurements/radar_velocity.hpp"
 #include "eskf_localizer/measurements/stationary_constraint.hpp"
 #include "eskf_localizer/estimation/stationary_detection.hpp"
@@ -268,6 +269,12 @@ public:
                                : (stddev_mps == 0. ? RearModel::Inertial : RearModel::SoftNHC);
     configureRearModel(model, stddev_mps, independent);
   }
+  void configureDirectionalMap(bool enabled, bool sim_zero_bin = true) {
+    if (!events_.empty()) throw std::logic_error("map policy requires empty replay epoch");
+    directional_map_ = enabled;
+    directional_sim_zero_bin_ = sim_zero_bin;
+  }
+  bool directionalMapEnabled() const { return directional_map_; }
   LowSpeedGate rearStatus() const
   {
     return snapshots_.empty() ? base_.rear : snapshots_.back().rear;
@@ -321,6 +328,7 @@ private:
     ImuSample held;
     LidarObservationManager::State lidar_state;
     LowSpeedGate rear{};
+    DirectionalMapGate map_gate{};
     int64_t velocity_x_owner_ns = 0;  // actual accepted Wheel or Kistler X, exact Header only
     int64_t radar_last_kistler_y_ns = 0;
     int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;
@@ -351,6 +359,7 @@ private:
   WheelVelocityObservation wheel_;
   Eigen::Vector3d imu_offset_, optical_offset_;
   bool independent_nhc_ = false;
+  bool directional_map_ = false, directional_sim_zero_bin_ = true;
   RearModel rear_model_ = RearModel::Inertial;
   double rear_stddev_mps_ = 0.;
   StationaryConfig stationary_config_{};
