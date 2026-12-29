@@ -862,3 +862,105 @@ TEST(Radar, SoftZuptIsFull15DAndReleasesOnSingleWheelConflict)
     EXPECT_FALSE(r.update.accepted) << t;
   }
 }
+
+TEST(DirectionalMap, SustainedForwardAndReverseLeaveRepeatedView)
+{
+  for (double speed : {.30, -.30, .05, -.05}) {
+    DirectionalMapGate gate;
+    bool projected = false;
+    for (int i = 0; i <= 1500; ++i) {
+      const int64_t t = 1000000000LL + i * 10000000LL;
+      gate.observeWheel(t, speed, std::abs(speed));
+      gate.tick(t, Eigen::Vector3d::Zero(), {0,0,9.80665}, 9.80665, false);
+      if (i % 5) continue;
+      gate.observeRadar(t, 0., true);
+      gate.factor(t);
+      projected |= gate.forward.information == 0.;
+      if (i >= 1200) { EXPECT_EQ(gate.forward.information, 1.); }
+      gate.observeScan(t, {speed*i*.01,0}, 0.);
+    }
+    EXPECT_TRUE(projected);
+  }
+}
+
+TEST(DirectionalMap, HandoffRestoresOnlyForwardInformation)
+{
+  DirectionalMapGate g;
+  for (int i = 1; i <= 600; ++i) {
+    const int64_t t = 1000000000LL + i * 10000000LL;
+    g.observeWheel(t,0.,0.);
+    if (i <= 75) g.observeRadar(t,0.,true);
+    else g.observeSide(t,0.);
+    g.tick(t,Eigen::Vector3d::Zero(),{0,0,9.80665},9.80665,false);
+    if (i%5) continue;
+    g.factor(t);
+    g.observeScan(t,{0.,0.},0.);
+    if (i >= 75) { EXPECT_EQ(g.lateral.information,0.); }
+    if (i > 75) { EXPECT_GT(g.forward.information,0.); }
+  }
+  EXPECT_EQ(g.forward.information,1.);
+  g.observeRadar(7010000000LL,0.,true);
+  g.observeRadar(7020000000LL,.12,false);
+  g.observeRadar(7030000000LL,.01,false);
+  EXPECT_FALSE(g.repeatedHorizontalView(7030000000LL));
+}
+
+TEST(DirectionalMap, DopplerQualifiedSlipAndDelayedInvalidation)
+{
+  using V = Eigen::Vector3d;
+  for (double acceleration : {-.15, .15, -.05, .05, .01}) {
+    const int64_t origin = 1000000000LL;
+    DelayedReplay a(HandoffHarness::makeEstimate(V::Zero()), testStillImu(origin),
+                    {}, V::Zero(), V::Zero(), V::Zero(), Eigen::Matrix3d::Identity());
+    a.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+    a.configureDirectionalMap(true);
+    RadarHandoffConfig cfg;
+    cfg.mode = RadarHandoffMode::Decoupled;
+    a.configureHandoff(cfg);
+    auto b = a;
+    uint64_t id = 0;
+    SensorEvent delayed;
+    bool four = false;
+    for (int i = 1; i <= 300; ++i) {
+      const int64_t t = origin + i*10000000LL;
+      const double elapsed = std::max(0., i*.01 - 1.);
+      const double vy = acceleration * std::min(1.,elapsed);
+      auto imu = testStillImu(t);
+      if (i >= 100 && i < 200) imu.force.y() = acceleration;
+      WheelVelocityMeasurement w{0.,.01,t,true};
+      w.raw_median_mps = w.raw_max_mps = 0.;
+      SensorEvent u(t,++id,imu), wheel(t,++id,w);
+      for (auto* r : {&a,&b}) {
+        ASSERT_TRUE(r->ingest(u).accepted);
+        ASSERT_TRUE(r->ingest(wheel).accepted);
+      }
+      if (i%5) continue;
+      auto z = handoffRadar(t,rays({0.,vy,0.},V::Zero()));
+      if (i == 70) {
+        z = {};
+        z.stamp_ns = t;
+        z.invalid_fit = true;
+      }
+      SensorEvent radar(t,++id,z);
+      auto result = a.ingest(radar);
+      if (i == 70) delayed = radar;
+      else ASSERT_TRUE(b.ingest(radar).accepted);
+      if (i == 75) { ASSERT_TRUE(b.ingest(delayed).accepted); }
+      if (i >= 40 && !z.invalid_fit) { ASSERT_TRUE(result.update.accepted) << result.reason; }
+      LidarPoseMeasurement p;
+      p.stamp_ns = t;
+      p.p_base = {0.,vy*(elapsed <= 1. ? elapsed/2 : elapsed-.5),0.};
+      SensorEvent map(t,++id,p);
+      auto scan = a.ingest(map);
+      ASSERT_TRUE(scan.update.accepted) << scan.reason;
+      ASSERT_TRUE(b.ingest(map).accepted);
+      if (i == 60) four = scan.update.observation_dimension == 4;
+      if (i == 75) { EXPECT_NE(scan.update.observation_dimension,4); }
+      ASSERT_EQ(a.current().P.llt().info(),Eigen::Success);
+    }
+    EXPECT_TRUE(four);
+    EXPECT_NEAR(a.current().x.p.y(),1.5*acceleration,.004);
+    EXPECT_TRUE(a.current().P.isApprox(b.current().P,1e-12));
+    EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
+  }
+}
