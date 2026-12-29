@@ -311,15 +311,6 @@ public:
     horizon_ns_ = ns;
   }
 
-  /** Research-only Kistler Kalman-gain row mask, set before any events. */
-  void setResearchKistlerGainZeroRows(uint16_t rows)
-  {
-    if (!events_.empty()) {
-      throw std::logic_error("Kistler gain policy requires empty replay epoch");
-    }
-    research_kistler_gain_zero_rows_ = rows;
-  }
-
 private:
   /// Nominal estimate and held IMU value immediately before retained events.
   struct Snapshot
@@ -351,7 +342,6 @@ private:
   /// IDs for committed events only; discarded when their events leave the horizon.
   std::unordered_set<uint64_t> seen_;
   ImuNoise noise_;
-  uint16_t research_kistler_gain_zero_rows_ = 0;
   LidarPoseObservation lidar_;
   LidarObservationManager lidar_manager_;
   GnssPositionObservation gnss_;

@@ -1043,8 +1043,7 @@ bool DelayedReplay::step(Snapshot& s,
     o.nis_limit=0.;
   }
   const Estimate update_before = s.estimate;
-  const uint16_t research_gain_rows = o.source == "KISTLER" ? research_kistler_gain_zero_rows_ : 0;
-  auto r = josephUpdate(s.estimate, o, research_gain_rows);
+  auto r = josephUpdate(s.estimate, o);
   if (r.accepted) {
     r.fused_velocity_axes = velocity_axes;
     if (velocity_axes & 1) s.velocity_x_owner_ns = e.stamp_ns;

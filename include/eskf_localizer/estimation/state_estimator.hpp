@@ -63,11 +63,6 @@ public:
   StationaryStatus stationaryStatus() const { return replay_.stationaryStatus(); }
   StationaryState stationaryState() const { return replay_.stationaryState(); }
 
-  void setResearchKistlerGainZeroRows(uint16_t rows)
-  {
-    replay_.setResearchKistlerGainZeroRows(rows);
-  }
-
   /** Research-only Kistler measurement intervention; set before the event epoch. */
   void setResearchVelocityMode(uint8_t mode)
   {
