@@ -1,0 +1,4 @@
+case,ego_total,ego_unique,checked_total,checked_unique,intersection,ego_unmatched,checked_unconsumed
+loop44,91541,83988,91496,91496,83988,0,7508
+sim_fault,40555,40551,40551,40551,40551,0,0
+sim_normal,40556,40374,40551,40551,40374,0,177
