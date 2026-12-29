@@ -103,6 +103,7 @@ struct RadarLateralMeasurement
   // Immutable R0 cloud for replay-deterministic qualification/diagnostics.
   std::shared_ptr<const std::vector<RadarPoint>> quality_points{};
   bool invalid_fit = false;
+  bool hasReplayEvidence() const { return invalid_fit || planar_evidence_valid; }
 };
 
 inline LinearizedObservation radarLateralObservation(const EskfState& x,

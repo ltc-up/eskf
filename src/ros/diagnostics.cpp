@@ -112,6 +112,11 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   overall.hardware_id = "a2rl";
   overall.message = state_text;
   overall.level = h.overall_level;
+  // Tracking describes propagation. Report reduced observability separately.
+  value(overall, "lateral_velocity_available", h.vy_fresh ? "true" : "false");
+  if (!h.vy_fresh && h.state == TrackingState::TRACKING) {
+    overall.level = std::max<uint8_t>(overall.level, overall.WARN);
+  }
   value(overall,
         "odometry_age_s",
         input.odometry_ns > 0 ? std::to_string((input.now_ns - input.odometry_ns) * 1e-9)
@@ -150,7 +155,7 @@ void Diagnostics::publish(const DiagnosticsInput& input)
         : h.vx_source == "Kistler" ? "kistler"
                                    : "none");
   value(sensor, "vy_valid", h.vy_fresh ? "true" : "false");
-  if(h.receives.count("RADAR")) value(sensor,"vy_source",h.vy_source=="Radar"?"radar":h.vy_source=="Kistler"?"kistler":"none");
+  value(sensor,"vy_source",h.vy_source=="Radar"?"radar":h.vy_source=="Kistler"?"kistler":"none");
   value(sensor, "imu_valid", h.imu_fresh ? "true" : "false");
   value(sensor, "lidar_position_valid", h.lidar_fresh ? "true" : "false");
   value(sensor,

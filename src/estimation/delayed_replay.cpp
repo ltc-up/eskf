@@ -175,6 +175,19 @@ bool DelayedReplay::step(Snapshot& s,
     reason = "LATE";
     return false;
   }
+  // An incomplete fit changes only qualification. Do not subdivide an IMU
+  // integration interval or treat the event as a measured zero velocity.
+  if (const auto* radar = std::get_if<RadarLateralMeasurement>(&e.data);
+      radar && radar->invalid_fit) {
+    s.map_gate.radar_support = 0;
+    s.handoff.qualification_invalidated = true;
+    s.handoff.strong_ready = false;
+    s.handoff.consecutive = 0;
+    s.handoff.continuity_until_ns = 0;
+    if (s.ownership.vy_owner == VyOwner::Radar) s.ownership = {};
+    reason = "RADAR_R0_INCOMPLETE";
+    return true;
+  }
   const double gravity_norm = noise_.gravity_map_m_s2.norm();
   const bool was_static = stationary_config_.enabled &&
                           s.stationary.state() == StationaryState::INERTIALLY_STATIC;
@@ -598,14 +611,6 @@ bool DelayedReplay::step(Snapshot& s,
     // A new physical scan supersedes old support even on early rejection.
     // Only a successful, strong update below may issue another ticket.
     if (directional_map_) s.map_gate.radar_support = 0;
-    if (p->invalid_fit) {
-      s.handoff.qualification_invalidated = true;
-      s.handoff.strong_ready = false;
-      s.handoff.continuity_until_ns = 0;
-      if (s.ownership.vy_owner == VyOwner::Radar) s.ownership = {};
-      reason = "RADAR_R0_INCOMPLETE";
-      return true;
-    }
     if (directional_map_ && (p->research || DirectionalMapGate::fresh(
           e.stamp_ns,s.radar_last_kistler_y_ns,100000000))) {
       reason = "RADAR_KISTLER_PRIORITY";
@@ -1064,6 +1069,11 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
       z && z->research && e.stamp_ns > current().x.stamp_ns) {
     return {false, "RADAR_FUTURE", 0, {}};
   }
+  if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
+      z && z->invalid_fit && (!directional_map_ || z->stamp_ns != e.stamp_ns ||
+                             e.stamp_ns > current().x.stamp_ns)) {
+    return {false, "INVALID_RADAR_EVIDENCE", 0, {}};
+  }
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
     return {false, "OUTSIDE_CHECKPOINT_HISTORY", 0, {}};
   }
@@ -1150,7 +1160,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
       // A rejected optional fix must not split an IMU interval or advance the frontier.
       if ((std::holds_alternative<GnssMeasurement>(e.data) ||
            (std::holds_alternative<RadarLateralMeasurement>(e.data) &&
-            !std::get<RadarLateralMeasurement>(e.data).planar_evidence_valid)) &&
+            !std::get<RadarLateralMeasurement>(e.data).hasReplayEvidence())) &&
           !inserted_update.accepted) {
         events_.erase(events_.begin() + index);
         snapshots_.insert(snapshots_.end(), displaced.begin(), displaced.end());
@@ -1162,7 +1172,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     // off-grid Radar event. Keep its decision but undo the propagation split.
     if (i != index && !step_update.accepted &&
         std::holds_alternative<RadarLateralMeasurement>(events_[i].data) &&
-        !std::get<RadarLateralMeasurement>(events_[i].data).planar_evidence_valid) {
+        !std::get<RadarLateralMeasurement>(events_[i].data).hasReplayEvidence()) {
       s = snapshots_.empty() ? base_ : snapshots_.back();
     }
     decisions_.push_back(
