@@ -59,13 +59,4 @@ bool propagate(Estimate& estimate,
                const ImuNoise& noise,
                std::string* reason = nullptr,
                PropagationMatrices* matrices = nullptr);
-// Research rear-axle kinematic propagation with a full discrete linearization.
-bool propagateKinematic(Estimate&, const ImuSample&, double, const ImuNoise&,
-                        const Eigen::Vector3d&, double, std::string* = nullptr,
-                        PropagationMatrices* = nullptr);
-// Research mode. Applies one rear-lateral drift step after the native INS step.
-bool propagateRear(Estimate& estimate, const ImuSample& held, double dt,
-                   const ImuNoise& noise, const Eigen::Vector3d& lever, double lateral_stddev,
-                   std::string* reason = nullptr, PropagationMatrices* matrices = nullptr,
-                   Matrix15* vehicle_q = nullptr);
 } // namespace eskf_localizer

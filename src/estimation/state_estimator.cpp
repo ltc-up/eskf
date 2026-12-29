@@ -363,29 +363,18 @@ void StateEstimator::dispatchVelocity(const VelocitySelection& selection, Veloci
 {
   for (const auto& event : selection.events) {
     if (const auto* optical = std::get_if<OpticalVelocityMeasurement>(&event)) {
-      if (research_velocity_mode_ == 2) {
-        continue;
-      }
-      auto selected = *optical;
+      const auto& selected = *optical;
       // A wheel and a low-speed X fallback may be returned by one drain.
       // Its actual result is now known; do not interpret selection as fusion.
       if (velocity_input_.isLowSpeedFallback(selected) &&
           velocity_input_.wheelCovers(selected.stamp_ns)) {
         continue;
       }
-      if (research_velocity_mode_ == 1) {
-        selected.use_y = false;
-      }
-      // A y-only low-speed event becomes empty in the vx-only arm; do not
-      // submit an ill-defined zero-row observation to the replay timeline.
       if (!selected.use_x && !selected.use_y) {
         continue;
       }
       reports.reports.push_back(submit({selected.stamp_ns, nextEventId(), selected}, "KISTLER"));
     } else if (const auto* wheel = std::get_if<WheelVelocityMeasurement>(&event)) {
-      if (research_velocity_mode_ == 2) {
-        continue;
-      }
       reports.reports.push_back(submit({wheel->stamp_ns, nextEventId(), *wheel}, "WHEEL"));
     }
   }

@@ -232,7 +232,7 @@ public:
   }
 
   // One owner for the entire replay epoch, including historical queries.
-  enum class RearModel { Inertial, SoftNHC, Vehicle, Kinematic, DirectionalContact };
+  enum class RearModel { Inertial, SoftNHC, DirectionalContact };
   RearModel rearModel() const { return rear_model_; }
   void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
   {
@@ -248,8 +248,6 @@ public:
         if (sigma != 0.) throw std::invalid_argument("unexpected rear sigma");
         break;
       case RearModel::SoftNHC:
-      case RearModel::Vehicle:
-      case RearModel::Kinematic:
         if (!std::isfinite(sigma) || sigma < .02 || sigma > 1.)
           throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
         break;
@@ -261,13 +259,9 @@ public:
     rear_stddev_mps_ = sigma;
   }
 
-  void configureRearConstraint(double stddev_mps, bool vehicle = false, bool kinematic = false,
-                               bool independent = false)
+  void configureRearConstraint(double sigma, bool independent = false)
   {
-    if (kinematic && !vehicle) throw std::invalid_argument("kinematic requires vehicle process");
-    const auto model = vehicle ? (kinematic ? RearModel::Kinematic : RearModel::Vehicle)
-                               : (stddev_mps == 0. ? RearModel::Inertial : RearModel::SoftNHC);
-    configureRearModel(model, stddev_mps, independent);
+    configureRearModel(sigma == 0. ? RearModel::Inertial : RearModel::SoftNHC, sigma, independent);
   }
   void configureDirectionalMap(bool enabled, bool sim_zero_bin = true) {
     if (!events_.empty()) throw std::logic_error("map policy requires empty replay epoch");

@@ -65,6 +65,7 @@ void EskfNode::declareParameters()
   declare_startup("nhc.directional_sim_zero_bin", true);
   declare_startup("lidar.directional_map_projection", false);
   declare_startup("nhc.independent_gate", false);
+  // Reject obsolete profiles explicitly. Undeclared ROS overrides can otherwise be ignored.
   declare_startup("nhc.vehicle_process", false);
   declare_startup("nhc.kinematic_process", false);
   declare_startup("nhc.lateral_stddev_mps", 0.175);
@@ -302,25 +303,22 @@ void EskfNode::configureCore()
       radar_lateral_stddev_ > 1.) {
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
-  const bool vehicle = get_parameter("nhc.vehicle_process").as_bool();
-  const bool kinematic = get_parameter("nhc.kinematic_process").as_bool();
+  if (get_parameter("nhc.vehicle_process").as_bool() ||
+      get_parameter("nhc.kinematic_process").as_bool()) {
+    throw std::invalid_argument("retired rear propagation model, select an explicit observation policy");
+  }
   const bool directional = get_parameter("nhc.directional_contact").as_bool();
   const bool directional_map = get_parameter("lidar.directional_map_projection").as_bool();
   if(directional_map && (!directional || get_parameter("lidar.mode").as_string()!="legacy_fixed" ||
       get_parameter("lidar.pose_observation").as_string()!="xyz_rpy"))
     throw std::invalid_argument("directional map requires directional contact and legacy full 6D lidar");
   estimator_->configureDirectionalMap(directional_map,get_parameter("nhc.directional_sim_zero_bin").as_bool());
-  if (directional && (vehicle || (radar_enabled_ && !directional_map) || get_parameter("nhc.enabled").as_bool() ||
+  if (directional && ((radar_enabled_ && !directional_map) || get_parameter("nhc.enabled").as_bool() ||
                       get_parameter("nhc.independent_gate").as_bool() ||
                       get_parameter("stationary.enabled").as_bool())) {
-    throw std::invalid_argument("directional contact excludes NHC, vehicle, Radar and stationary policies");
+    throw std::invalid_argument("directional contact excludes NHC, standalone Radar and stationary policies");
   }
-  if (kinematic && !vehicle) throw std::invalid_argument("Kinematic process requires vehicle_process");
-  if (vehicle && (get_parameter("nhc.enabled").as_bool() ||
-                  get_parameter("stationary.enabled").as_bool())) {
-    throw std::invalid_argument("vehicle process excludes NHC and stationary policies");
-  }
-  if (radar_enabled_ && (vehicle || get_parameter("nhc.enabled").as_bool())) {
+  if (radar_enabled_ && get_parameter("nhc.enabled").as_bool()) {
     throw std::invalid_argument("Radar and NHC lateral observations must not overlap");
   }
   radar_policy_.sy = radar_lateral_stddev_;
@@ -397,13 +395,12 @@ void EskfNode::configureCore()
   if (directional) {
     estimator_->configureRearModel(StateEstimator::RearModel::DirectionalContact);
     RCLCPP_INFO(get_logger(), "Research directional contact enabled");
-  } else if (vehicle || get_parameter("nhc.enabled").as_bool()) {
+  } else if (get_parameter("nhc.enabled").as_bool()) {
     const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
     if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
-    estimator_->configureRearConstraint(sigma, vehicle, kinematic,
+    estimator_->configureRearConstraint(sigma,
                                          get_parameter("nhc.independent_gate").as_bool());
-    RCLCPP_INFO(get_logger(), "Rear axle %s enabled, sigma %.4f m/s",
-                vehicle ? "process" : "NHC", sigma);
+    RCLCPP_INFO(get_logger(), "Rear axle NHC enabled, sigma %.4f m/s", sigma);
   }
   {
     StationaryConfig sc;

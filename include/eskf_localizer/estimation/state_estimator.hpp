@@ -45,9 +45,8 @@ public:
     replay_.configureRearModel(model, sigma, independent);
   }
 
-  void configureRearConstraint(double stddev_mps, bool vehicle = false, bool kinematic = false,
-                               bool independent = false) {
-    replay_.configureRearConstraint(stddev_mps, vehicle, kinematic, independent);
+  void configureRearConstraint(double sigma, bool independent = false) {
+    replay_.configureRearConstraint(sigma, independent);
   }
   LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
   void configureStationary(const StationaryConfig& config)
@@ -62,15 +61,6 @@ public:
   RadarOwnership ownershipState() const { return replay_.ownershipState(); }
   StationaryStatus stationaryStatus() const { return replay_.stationaryStatus(); }
   StationaryState stationaryState() const { return replay_.stationaryState(); }
-
-  /** Research-only Kistler measurement intervention; set before the event epoch. */
-  void setResearchVelocityMode(uint8_t mode)
-  {
-    if (mode > 2) {
-      throw std::invalid_argument("research velocity mode must be 0..2");
-    }
-    research_velocity_mode_ = mode;
-  }
 
   LidarObservationManager::State lidarObservationState() const
   {
@@ -491,8 +481,6 @@ private:
                 const ObservationUpdateTrace* header_update = nullptr);
   FrontierSnapshot captureTraceBefore() const;
   bool event_trace_enabled_ = false;
-  // 0: native vx/vy; 1: Kistler vx only; 2: no Kistler or wheel update.
-  uint8_t research_velocity_mode_ = 0;
 };
 
 } // namespace eskf_localizer

@@ -29,8 +29,7 @@ bool advanceWithHeld(Estimate& estimate,
                      const ImuSample& held,
                      int64_t target_ns,
                      const ImuNoise& noise,
-                     std::string& reason, const LowSpeedGate& gate,
-                     RearModel model, double sigma, const Eigen::Vector3d& lever)
+                     std::string& reason)
 {
   if (target_ns < estimate.x.stamp_ns) {
     reason = "LATE";
@@ -49,13 +48,7 @@ bool advanceWithHeld(Estimate& estimate,
   const size_t steps = static_cast<size_t>(std::ceil(dt / max_step));
   const double step_dt = dt / static_cast<double>(steps);
   for (size_t i = 0; i < steps; ++i) {
-    const bool kinematic = model == RearModel::Kinematic;
-    const bool active = (kinematic || model == RearModel::Vehicle) &&
-                        gate.vehicleActive(estimate.x.stamp_ns) &&
-                        std::abs(held.omega.z() - estimate.x.bg.z()) <= .14 &&
-                        estimate.x.v.norm() <= 8.;
-    if (!(active ? (kinematic ? propagateKinematic(estimate, held, step_dt, noise, lever, sigma, &reason) : propagateRear(estimate, held, step_dt, noise, lever, sigma, &reason))
-                 : propagate(estimate, held, step_dt, noise, &reason))) {
+    if (!propagate(estimate, held, step_dt, noise, &reason)) {
       return false;
     }
   }
@@ -189,8 +182,7 @@ bool DelayedReplay::step(Snapshot& s,
     if (!stationaryPropagate(s.estimate, e.stamp_ns, noise_, stationary_config_, &reason)) {
       return false;
     }
-  } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason, s.rear,
-                              rear_model_, rear_stddev_mps_, imu_offset_)) {
+  } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
     return false;
   }
   if (handoff_config_.mode != RadarHandoffMode::Off) {
@@ -316,8 +308,6 @@ bool DelayedReplay::step(Snapshot& s,
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
       }
-    } else if (rear_model_ == RearModel::Vehicle || rear_model_ == RearModel::Kinematic) {
-      s.rear.vehicleTick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z());
     } else if (rear_model_ == RearModel::SoftNHC && !zupt_active &&
         s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z(), independent_nhc_)) {
       const auto observation =
@@ -1409,8 +1399,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
           snapshots_[last].stationary.state() == StationaryState::INERTIALLY_STATIC) {
         return stationaryPropagate(out, t, noise_, stationary_config_, &why);
       }
-      return advanceWithHeld(out, snapshots_[last].held, t, noise_, why,
-                             snapshots_[last].rear, rear_model_, rear_stddev_mps_, imu_offset_);
+      return advanceWithHeld(out, snapshots_[last].held, t, noise_, why);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
@@ -1420,8 +1409,7 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         if (!stationaryPropagate(prev.estimate, t, noise_, stationary_config_, &why)) {
           return false;
         }
-      } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why, prev.rear,
-                                  rear_model_, rear_stddev_mps_, imu_offset_)) {
+      } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
         return false;
       }
       out = prev.estimate;

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include <Eigen/Eigenvalues>
-#include "eskf_localizer/kalman_filter/directional.hpp"
+#include "historical_directional.hpp"
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
@@ -253,7 +253,7 @@ TEST(Directional, InstanceOwnership)
   auto make=[&]{ return DelayedReplay(e,imu,{},z,z,z,Eigen::Matrix3d::Identity()); };
   auto native=make(), native_ref=make(), soft=make(), directional=make();
   using Mode=DelayedReplay::RearModel;
-  soft.configureRearConstraint(.175,false,false,true);
+  soft.configureRearConstraint(.175,true);
   directional.configureRearModel(Mode::DirectionalContact);
   EXPECT_EQ(native.rearModel(),Mode::Inertial);
   EXPECT_EQ(soft.rearModel(),Mode::SoftNHC);

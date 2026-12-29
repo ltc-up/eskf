@@ -1649,68 +1649,12 @@ TEST(RearConstraint, DelayedScanRebuildsGate)
   EXPECT_LT((a.current().x.v - b.current().x.v).norm(), 1e-10);
 }
 
-TEST(RearProcess, FullTransitionAndSharedGyroNoise)
-{
-  Estimate e;
-  e.x.stamp_ns = 1000000000;
-  e.x.v << -3., .3, .1;
-  e.x.R = so3Exp({.12, -.17, .3});
-  e.x.bg << .01, -.003, .002;
-  ImuSample u;
-  u.omega << .03, -.02, .08;
-  u.force << .7, -.2, 9.7;
-  const Eigen::Vector3d l(1.465, -.172, .353);
-  auto out = e;
-  PropagationMatrices m;
-  Matrix15 q;
-  ASSERT_TRUE(propagateRear(out, u, .012, {}, l, .175, nullptr, &m, &q));
-  EXPECT_TRUE(validCovariance(out.P));
-  EXPECT_TRUE(out.P.isApprox(m.F * e.P * m.F.transpose() + m.G * m.Q * m.G.transpose() + q));
-  for (int i = 0; i < 21; ++i) {
-    auto trial = [&](double h) -> Vector15 {
-      auto a = e;
-      auto s = u;
-      if (i < 15) inject(a.x, Vector15::Unit(i) * h);
-      else if (i < 18) s.omega[i - 15] += h;
-      else s.force[i - 18] += h;
-      EXPECT_TRUE(propagateRear(a, s, .012, {}, l, .175));
-      Vector15 v;
-      v << a.x.p, a.x.v, so3Log(out.x.R.transpose() * a.x.R), a.x.bg, a.x.ba;
-      return v;
-    };
-    const Vector15 fd = (trial(1e-6) - trial(-1e-6)) / 2e-6;
-    const Vector15 expected = i < 15 ? Vector15(m.F.col(i)) : Vector15(m.G.col(i - 15));
-    EXPECT_LT((fd - expected).norm(), 1e-7) << i;
-  }
-}
-
-TEST(RearProcess, FreshSideExcludesProcessAndReverseKeepsSign)
-{
-  LowSpeedGate g;
-  for (int64_t t = 1000000000; t <= 1400000000; t += 10000000) {
-    g.longitudinal(t, -3.);
-    g.vehicleTick(t, .01);
-  }
-  ASSERT_TRUE(g.vehicleActive(g.imu));
-  g.lateral(g.imu, .1);
-  EXPECT_FALSE(g.vehicleActive(g.imu));
-  Estimate e;
-  e.x.v << -3., .4, 0.;
-  ImuSample u;
-  u.force.z() = 9.80665;
-  for (int i = 0; i < 10; ++i)
-    ASSERT_TRUE(propagateRear(e, u, .01, {}, Eigen::Vector3d::Zero(), .175));
-  EXPECT_NEAR(e.x.v.x(), -3., 1e-12);
-  EXPECT_NEAR(e.x.v.y(), .4 * std::exp(-.1 / .07630461214661015), 1e-12);
-  EXPECT_LT(e.x.p.x(), 0.);
-}
-
-TEST(RearProcess, FastStepIsIdenticalAndLateInsertionIsDeterministic)
+TEST(DirectionalContact, FastStepIsIdenticalAndLateInsertionIsDeterministic)
 {
   for (double speed : {2., 40.}) {
     Estimate e;
     e.x.stamp_ns = 1000000000;
-    e.x.v << speed, .2, 0.;
+    e.x.v << speed, .02, 0.;
     ImuSample u;
     u.stamp_ns = e.x.stamp_ns;
     u.force.z() = 9.80665;
@@ -1719,8 +1663,8 @@ TEST(RearProcess, FastStepIsIdenticalAndLateInsertionIsDeterministic)
       return DelayedReplay(e, u, ImuNoise{}, z, z, z, Eigen::Matrix3d::Identity());
     };
     auto a = make(), b = make(), ref = make();
-    a.configureRearConstraint(.175, true);
-    b.configureRearConstraint(.175, true);
+    a.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+    b.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
     for (int i = 1; i <= 40; ++i) {
       u.stamp_ns += 10000000;
       WheelVelocityMeasurement wheel;
@@ -1739,7 +1683,7 @@ TEST(RearProcess, FastStepIsIdenticalAndLateInsertionIsDeterministic)
     }
     EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
     EXPECT_TRUE(a.current().x.v.isApprox(b.current().x.v, 1e-12));
-    EXPECT_EQ(a.rearStatus().applied, 0u);
+    EXPECT_EQ(a.rearStatus().applied > 0, speed <= 8.);
     if (speed > 8.) {
       EXPECT_TRUE(a.current().P.isApprox(ref.current().P, 0.));
       EXPECT_TRUE(a.current().x.v.isApprox(ref.current().x.v, 0.));
@@ -1773,26 +1717,6 @@ TEST(LocalMotion, ReverseAndYawWrap)
   EXPECT_NEAR(m.p.x(),.02,1e-5);
   EXPECT_LT(std::abs(m.yaw_offset),.002);
 }
-TEST(KinematicProcess, ReverseSlopeAndCovariance)
-{
-  using namespace eskf_localizer;
-  Estimate e;
-  e.x.stamp_ns=1000000000;
-  e.x.R=so3Exp(Eigen::Vector3d(.1,-.2,2.));
-  e.x.v=e.x.R*Eigen::Vector3d(-2.,0.,0.);
-  ImuSample u;
-  u.omega.setZero();
-  u.force=-e.x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
-  auto prior=e;
-  PropagationMatrices m;
-  ASSERT_TRUE(propagateKinematic(e,u,.01,ImuNoise{},Eigen::Vector3d(1.,0.,.2),.175,nullptr,&m));
-  EXPECT_LT((e.x.p-prior.x.p-prior.x.v*.01).norm(),1e-10);
-  EXPECT_LT((e.x.v-prior.x.v).norm(),1e-10);
-  EXPECT_EQ(e.P.llt().info(),Eigen::Success);
-  EXPECT_TRUE(m.F.allFinite());
-  EXPECT_TRUE(m.G.allFinite());
-}
-
 TEST(VelocityInputManager, OpticalSelectionAloneCannotRetirePendingWheel)
 {
   for (bool accepted : {false, true}) {
@@ -2003,4 +1927,58 @@ TEST(StateEstimator, BothVelocitySourcesDeferredThenRetryOwnDistinctRows)
     EXPECT_EQ(e.fusion().velocity_from_wheel,wheel_first&&!reject_wheel);
     EXPECT_TRUE(e.fusion().have_lateral);
   }
+}
+
+namespace {
+const Eigen::Vector3d lever(1.465,-.172,.353);
+Estimate initial()
+{
+  Estimate e;
+  e.x.stamp_ns = 1000000000;
+  e.x.R = so3Exp({.13,-.24,.64});
+  e.x.v << .1,.03,.01;
+  e.P = initialCovariance();
+  return e;
+}
+ImuSample sample()
+{
+  ImuSample u;
+  u.stamp_ns = initial().x.stamp_ns;
+  u.force = -initial().x.R.transpose()*ImuNoise{}.gravity_map_m_s2;
+  u.omega << .02,-.03,.01;
+  return u;
+}
+Vector15 diff(const EskfState& a,const EskfState& b)
+{
+  Vector15 x;
+  x << a.p-b.p,a.v-b.v,so3Log(b.R.transpose()*a.R),a.bg-b.bg,a.ba-b.ba;
+  return x;
+}
+TEST(DelayedReplay, OffGridWheelPreservesFreeMotionAndReset)
+{
+  auto e=initial();
+  auto u=sample();
+  DelayedReplay a(e,u,{},lever,{},{},Eigen::Matrix3d::Identity());
+  auto b=a;
+  WheelVelocityMeasurement w;
+  w.valid=true;
+  w.stamp_ns=1025000000;
+  for(int i=1;i<=9;++i){
+    u.stamp_ns+=10000000;
+    if(i==3) { ASSERT_TRUE(a.ingest({w.stamp_ns,99,w}).accepted); }
+    ASSERT_TRUE(a.ingest({u.stamp_ns,uint64_t(i),u}).accepted);
+    ASSERT_TRUE(b.ingest({u.stamp_ns,uint64_t(i),u}).accepted);
+    if(i==2) EXPECT_LT((a.current().x.v-e.x.v).norm(), .001);
+  }
+  ASSERT_TRUE(b.ingest({w.stamp_ns,99,w}).accepted);
+  EXPECT_LT(diff(a.current().x,b.current().x).norm(),1e-12);
+  EXPECT_LT((a.current().P-b.current().P).norm(),1e-12);
+  Estimate past;
+  EXPECT_TRUE(b.at(1035000000,past));
+  EXPECT_TRUE(validCovariance(past.P));
+  u.stamp_ns+=100000000;
+  EXPECT_FALSE(b.ingest({u.stamp_ns,109,u}).accepted);
+  b.reset(e,sample());
+  EXPECT_EQ(b.current().x.stamp_ns,e.x.stamp_ns);
+}
 }
