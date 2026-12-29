@@ -153,6 +153,33 @@ TEST(Physics, SmoothSlipRamp) {
   }
 }
 
+TEST(DirectionalMap, RadarSupportExpiresIndependentlyOfVelocityOwnership) {
+  DirectionalMapGate g;
+  auto sample = [&](int ms, double vx) {
+    const auto t = start + ms * 1000000LL;
+    g.observeWheel(t, vx, std::abs(vx));
+    g.tick(t, V::Zero(), V(0,0,9.80665), 9.80665, false);
+    const double f = g.factor(t);
+    g.observeScan(t, {0,0}, 0.);
+    return f;
+  };
+  g.observeRadar(start, 0., false);
+  EXPECT_EQ(sample(0,0.), 1.);
+  EXPECT_EQ(sample(50,0.), 1.);
+  g.observeRadar(start+60000000, .01, true);
+  EXPECT_EQ(sample(100,-.1), 0.);
+  EXPECT_TRUE(g.horizontal);
+  for(int ms=150; ms<=350; ms+=50) EXPECT_EQ(sample(ms,0.), 0.);
+  EXPECT_GT(sample(400,0.), 0.);
+  EXPECT_LT(sample(450,0.), .001);
+  g.observeRadar(start+490000000, .01, true);
+  EXPECT_EQ(sample(500,0.), 0.);
+  g.observeSide(start+540000000, .12);
+  EXPECT_GT(sample(550,0.), 0.);
+  EXPECT_EQ(sample(700,-10.), 1.);
+  EXPECT_FALSE(g.horizontal);
+}
+
 TEST(DirectionalMap, CausalQualificationRecoveryAndWheelFault) {
   DirectionalMapGate g;
   const V quiet(0,0,9.80665);

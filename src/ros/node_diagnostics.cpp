@@ -134,7 +134,12 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
           (u.observation_dimension == 4 && u.reliable_projection.rows() == 4 &&
            u.reliable_projection.cols() == 6 &&
            u.reliable_projection.isApprox(LidarPoseObservation::xyzYawProjection(), 1e-12));
-      if (u.observation_dimension == 5 && u.reliable_projection.cols() == 6 &&
+      if (u.stationary_ndt_scale_mode == "horizontal_projection" ||
+          u.stationary_ndt_scale_mode == "directional_projection") {
+        put("reference_semantics", "fixed_6d_reference");
+        put("residual_axes", u.observation_dimension == 4 ?
+            "map_z_m,so3_rad" : "forward_m,map_z_m,so3_rad");
+      } else if (u.observation_dimension == 5 && u.reliable_projection.cols() == 6 &&
           u.reliable_projection.rows() == 5 && u.reliable_projection(4, 5) == 1. &&
           (u.reliable_projection(3, 3) == 1. || u.reliable_projection(3, 4) == 1.)) {
         const bool roll = u.reliable_projection(3, 3) == 1.;

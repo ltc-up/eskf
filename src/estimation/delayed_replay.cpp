@@ -1027,15 +1027,17 @@ bool DelayedReplay::step(Snapshot& s,
       s.map_gate.scans.back().yaw;
     const Eigen::Vector2d u(std::cos(heading),std::sin(heading)),n(-u.y(),u.x());
     if(map_f==0.) {
-      map_projection=Eigen::MatrixXd::Zero(5,6);
-      map_projection.block<1,2>(0,0)=u.transpose();
-      map_projection.block<4,4>(1,2)=Eigen::Matrix4d::Identity();
+      const int rows = s.map_gate.horizontal ? 4 : 5;
+      map_projection=Eigen::MatrixXd::Zero(rows,6);
+      if (rows == 5) map_projection.block<1,2>(0,0)=u.transpose();
+      map_projection.bottomRightCorner<4,4>().setIdentity();
       o.residual=(map_projection*o.residual).eval();
       o.H=(map_projection*o.H).eval();
       o.R=(map_projection*o.R*map_projection.transpose()).eval();
     } else if(map_f<1.) {
       Eigen::MatrixXd T=Eigen::MatrixXd::Identity(6,6);
-      T.topLeftCorner<2,2>()+=(1./std::sqrt(map_f)-1.)*n*n.transpose();
+      if (s.map_gate.horizontal) T.topLeftCorner<2,2>() /= std::sqrt(map_f);
+      else T.topLeftCorner<2,2>()+=(1./std::sqrt(map_f)-1.)*n*n.transpose();
       o.R=(T*o.R*T.transpose()).eval();
     }
     o.nis_limit=0.;
@@ -1114,7 +1116,8 @@ bool DelayedReplay::step(Snapshot& s,
         s.map_gate.observeSide(e.stamp_ns,z->xy.y()-rate.cross(optical_offset_).y());
       }
     } else if (const auto* z=std::get_if<RadarLateralMeasurement>(&e.data)) {
-      s.map_gate.observeSide(e.stamp_ns,z->vy_mps);
+      s.map_gate.observeRadar(e.stamp_ns, z->vy_mps,
+          s.handoff.strong_ready && !s.handoff.conflict);
     }
   }
   if (o.source == "LIDAR") {
@@ -1159,7 +1162,8 @@ bool DelayedReplay::step(Snapshot& s,
       r.raw_innovation=map_raw;r.raw_model_nis=r.raw_nis=map_nis;
       r.base_measurement_covariance=map_R;r.gate_measurement_covariance=map_R;
       r.nis_limit=map_gate_limit;
-      r.stationary_ndt_scale_mode=map_f==0.?"directional_projection":map_f<1.?"directional_recovery":"directional_full";
+      r.stationary_ndt_scale_mode=s.map_gate.horizontal ?
+          (map_f==0. ? "horizontal_projection" : "horizontal_recovery") : map_f==0.?"directional_projection":map_f<1.?"directional_recovery":"directional_full";
       r.stationary_ndt_horizontal_variance_scale=map_f==0.?std::numeric_limits<double>::infinity():1./map_f;
     }
   }
