@@ -322,6 +322,7 @@ private:
     StationaryDetector stationary{};
   };
 
+  bool prepareRadar(Snapshot&, const SensorEvent&, LinearizedObservation&, std::string&) const;
   bool step(Snapshot& s,
             const SensorEvent& event,
             std::string& reason,

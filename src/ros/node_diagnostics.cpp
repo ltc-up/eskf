@@ -122,6 +122,8 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
       put("inflation_multiplier", std::to_string(u.inflation_multiplier));
       put("stationary_ndt_horizontal_variance_scale",
           std::to_string(u.stationary_ndt_horizontal_variance_scale));
+      put("forward_information", std::to_string(u.forward_information));
+      put("lateral_information", std::to_string(u.lateral_information));
       put("stationary_ndt_scale_mode", u.stationary_ndt_scale_mode);
       put("stationary_state_at_observation", u.stationary_state_at_observation);
       put("robust_applied", u.robust_applied ? "true" : "false");

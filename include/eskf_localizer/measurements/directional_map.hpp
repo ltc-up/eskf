@@ -15,20 +15,45 @@ struct DirectionalMapGate {
   struct Scan {Time t; Eigen::Vector2d p; double yaw;};
   std::deque<Force> force;
   std::deque<Scan> scans;
-  Time wheel=0, side=0, ready=0, imu=0, last_map=0, last_projected=0;
-  double wheel_max=std::numeric_limits<double>::infinity(), speed=0., vy=0., dist=0.;
-  bool tapered=false;
+  Time wheel=0, side=0, ready=0, imu=0, last_map=0;
+  double wheel_max=std::numeric_limits<double>::infinity(), speed=0., vy=0.;
+  struct Axis {
+    Time suppressed = 0;
+    double distance = 0.;
+    bool gentle = false;
+    double information = 1.;
+
+    void advance(Time t, double step, bool omit, bool from_horizontal) {
+      if (omit) {
+        suppressed = t;
+        distance = information = 0.;
+        gentle = from_horizontal;
+      } else if (suppressed) {
+        distance += step;
+        const double progress = std::max(distance / .30, (t - suppressed) * 1e-9);
+        const double f = std::max(.01, -std::expm1(-progress));
+        if (f >= .99) {
+          *this = {};
+        } else {
+          information = gentle ? f*f*f*f : f;
+        }
+      }
+    }
+  };
+  Axis forward, lateral;
+  // Travel belongs to the whole view, not to a single map interval.
+  double travel = 0., side_travel = 0.;
+  bool left_view = false;
   // A consistent multi-scan Doppler fit supports a repeated horizontal view.
   // Expiring this ticket never extends velocity ownership or creates an update.
   Time radar_support=0;
   bool horizontal=false;
   void observeRadar(Time t, double lateral, bool strong) {
     observeSide(t, lateral);
-    if (strong) radar_support=t;
+    if (strong && std::abs(lateral)<.06) radar_support=t;
   }
   bool repeatedHorizontalView(Time t) const {
-    // At 0.35 m/s the footprint moves < 2 cm per 20 Hz scan. Check
-    // individual wheels as well as signed axle speed (reverse included).
+    if (left_view) return false;
     return fresh(t,wheel,100000000) && speed<.35 && wheel_max<.45 &&
            fresh(t,imu,25000000) && fresh(t,radar_support,300000000) &&
            fresh(t,side,300000000) && std::abs(vy)<.06 &&
@@ -36,10 +61,15 @@ struct DirectionalMapGate {
   }
   static bool fresh(Time t,Time h,Time age){return h>0 && t>=h && t-h<=age;}
   void observeWheel(Time t,double vx,double raw_max){
+    if (forward.suppressed && fresh(t,wheel,100000000) && std::isfinite(speed))
+      travel += speed * (t-wheel)*1e-9;
     wheel=t;speed=std::abs(vx);wheel_max=raw_max;
     if(!std::isfinite(raw_max)||raw_max>=.15||speed>=.1) ready=0;
   }
   void observeSide(Time t,double value) {
+    radar_support=0; // replacement, conflict or weak sample supersedes the ticket
+    if (forward.suppressed && fresh(t,side,300000000) && std::isfinite(vy))
+      side_travel += vy * (t-side)*1e-9;
     side=t;vy=value;
     if(!std::isfinite(vy)||std::abs(vy)>=.02) ready=0;
   }
@@ -70,22 +100,20 @@ struct DirectionalMapGate {
         (scans.back().p-old->p).norm()<=.12;
   }
   double factor(Time t){
-    if(last_map && t>last_map && fresh(t,wheel,100000000) && std::isfinite(speed)) dist+=speed*(t-last_map)*1e-9;
+    const double step = last_map && t>last_map && fresh(t,wheel,100000000) &&
+        std::isfinite(speed) ? speed*(t-last_map)*1e-9 : 0.;
     last_map=t;
-    if (repeatedHorizontalView(t)) {
-      horizontal=true;
-      last_projected=t;
-      dist=0.;
-      tapered=true;
-      return 0.;
+    // Once the footprint changes, require an entire recovery before rearming.
+    left_view |= travel >= .30 || std::abs(side_travel) >= .06;
+    const bool both = repeatedHorizontalView(t);
+    forward.advance(t, step, both, both);
+    lateral.advance(t, step, both || (!left_view && qualified(t)), both);
+    horizontal = forward.suppressed != 0;
+    if (!horizontal && (!left_view || (speed < .01 && std::abs(vy) < .01))) {
+      travel = side_travel = 0.;
+      left_view = false;
     }
-    if(!horizontal && qualified(t)){last_projected=t;dist=0.;tapered=true;return 0.;}
-    if(!tapered)return 1.;
-    const double f=std::clamp(1.-std::exp(-std::max(dist/.30,(t-last_projected)*1e-9)),.01,1.);
-    if(f>=.99){tapered=false;horizontal=false;return 1.;}
-    // Start with zero information slope. A linear information ramp can
-    // apply the accumulated position residual before the car has moved.
-    return horizontal ? f*f*f*f : f;
+    return std::min(forward.information, lateral.information);
   }
   void observeScan(Time t,const Eigen::Vector2d& p,double yaw){
     if(!p.allFinite()||!std::isfinite(yaw))return;

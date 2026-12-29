@@ -46,6 +46,7 @@ add_library(eskf_core STATIC
   src/kalman_filter/covariance.cpp
   src/kalman_filter/eskf_filter.cpp
   src/estimation/delayed_replay.cpp
+  src/estimation/radar_handoff.cpp
   src/estimation/stationary_detection.cpp
   src/measurements/stationary_constraint.cpp
   src/measurements/lidar_pose.cpp

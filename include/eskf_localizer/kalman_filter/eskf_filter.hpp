@@ -38,6 +38,7 @@ struct UpdateResult
   /// Unmodified innovation when a candidate robust update changes it.
   Eigen::VectorXd raw_innovation;
   double raw_nis = 0.;
+  double forward_information = 1., lateral_information = 1.;
   double stationary_ndt_horizontal_variance_scale = 1.0;
   std::string stationary_ndt_scale_mode = "none";
   std::string stationary_state_at_observation;

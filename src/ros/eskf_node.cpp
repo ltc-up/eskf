@@ -1386,6 +1386,14 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
       radar_research_role_ == "evidence_and_vy") {
     const auto fit = fitRadarFa24R0(b.points);
     if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
+      if (estimator_->directionalMapEnabled() && radar_handoff_enabled_) {
+        // Explicit negative evidence must participate in physical-time replay.
+        RadarLateralMeasurement invalid;
+        invalid.stamp_ns = t;
+        invalid.invalid_fit = true;
+        addEvent({t, estimator_->nextEventId(), invalid}, "RADAR");
+        return;
+      }
       reject("RADAR_R0_INCOMPLETE");
       return;
     }

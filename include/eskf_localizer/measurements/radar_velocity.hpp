@@ -102,6 +102,7 @@ struct RadarLateralMeasurement
   bool suppress_vy_while_stopped = false;
   // Immutable R0 cloud for replay-deterministic qualification/diagnostics.
   std::shared_ptr<const std::vector<RadarPoint>> quality_points{};
+  bool invalid_fit = false;
 };
 
 inline LinearizedObservation radarLateralObservation(const EskfState& x,
