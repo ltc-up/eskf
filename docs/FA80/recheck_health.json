@@ -1,0 +1,36 @@
+{
+  "health": [
+    {
+      "topic": "/R/shadow/D_checked_health",
+      "status": "PAIR_EXPIRED",
+      "count": 1
+    },
+    {
+      "topic": "/R/shadow/D_checked_health",
+      "status": "VALID",
+      "count": 91509
+    },
+    {
+      "topic": "/R/shadow/D_health",
+      "status": "VALID",
+      "count": 91509
+    }
+  ],
+  "events": [
+    {
+      "topic": "/R/shadow/D_checked_health",
+      "event": "PAIR_EXPIRED",
+      "time": 917.803659833
+    }
+  ],
+  "clock_rewinds": 0,
+  "D_count": 91509,
+  "D_checked_count": 91509,
+  "D_unchecked": 0,
+  "recorded_clock_minus_D_header_ms": {
+    "p50": -1.104782,
+    "p95": 1.5631361999999998,
+    "p99": 2.9613337999999945,
+    "max": 21.522843
+  }
+}
