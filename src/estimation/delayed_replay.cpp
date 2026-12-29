@@ -144,6 +144,7 @@ void DelayedReplay::configureHandoff(const RadarHandoffConfig& config)
     throw std::invalid_argument("Radar handoff config: " + why);
   }
   if (config.mode != RadarHandoffMode::Off &&
+      !(directional_map_ && !stationary_config_.enabled && config.mode == RadarHandoffMode::Decoupled) &&
       (!stationary_config_.enabled || !stationary_config_.strict_radar_stop)) {
     throw std::invalid_argument("Radar handoff requires strict stationary stop");
   }

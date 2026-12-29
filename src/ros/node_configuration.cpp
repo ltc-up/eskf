@@ -469,6 +469,7 @@ void EskfNode::configureCore()
     sc.soft_zupt = get_parameter("stationary.soft_zupt").as_bool();
     estimator_->configureStationary(sc);
     if (handoff_config.mode != RadarHandoffMode::Off &&
+        !(directional_map && !sc.enabled && handoff_config.mode == RadarHandoffMode::Decoupled) &&
         (!sc.enabled || !sc.strict_radar_stop)) {
       throw std::invalid_argument("Radar handoff requires strict stationary stop");
     }

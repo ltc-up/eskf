@@ -204,5 +204,16 @@ TEST(DirectionalMap, ReplayProjectsOnlyMapLateralRowAndIsOrderInvariant) {
   EXPECT_TRUE(a.current().P.isApprox(b.current().P,1e-12));
   EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
 }
+TEST(DirectionalMap, DecoupledRadarWithoutZuptOnlyForExplicitMode) {
+  Estimate e;e.x.stamp_ns=start;e.P=initialCovariance();
+  ImuSample u;u.stamp_ns=start;u.force={0,0,9.80665};
+  DelayedReplay r(e,u,{},V::Zero(),V::Zero(),V::Zero(),Eigen::Matrix3d::Identity());
+  RadarHandoffConfig h;h.mode=RadarHandoffMode::Decoupled;
+  EXPECT_THROW(r.configureHandoff(h),std::invalid_argument);
+  r.configureDirectionalMap(true);
+  EXPECT_NO_THROW(r.configureHandoff(h));
+  h.mode=RadarHandoffMode::Fa49Control;
+  EXPECT_THROW(r.configureHandoff(h),std::invalid_argument);
+}
 } // namespace
 } // namespace eskf_localizer
