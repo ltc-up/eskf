@@ -153,6 +153,51 @@ TEST(Physics, SmoothSlipRamp) {
   }
 }
 
+// A stationary wheel does not exclude slow lateral motion. A one-second
+// acceleration followed by a one-second coast stays below the scan veto.
+TEST(DirectionalMap, LateralMotionWithQuietWheelsAndConsistentScans) {
+  for (double speed : {.05, .15, -.15}) {
+    for (bool optical : {false, true}) {
+      Estimate e;
+      e.x.stamp_ns = start;
+      e.P = initialCovariance();
+      ImuSample u;
+      u.stamp_ns = start;
+      u.force = -ImuNoise{}.gravity_map_m_s2;
+      DelayedReplay r(e, u, {}, V::Zero(), V::Zero(), V::Zero(), Eigen::Matrix3d::Identity());
+      r.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+      r.configureDirectionalMap(true, false);
+      for (int i = 1; i <= 300; ++i) {
+        u.stamp_ns += 10000000;
+        const auto t = u.stamp_ns;
+        u.force.y() = (i >= 100 && i < 200) ? speed : 0.;
+        ASSERT_TRUE(r.ingest({t, uint64_t(4*i), u}).accepted);
+        WheelVelocityMeasurement w{0., .01, t, true};
+        w.raw_max_mps = w.raw_median_mps = 0.;
+        ASSERT_TRUE(r.ingest({t, uint64_t(4*i+1), w}).update.accepted);
+        const double a = std::clamp((i-100) / 100., 0., 1.);
+        if (optical) {
+          OpticalVelocityMeasurement z;
+          z.stamp_ns = t;
+          z.xy = {0., a * speed};
+          z.use_x = false;
+          z.use_y = z.status_good = true;
+          ASSERT_TRUE(r.ingest({t, uint64_t(4*i+2), z}).update.accepted);
+        }
+        if (i % 5 == 0) {
+          LidarPoseMeasurement p;
+          p.stamp_ns = t;
+          p.p_base = {0., speed * (.5*a*a + std::max(0., (i-200) / 100.)), 0.};
+          ASSERT_TRUE(r.ingest({t, uint64_t(4*i+3), p}).update.accepted);
+        }
+      }
+      EXPECT_NEAR(r.current().x.p.y(), 1.5 * speed, .003);
+      EXPECT_NEAR(r.current().x.v.y(), speed, .003);
+      EXPECT_TRUE(validCovariance(r.current().P));
+    }
+  }
+}
+
 TEST(DirectionalMap, RadarSupportExpiresIndependentlyOfVelocityOwnership) {
   DirectionalMapGate g;
   auto sample = [&](int ms, double vx) {
