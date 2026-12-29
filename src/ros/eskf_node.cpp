@@ -1398,7 +1398,8 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     z.quality_points =
         std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
     if (radar_research_role_ == "evidence_and_vy" &&
-        !estimator_->stationaryStatus().enabled) {
+        !estimator_->stationaryStatus().enabled &&
+        !(estimator_->directionalMapEnabled() && radar_handoff_enabled_)) {
       reject("RADAR_STRICT_POLICY_MISSING");
       return;
     }

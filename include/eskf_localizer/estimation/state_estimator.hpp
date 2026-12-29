@@ -118,6 +118,7 @@ public:
   }
 
   void configureDirectionalMap(bool enabled, bool sim_zero_bin) { replay_.configureDirectionalMap(enabled, sim_zero_bin); }
+  bool directionalMapEnabled() const { return replay_.directionalMapEnabled(); }
   void configureRadar(bool enabled)
   {
     if (enabled && replay_.rearModel() == RearModel::DirectionalContact && !replay_.directionalMapEnabled())
