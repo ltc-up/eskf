@@ -1,0 +1,154 @@
+/**:
+  ros__parameters:
+    extrinsics:
+      imu_bosch:
+      - 1.4650000000000003
+      - 0.172
+      - 0.0403
+      - 0.0
+      - 0.0
+      - 1.0
+      - -1.0341155355510722e-13
+      kistler:
+      - 3.0660000000000003
+      - 0.0
+      - 0.189
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      lidar_front:
+      - 2.3080000000000003
+      - 0.0
+      - 0.666
+      - 0.7019102036123642
+      - 0.0008611176606196927
+      - 0.7122609284349736
+      - -0.002386287110453495
+      lidar_left:
+      - 1.6400000000000001
+      - 0.19
+      - 0.737
+      - -0.35168018140998264
+      - -0.6105421493849689
+      - -0.35223603022833444
+      - 0.6160268767162747
+      lidar_right:
+      - 1.6400000000000001
+      - -0.19
+      - 0.737
+      - 0.3546162544121965
+      - -0.6098349928550862
+      - 0.3542029976139655
+      - 0.6139127218728919
+      vectornav:
+      - 1.6770000000000003
+      - 0.0
+      - 0.056
+      - 1.0
+      - 0.0
+      - 0.0
+      - -1.0341155355510722e-13
+      vectornav_ant1:
+      - 3.247
+      - 0.0
+      - 0.583
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+    gnss:
+      auto_region:
+        enabled: false
+        maximum_station_m: 2640.0
+        minimum_station_m: 680.0
+        trajectory_id: 4.0
+      header_delay_ms: 68.0
+      time_std_ms: 7.1
+    imu:
+      bosch_fir:
+      - 1.0
+      bosch_timeout_ms: 30.0
+      calibration_min_pairs: 20
+      pair_window_ms: 10.0
+      vectornav_fir:
+      - 1.0
+    lidar:
+      diagnostics: true
+      diagnostics_topic: /B/eskf/lidar_observation
+      mode: legacy_fixed
+      pose_observation: xyz_rpy
+      directional_map_projection: true
+    nhc:
+      independent_gate: false
+      enabled: false
+      lateral_stddev_mps: 0.175
+      directional_contact: true
+      directional_sim_zero_bin: false
+    output:
+      formal_100hz: true
+      handover_history: true
+    radar:
+      enabled: false
+      fa24_r0: false
+      handoff_continuous_weight: false
+      handoff_mode: 'off'
+      lateral_stddev_mps: 0.1
+      mode: B
+      research_role: legacy
+      sync_tolerance_ms: 5.0
+    shadow:
+      c20_enabled: true
+      d_enabled: true
+    smoothing:
+      braking_decel_mps2: 3.0
+      braking_max_speed_mps: 50.0
+      diagnostics: true
+      enabled: true
+      low_speed_max_mps: 8.0
+      max_lateral_step_m: 0.002
+      max_residual_m: 0.3
+      release_max_duration_s: 1.5
+      release_speed_margin_mps: 2.0
+      release_time_constant_s: 0.05
+      reset_gap_s: 0.5
+      time_constant_s: 0.2
+    stationary:
+      creep_ndt_lateral_variance_scale: 1.0
+      enabled: false
+      first_zupt_half_information: false
+      min_stop_sources: 2
+      ndt_horizontal_variance_scale: 1.0
+      radar_latency_ms: 90.0
+      soft_zupt: false
+      strict_motion_speed_mps: 0.01
+      strict_radar_stop: false
+      strict_stop_speed_mps: 0.005
+      lidar_isolation: false
+    topics:
+      acc_compat: /B/acc
+      bosch_imu: /sensor/bosch/imu
+      gnss: /vectornav/raw/gps
+      initial_pose: /initialpose3d
+      kistler: /sensor/kistler/measurement
+      kistler_status: /sensor/kistler/status
+      legacy_wheel_source: /flyeagle/a2rl/eav25_bsu/wheels_speed_01
+      legacy_wheel_twist: /localization/wheel_velocity
+      lidar_pose: /B/ndt_pose
+      odom: /B/odom
+      odom_smooth: /B/odom_smooth
+      planner_s: /flyeagle/a2rl/planner/reference_s_distance
+      pose_prediction: /B/prediction
+      pose_with_covariance: /B/pose_with_covariance
+      seed_odom: /B/seed_odom
+      smoother_diagnostics: /B/correction_smoother
+      steering: /vehicle/eav26_bsu/psa_status
+      twist_compat: /B/twist_compat
+      vectornav_imu: /vectornav/raw/imu
+      wheel: /vehicle/eav26_bsu/wheels_speed
+    use_gnss: 0
+    use_kistler: true
+    use_legacy_wheel_twist: false
+    use_lidar_pose: true
+    use_vectornav_fallback: true
+    use_wheel_fallback: true
