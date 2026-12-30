@@ -46,8 +46,6 @@ void EskfNode::declareParameters()
   declare_startup("topics.gnss", std::string("/vectornav/raw/gps"));
   declare_startup("lidar.mode", std::string("legacy_fixed"));
   declare_startup("lidar.pose_observation", std::string("xyz_rpy"));
-  declare_startup("lidar.diagnostics", false);
-  declare_startup("lidar.diagnostics_topic", std::string("/localization/eskf/lidar_observation"));
   declare_startup("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_startup("topics.initial_pose", std::string("/initialpose3d"));
   declare_startup("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -219,14 +217,6 @@ void EskfNode::configureCore()
   lidar_adapter_.setHorizontalYawOnly(
       lc.pose_observation == LidarObservationManager::PoseObservation::XyzYaw);
   lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
-  if (get_parameter("lidar.diagnostics").as_bool()) {
-    const auto diagnostics_topic = get_parameter("lidar.diagnostics_topic").as_string();
-    if (diagnostics_topic.empty()) {
-      throw std::invalid_argument("lidar.diagnostics_topic must be nonempty");
-    }
-    lidar_observation_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
-        diagnostics_topic, 10);
-  }
   formal_100hz_ = get_parameter("output.formal_100hz").as_bool();
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();

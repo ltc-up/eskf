@@ -1,6 +1,4 @@
 #include "eskf_localizer/adapters/radar_adapter.hpp"
-#include <Eigen/Cholesky>
-#include <Eigen/Eigenvalues>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -55,13 +53,13 @@ void RadarAdapter::resetFrames()
 }
 
 std::optional<RadarAdapter::Bundle>
-RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask, bool fa24_r0, int64_t sync_ns)
+RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int64_t sync_ns)
 {
-  if (sync_ns < kSyncNs || sync_ns > 10000000 || (sync_ns != kSyncNs && !fa24_r0)) {
+  if (sync_ns < kSyncNs || sync_ns > 10000000) {
     reason = "SYNC_CONFIG";
     return {};
   }
-  if (i >= 4 || mask < 1 || mask > 15 || !(mask & (1 << i)) || !cloud ||
+  if (i >= 4 || !cloud ||
       cloud->header.frame_id != frames[i]) {
     reason = "FRAME_INVALID";
     return {};
@@ -74,7 +72,7 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
   last_stamp_[i] = t;
   pending_[i] = cloud;
   for (size_t j = 0; j < 4; ++j) {
-    if ((mask & (1 << j)) && !pending_[j]) {
+    if (!pending_[j]) {
       reason = "SYNC_WAIT";
       return {};
     }
@@ -105,9 +103,6 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
   Bundle result;
   result.stamp_ns = hi;
   for (size_t k = 0; k < 4; ++k) {
-    if (!(mask & (1 << k))) {
-      continue;
-    }
     const auto& m = *input[k];
     geometry_msgs::msg::TransformStamped tf;
     try {
@@ -156,7 +151,6 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
         }
       }
     }
-    size_t count = 0;
     for (uint32_t row = 0; row < m.height; ++row) {
       for (uint32_t col = 0; col < m.width; ++col) {
         const uint8_t* p = m.data.data() + size_t(row) * m.row_step + size_t(col) * m.point_step;
@@ -173,10 +167,6 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
           ++result.bad_quality[k];
           continue;
         }
-        if (!fa24_r0 && (z[4] < 20. || std::abs(z[3]) > z[4] * .50001)) {
-          ++result.alias[k];
-          continue;
-        }
         Eigen::Vector3d u = R * raw.normalized();
         result.points.push_back({u, l.cross(u), -z[3], z[4], k});
         auto& point = result.points.back();
@@ -189,118 +179,11 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
             std::memcpy(fields[j], p + extra[j], 4);
           }
         }
-        ++count;
       }
-    }
-    if (!fa24_r0 && count < 10) {
-      reason = "RADAR_POINTS";
-      return {};
     }
   }
   reason = "SYNC_COMPLETE";
   return result;
 }
 
-bool RadarAdapter::eligible(
-    double wheel, const Eigen::Vector3d& predicted, double displacement, double dt, bool kistler)
-{
-  return !kistler && std::isfinite(wheel) && std::abs(wheel) <= .8 && predicted.allFinite() &&
-         predicted.head<2>().norm() <= 1. && std::isfinite(displacement) && dt >= .15 &&
-         dt <= .25 && displacement / dt <= 1.;
-}
-
-std::optional<RadarAdapter::Fit> RadarAdapter::estimate(const std::vector<Point>& points,
-                                                        const Eigen::Vector3d& omega,
-                                                        double wheel,
-                                                        std::string& reason,
-                                                        bool offline)
-{
-  if (points.size() < 30 || !omega.allFinite() || (!offline && omega.norm() > .5) ||
-      !std::isfinite(wheel) || (!offline && std::abs(wheel) > .8)) {
-    reason = "MOTION_OR_POINT_GATE";
-    return {};
-  }
-  const double tau = .12 + .008726646259971648 * std::abs(wheel);
-  Eigen::Vector3d x(wheel, 0., 0.);
-  Eigen::Matrix3d sensitivity = Eigen::Matrix3d::Zero();
-  auto linear = [&](bool trim) -> std::optional<Eigen::Vector3d> {
-    Eigen::Matrix3d M = Eigen::Matrix3d::Zero();
-    Eigen::Vector3d b = Eigen::Vector3d::Zero();
-    for (const auto& p : points) {
-      if (!p.ray.allFinite() || !p.lever_cross_ray.allFinite() || !std::isfinite(p.radial) ||
-          !std::isfinite(p.interval) || p.interval < 20. ||
-          std::abs(p.radial) > p.interval * .50001 || p.radar >= 4) {
-        return {};
-      }
-      // No ambiguity branch is inferred from ESKF or low/zero wheel. Only
-      // unwrapped observations consistent with the independently bounded speed.
-      const double y = p.radial - omega.dot(p.lever_cross_ray), e = p.ray.dot(x) - y;
-      const double w =
-          trim ? double(std::abs(e) <= 2 * tau) : std::min(1., tau / std::max(1e-12, std::abs(e)));
-      if (trim) {
-        sensitivity.noalias() += w * p.ray * p.lever_cross_ray.transpose();
-      }
-      M.noalias() += w * p.ray * p.ray.transpose();
-      b.noalias() += w * p.ray * y;
-    }
-    Eigen::LDLT<Eigen::Matrix3d> ld(M);
-    if (ld.info() != Eigen::Success || !ld.isPositive()) {
-      return {};
-    }
-    if (trim) {
-      sensitivity = ld.solve(sensitivity).eval();
-    }
-    Eigen::Vector3d z = ld.solve(b);
-    if (!z.allFinite()) {
-      return {};
-    }
-    return z;
-  };
-  for (int i = 0; i < 12; ++i) {
-    auto nx = linear(false);
-    if (!nx) {
-      reason = "SINGULAR";
-      return {};
-    }
-    double d = (*nx - x).norm();
-    x = *nx;
-    if (d < 1e-7) {
-      break;
-    }
-  }
-  auto polished = linear(true);
-  if (!polished) {
-    reason = "INLIER_SINGULAR";
-    return {};
-  }
-  x = *polished;
-  Eigen::Matrix3d M = Eigen::Matrix3d::Zero();
-  size_t n = 0;
-  std::array<size_t, 4> cnt{}, inl{};
-  for (const auto& p : points) {
-    ++cnt[p.radar];
-    if (std::abs(p.ray.dot(x) + omega.dot(p.lever_cross_ray) - p.radial) <= 2 * tau) {
-      ++n;
-      ++inl[p.radar];
-      M.noalias() += p.ray * p.ray.transpose();
-    }
-  }
-  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(M, Eigen::EigenvaluesOnly);
-  const double cond = es.eigenvalues().minCoeff() > 0
-                          ? std::sqrt(es.eigenvalues().maxCoeff() / es.eigenvalues().minCoeff())
-                          : 1e9;
-  if (n < 30 || double(n) / points.size() < .6 || !std::isfinite(cond) || cond >= 10. ||
-      (!offline && (std::abs(x.x()) > .5 || std::abs(x.y()) > .5 || std::abs(x.z()) > .3))) {
-    reason = "FIT_QUALITY_OR_SPEED";
-    return {};
-  }
-  for (size_t k = 0; k < 4; ++k) {
-    if (cnt[k] < 10 || inl[k] < 10 || double(inl[k]) / cnt[k] < .4) {
-      reason = "PER_RADAR_INLIERS";
-      return {};
-    }
-  }
-  reason = "QUALIFIED";
-  return Fit{x, double(n) / points.size(), cond, sensitivity};
-}
 } // namespace eskf_localizer

@@ -394,12 +394,12 @@ bool DelayedReplay::step(Snapshot& s,
     // A new physical scan supersedes old support even on early rejection.
     // Only a successful, strong update below may issue another ticket.
     if (directional_map_) s.map_gate.radar_support = 0;
-    if (directional_map_ && (p->research || DirectionalMapGate::fresh(
+    if (directional_map_ && (DirectionalMapGate::fresh(
           e.stamp_ns,s.radar_last_kistler_y_ns,100000000))) {
       reason = "RADAR_KISTLER_PRIORITY";
       return true;
     }
-    const bool handoff_r0 = handoff_config_.mode != RadarHandoffMode::Off && !p->research &&
+    const bool handoff_r0 = handoff_config_.mode != RadarHandoffMode::Off &&
                             p->quality_points && p->stamp_ns == e.stamp_ns;
     if (handoff_r0) {
       if (!prepareRadar(s, e, o, reason)) return true;
@@ -408,48 +408,6 @@ bool DelayedReplay::step(Snapshot& s,
         reason = "RADAR_EVIDENCE_ONLY";
         return true;
       }
-      if (p->research) {
-      const auto& z = *p->research;
-      const auto& cfg = z.policy;
-      const auto& x = s.estimate.x;
-      const Eigen::Vector3d rate = s.held.omega - x.bg;
-      const Eigen::Vector3d v = x.R.transpose() * x.v - rate.cross(imu_offset_);
-      Estimate old;
-      const int64_t t = e.stamp_ns;
-      if (!cfg.valid() || cfg.mode == "B" || p->stamp_ns != t || z.axes < 1 || z.axes > 3 ||
-          s.held.stamp_ns > t || t - s.held.stamp_ns > 30000000LL || rear_stddev_mps_ > 0) {
-        reason = "RADAR_INVALID";
-        return true;
-      }
-      const auto k = std::max(s.radar_last_kistler_y_ns, s.radar_last_kistler_x_ns);
-      if (k > 0 && t - k <= 100000000LL) {
-        reason = "RADAR_KISTLER_PRIORITY";
-        return true;
-      }
-      if (!at(t - 200000000LL, old)) {
-        reason = "RADAR_NO_HISTORY";
-        return true;
-      }
-      const Eigen::Vector3d delta = x.p - old.x.p - (x.R - old.x.R) * imu_offset_;
-      if (!(v.head<2>().norm() <= cfg.exit && delta.head<2>().norm() <= .2 * cfg.exit &&
-            rate.norm() <= cfg.max_rate &&
-            (x.R * (s.held.force - x.ba) + noise_.gravity_map_m_s2).norm() <= cfg.max_accel)) {
-        reason = "RADAR_MOTION_GATE";
-        return true;
-      }
-      o = radarObservation(x, s.held.omega, imu_offset_, z);
-      const Eigen::Vector2d value = z.velocity - z.sensitivity * (rate - z.reference_rate);
-      const double speed =
-          std::max({value.norm(), v.head<2>().norm(), delta.head<2>().norm() / .2});
-      if (!value.allFinite() || speed > cfg.exit || ((z.axes & 1) && speed > cfg.max_x) ||
-          ((z.axes & 2) && speed > cfg.max_y) || !o.R.allFinite() ||
-          !o.R.isApprox(o.R.transpose()) || o.R.llt().info() != Eigen::Success ||
-          o.R.diagonal().minCoeff() < .0025) {
-        reason = "RADAR_INVALID_COV_OR_SPEED";
-        return true;
-      }
-      o.capture_update_matrices = update_trace != nullptr;
-    } else {
       if (p->stamp_ns != e.stamp_ns || !std::isfinite(p->vy_mps) || std::abs(p->vy_mps) > .5 ||
           !std::isfinite(p->variance_m2s2) || p->variance_m2s2 < .0025 ||
           e.stamp_ns - s.held.stamp_ns > 30000000LL) {
@@ -468,7 +426,6 @@ bool DelayedReplay::step(Snapshot& s,
         return true;
       }
       o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, *p);
-      }
     }
   }
   if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
@@ -679,17 +636,8 @@ bool DelayedReplay::step(Snapshot& s,
     if (k && (velocity_axes & 1)) {
       s.radar_last_kistler_x_ns = e.stamp_ns;
     }
-    if (const auto* radar = std::get_if<RadarLateralMeasurement>(&e.data)) {
-      int axes = radar->research ? radar->research->axes : 2;
-      if (axes & 1) {
-        s.radar_x_ns = e.stamp_ns;
-      }
-      if (axes & 2) {
-        s.radar_y_ns = e.stamp_ns;
-      }
-      if (radar->research && radar->research->policy.mode == "E") {
-        s.ownership.wheel_radar_only_until_ns = e.stamp_ns + 100000000LL;
-      }
+    if (std::holds_alternative<RadarLateralMeasurement>(e.data)) {
+      s.radar_y_ns = e.stamp_ns;
     }
     if (k && (velocity_axes & 2)) {
       s.radar_last_kistler_y_ns = e.stamp_ns;
@@ -822,10 +770,6 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     if (managed_pose && z->stamp_ns != e.stamp_ns) {
       return {false, "LIDAR_HEADER_MISMATCH", 0, {}};
     }
-  }
-  if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
-      z && z->research && e.stamp_ns > current().x.stamp_ns) {
-    return {false, "RADAR_FUTURE", 0, {}};
   }
   if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
       z && z->invalid_fit && (!directional_map_ || z->stamp_ns != e.stamp_ns ||

@@ -32,29 +32,10 @@ public:
     std::array<size_t, 4> total{}, bad_quality{}, alias{};
   };
 
-  struct Fit
-  {
-    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
-    double inlier_fraction = 0.0;
-    double condition = 0.0;
-    Eigen::Matrix3d dz_dbg = Eigen::Matrix3d::Zero();
-  };
-
   void staticTransforms(const tf2_msgs::msg::TFMessage& message);
   void resetFrames();
   std::optional<Bundle>
-  ingest(size_t index, const Cloud::ConstSharedPtr& cloud, std::string& reason, int mask = 15, bool fa24_r0 = false, int64_t sync_ns = kSyncNs);
-  /** Extrapolated speed guard, not stationary/zero-velocity classification. */
-  static bool eligible(double wheel_mps,
-                       const Eigen::Vector3d& predicted_base_v,
-                       double displacement_m,
-                       double delta_s,
-                       bool kistler_y_available);
-  static std::optional<Fit> estimate(const std::vector<Point>& points,
-                                     const Eigen::Vector3d& omega_base,
-                                     double wheel_seed_mps,
-                                     std::string& reason,
-                                     bool offline = false);
+  ingest(size_t index, const Cloud::ConstSharedPtr& cloud, std::string& reason, int64_t sync_ns = kSyncNs);
 
 private:
   tf2::BufferCore static_tf_;

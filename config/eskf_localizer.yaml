@@ -29,7 +29,6 @@
     shadow:
       d_enabled: true  # continuous D is a separate shadow stream
     lidar:
-      diagnostics: false  # periodic /diagnostics remains active
     topics:
       bosch_imu: /sensor/bosch/imu
       vectornav_imu: /vectornav/raw/imu

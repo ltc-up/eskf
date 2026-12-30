@@ -46,43 +46,6 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);
-    if (lidar_observation_pub_) {
-      const auto& z = std::get<LidarPoseMeasurement>(event.data);
-      const auto& u = result.update;
-      diagnostic_msgs::msg::DiagnosticArray array;
-      array.header.stamp = rclcpp::Time(z.stamp_ns);
-      array.header.frame_id = z.frame_id;
-      diagnostic_msgs::msg::DiagnosticStatus status;
-      status.name = "eskf_localizer/lidar_observation";
-      status.hardware_id = z.backend;
-      status.level = completed.fused ? 0 : 1;
-      status.message = result.reason;
-      const auto put = [&](const std::string& key, const std::string& value) {
-        diagnostic_msgs::msg::KeyValue kv;
-        kv.key = key;
-        kv.value = value;
-        status.values.push_back(kv);
-      };
-      put("observation_id", std::to_string(z.observation_id));
-      put("event_id", std::to_string(event.id));
-      put("header_ns", std::to_string(z.stamp_ns));
-      put("quality", u.quality);
-      put("quality_reason", u.quality_reason);
-      put("dimension", std::to_string(u.observation_dimension));
-      put("nis", std::to_string(u.nis));
-      put("nis_limit", std::to_string(u.nis_limit));
-      put("forward_information", std::to_string(u.forward_information));
-      put("lateral_information", std::to_string(u.lateral_information));
-      put("stationary_ndt_scale_mode", u.stationary_ndt_scale_mode);
-      put("stationary_ndt_horizontal_variance_scale",
-          std::to_string(u.stationary_ndt_horizontal_variance_scale));
-      put("acceptance_reason", u.reason);
-      put("correction_x_m", std::to_string(u.position_correction.x()));
-      put("correction_y_m", std::to_string(u.position_correction.y()));
-      put("frontier_after_ns", std::to_string(completed.current.x.stamp_ns));
-      array.status.push_back(std::move(status));
-      lidar_observation_pub_->publish(array);
-    }
   }
   if (completed.imu_gap) {
     RCLCPP_WARN_THROTTLE(get_logger(),

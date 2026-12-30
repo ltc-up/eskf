@@ -25,7 +25,6 @@
 | shadow/D、shadow/D_health | 连续后轴估计与同 Header 健康；D 独立协方差未知（NaN） |
 | shadow/D_checked、shadow/D_checked_health | 可选隔离配对门，验证 Raw/D/health 一致且 50 ms 内；不接管原 Observer |
 | /eskf_state、/diagnostics | 周期状态、各源健康、拒绝原因、时效及队列；正常模式没有逐扫描矩阵 |
-| /localization/eskf/lidar_observation | 可选 lidar.diagnostics=true 的轻量标量逐观测记录，默认关闭；不写 CSV、不输出 P/H/K/R 矩阵 |
 
 ## 部署使用
 

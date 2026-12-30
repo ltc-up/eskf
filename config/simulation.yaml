@@ -65,7 +65,6 @@
     imu:
       bosch_timeout_ms: 30.0
     lidar:
-      diagnostics: false
     nhc:
       directional_sim_zero_bin: true
     output:

@@ -841,41 +841,12 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   }
   std::lock_guard<std::mutex> l(mutex_);
   const uint64_t input_id = estimator_->nextEventId();
-  const auto rejected_diagnostic = [&](const std::string& rejection) {
-    if (!lidar_observation_pub_) {
-      return;
-    }
-    diagnostic_msgs::msg::DiagnosticArray array;
-    array.header = m->header;
-    diagnostic_msgs::msg::DiagnosticStatus status;
-    status.name = "eskf_localizer/lidar_observation";
-    status.level = 1;
-    status.message = rejection;
-    status.hardware_id = "unknown";
-    const auto put = [&](const std::string& key, const std::string& value) {
-      diagnostic_msgs::msg::KeyValue kv;
-      kv.key = key;
-      kv.value = value;
-      status.values.push_back(kv);
-    };
-    put("observation_id", std::to_string(static_cast<uint64_t>(stampNs(m->header.stamp))));
-    put("event_id", std::to_string(input_id));
-    put("quality", "INVALID");
-    put("quality_reason", rejection);
-    put("dimension", "0");
-    put("header_ns", std::to_string(stampNs(m->header.stamp)));
-    put("acceptance_reason", rejection);
-    put("nis", "unavailable");
-    array.status.push_back(std::move(status));
-    lidar_observation_pub_->publish(array);
-  };
   if (!estimator_->initialized()) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
     RCLCPP_DEBUG(get_logger(),
                  "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=INITIALIZATION reason=NOT_READY",
                  static_cast<unsigned long>(input_id),
                  static_cast<long>(stampNs(m->header.stamp)));
-    rejected_diagnostic("INITIALIZATION_NOT_READY");
     logLidarEvent(false, "INITIALIZATION_NOT_READY");
     return;
   }
@@ -896,7 +867,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
                  m->pose.covariance[21],
                  m->pose.covariance[28],
                  m->pose.covariance[35]);
-    rejected_diagnostic(reason);
     logLidarEvent(false, reason);
     return;
   }
@@ -1059,7 +1029,7 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   std::string reason;
-  auto b = radar_adapter_->ingest(index, cloud, reason, 15, true, radar_sync_ns_);
+  auto b = radar_adapter_->ingest(index, cloud, reason, radar_sync_ns_);
   if (!b) {
     if (reason != "SYNC_WAIT") {
       estimator_->record("RADAR", false, stampNs(cloud->header.stamp), reason);
