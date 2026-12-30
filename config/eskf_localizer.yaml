@@ -28,7 +28,6 @@
       handover_history: true
     shadow:
       d_enabled: true  # continuous D is a separate shadow stream
-    lidar:
     topics:
       bosch_imu: /sensor/bosch/imu
       vectornav_imu: /vectornav/raw/imu
