@@ -40,12 +40,10 @@ add_library(eskf_core STATIC
   src/estimation/output_predictor.cpp
   src/kalman_filter/eskf_state.cpp
   src/kalman_filter/imu_propagation.cpp
-  src/kalman_filter/covariance.cpp
   src/kalman_filter/eskf_filter.cpp
   src/estimation/delayed_replay.cpp
   src/estimation/radar_handoff.cpp
   src/measurements/lidar_pose.cpp
-  src/measurements/radar_velocity.cpp
   src/manager/imu_input_manager.cpp
   src/manager/velocity_input_manager.cpp
   src/manager/initialization_manager.cpp
@@ -55,8 +53,7 @@ add_library(eskf_core STATIC
 target_include_directories(eskf_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(eskf_core Eigen3::Eigen)
 add_library(eskf_ros STATIC
-  src/adapters/gnss_adapter.cpp
-  src/adapters/lidar_pose_adapter.cpp
+  src/adapters/position_adapters.cpp
   src/adapters/velocity_adapter.cpp
   src/adapters/radar_adapter.cpp
   src/adapters/extrinsics_manager.cpp
@@ -64,7 +61,6 @@ add_library(eskf_ros STATIC
   src/ros/diagnostics.cpp
   src/ros/eskf_node.cpp
   src/ros/node_configuration.cpp
-  src/ros/node_diagnostics.cpp
   src/ros/node_output.cpp
 )
 target_include_directories(eskf_ros PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")

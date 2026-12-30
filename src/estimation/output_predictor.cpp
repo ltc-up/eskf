@@ -1,4 +1,4 @@
-#include "eskf_localizer/kalman_filter/nominal_validity.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/estimation/output_predictor.hpp"
 
 #include <algorithm>

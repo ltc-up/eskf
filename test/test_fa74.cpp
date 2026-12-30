@@ -3,7 +3,7 @@
 #include <Eigen/Eigenvalues>
 #include "historical_directional.hpp"
 #include "eskf_localizer/estimation/delayed_replay.hpp"
-#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
 using namespace eskf_localizer;
 TEST(Directional, LinearizationAndCovariance)
@@ -282,9 +282,7 @@ TEST(Directional, InstanceOwnership)
   EXPECT_LT(std::abs(d.x.v.y()),std::abs(n.x.v.y()));
 }
 
-#include "eskf_localizer/manager/output_trust.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"
-#include "eskf_localizer/manager/imu_input_manager.hpp"
 
 TEST(OutputTrust, EachAxisAndEpoch)
 {

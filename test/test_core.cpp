@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 #include "eskf_localizer/manager/initialization_manager.hpp"
 #include "eskf_localizer/manager/state_machine.hpp"

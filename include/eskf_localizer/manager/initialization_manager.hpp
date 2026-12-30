@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "eskf_localizer/kalman_filter/covariance.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 
 namespace eskf_localizer {

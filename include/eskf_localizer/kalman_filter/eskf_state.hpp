@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cmath>
+#include <string>
 
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
@@ -65,4 +67,18 @@ void inject(EskfState& x, const Vector15& delta);
 
 /** @brief Map covariance after error injection using the SO(3) reset Jacobian. */
 Matrix15 resetJacobian(const Vector15& delta);
+
+/** @brief Check symmetry, finiteness and positive definiteness of 15 x 15 P. */
+bool validCovariance(const Matrix15& P, std::string* reason = nullptr);
+
+/** @brief Build the frozen initial covariance for `[dp,dv,dtheta,dbg,dba]`. */
+Matrix15 initialCovariance();
+
+// Use the same SO(3) tolerance as the activation health check.
+inline bool validNominal(const EskfState& x)
+{
+  return x.p.allFinite() && x.v.allFinite() && x.bg.allFinite() && x.ba.allFinite() &&
+         x.R.allFinite() && (x.R.transpose() * x.R - Eigen::Matrix3d::Identity()).norm() < 1e-3 &&
+         std::abs(x.R.determinant() - 1.0) < 1e-3;
+}
 } // namespace eskf_localizer

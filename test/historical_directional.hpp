@@ -1,6 +1,6 @@
 #pragma once
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
-#include "eskf_localizer/kalman_filter/nominal_validity.hpp"
+#include "eskf_localizer/kalman_filter/eskf_state.hpp"
 
 namespace eskf_localizer::directional {
 // Lateral rear velocity follows an Ornstein–Uhlenbeck process under rolling

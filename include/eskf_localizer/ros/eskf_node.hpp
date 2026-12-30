@@ -1,22 +1,18 @@
 #pragma once
-#include "eskf_localizer/manager/output_trust.hpp"
+#include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/estimation/rear_tracker.hpp"
 
 #include <atomic>
 #include <array>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
-#include <unordered_map>
 
 #include <Eigen/Core>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -37,9 +33,8 @@
 #include <vectornav_msgs/msg/imu_group.hpp>
 
 #include "eskf_localizer/adapters/extrinsics_manager.hpp"
-#include "eskf_localizer/adapters/gnss_adapter.hpp"
+#include "eskf_localizer/adapters/position_adapters.hpp"
 #include "eskf_localizer/adapters/imu_adapter.hpp"
-#include "eskf_localizer/adapters/lidar_pose_adapter.hpp"
 #include "eskf_localizer/adapters/output_adapter.hpp"
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/adapters/radar_adapter.hpp"
