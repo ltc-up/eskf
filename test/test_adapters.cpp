@@ -1027,3 +1027,41 @@ TEST(Adapters, DualGapCannotBeHealedByFreshButUnreachableSamples)
     }
   }
 }
+
+TEST(Adapters, MissingBackupWaitsOnlyWhileBoschCanStillBeBridged)
+{
+  constexpr int64_t ms = 1000000;
+  ImuInputManager::Config config;
+  config.vectornav_fallback = true;
+  config.calibration_min_pairs = 1;
+  for (bool backup : {false, true}) {
+    ImuInputManager m(config);
+    ImuSample u;
+    u.force.z() = 9.81;
+    u.stamp_ns = 1000 * ms;
+    if (backup) m.ingestVectorNav(u);
+    ASSERT_EQ(m.ingestBosch(u).samples.size(), 1u);
+    m.confirmCommitted(u.stamp_ns);
+    EXPECT_TRUE(m.bothUnavailable(5000 * ms));
+    EXPECT_FALSE(m.bridgeLost()); // silence alone cannot advance Header time
+    u.stamp_ns = 1080 * ms;
+    EXPECT_TRUE(m.ingestBosch(u).samples.empty());
+    EXPECT_FALSE(m.bridgeLost());
+    if (backup) {
+      u.stamp_ns = 1040 * ms;
+      ASSERT_EQ(m.ingestVectorNav(u).samples.size(), 1u);
+      m.confirmCommitted(u.stamp_ns);
+      u.stamp_ns = 1085 * ms;
+      EXPECT_EQ(m.ingestBosch(u).samples.size(), 1u);
+      EXPECT_FALSE(m.bridgeLost());
+    } else {
+      u.stamp_ns = 1500 * ms;
+      EXPECT_TRUE(m.ingestBosch(u).samples.empty());
+      EXPECT_FALSE(m.bridgeLost());
+      u.stamp_ns += ms;
+      EXPECT_TRUE(m.ingestBosch(u).samples.empty());
+      EXPECT_TRUE(m.bridgeLost());
+      EXPECT_EQ(m.lastOutputStamp(), 1000 * ms);
+    }
+  }
+}

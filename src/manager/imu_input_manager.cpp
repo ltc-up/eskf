@@ -243,7 +243,10 @@ bool ImuInputManager::bridgeLost() const
   if (!bosch_unusable_ || last_output_ns_ <= 0) {
     return false;
   }
-  if (!config_.vectornav_fallback) {
+  // Bound the wait for a missing backup by the existing handoff history.
+  // Only advancing primary Headers consume this budget, never wall time.
+  if (!config_.vectornav_fallback ||
+      (last_bosch_ && last_bosch_->stamp_ns - last_output_ns_ > kVectorNavBufferHorizonNs)) {
     return true;
   }
   // Both streams are strictly increasing. Only a buffered or still outstanding
