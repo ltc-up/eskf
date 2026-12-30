@@ -72,27 +72,29 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   value(lidar_policy, "heading_rad", std::to_string(input.map_heading));
   array.status.push_back(std::move(lidar_policy));
   for (const auto& item : h.sources) {
+    if (!item.second.has_event_record) continue;
+    const auto& events = item.second.events;
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "eskf_localizer/" + item.first;
     status.hardware_id = "a2rl";
-    status.level = h.source_ros_level.at(item.first);
-    status.message = item.second.last_reason;
-    value(status, "accepted", std::to_string(item.second.accepted));
-    value(status, "rejected", std::to_string(item.second.rejected));
+    status.level = item.second.ros_level;
+    status.message = events.last_reason;
+    value(status, "accepted", std::to_string(events.accepted));
+    value(status, "rejected", std::to_string(events.rejected));
     value(status,
           "age_s",
-          item.second.last_good_ns > 0
-              ? std::to_string(std::max(0.0, (input.now_ns - item.second.last_good_ns) * 1e-9))
+          events.last_good_ns > 0
+              ? std::to_string(std::max(0.0, (input.now_ns - events.last_good_ns) * 1e-9))
               : "unreceived");
     value(status,
           "last_good_age_s",
-          item.second.last_good_ns > 0
-              ? std::to_string((input.now_ns - item.second.last_good_ns) * 1e-9)
+          events.last_good_ns > 0
+              ? std::to_string((input.now_ns - events.last_good_ns) * 1e-9)
               : "unreceived");
     value(status,
           "event_header_age_s",
-          item.second.last_event_header_ns > 0
-              ? std::to_string((input.now_ns - item.second.last_event_header_ns) * 1e-9)
+          events.last_event_header_ns > 0
+              ? std::to_string((input.now_ns - events.last_event_header_ns) * 1e-9)
               : "unobserved");
     array.status.push_back(std::move(status));
   }
@@ -100,20 +102,20 @@ void Diagnostics::publish(const DiagnosticsInput& input)
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "eskf_localizer/receive/" + item.first;
     status.hardware_id = "a2rl";
-    const auto current = h.receive_status.at(item.first);
-    status.level = h.receive_level.at(item.first);
+    const auto current = item.second.status;
+    status.level = item.second.level;
     status.message = current == "RX"       ? "RECEIVING"
                      : current == "PAUSED" ? "SIM_CLOCK_PAUSED"
                      : current == "NO_RX"  ? "NEVER_RECEIVED"
                                            : "RECEIVE_TIMEOUT";
-    value(status, "received", std::to_string(item.second.received));
+    value(status, "received", std::to_string(item.second.packets.received));
     value(status,
           "receive_age_s",
-          item.second.received > 0
+          item.second.packets.received > 0
               ? std::to_string(
-                    std::chrono::duration<double>(h.steady_now - item.second.last_receive).count())
+                    std::chrono::duration<double>(h.steady_now - item.second.packets.last_receive).count())
               : "unreceived");
-    value(status, "timeout_s", std::to_string(h.receive_timeout_s.at(item.first)));
+    value(status, "timeout_s", std::to_string(item.second.timeout_s));
     array.status.push_back(std::move(status));
   }
   diagnostic_msgs::msg::DiagnosticStatus overall;
@@ -186,36 +188,36 @@ void Diagnostics::publish(const DiagnosticsInput& input)
     }
   }
   last_state_ = state_text;
-  for (const auto& item : h.source_status) {
+  for (const auto& item : h.sources) {
     auto& previous = last_source_status_[item.first];
-    if (!previous.empty() && previous != item.second) {
-      if (item.second == "ACTIVE") {
+    if (!previous.empty() && previous != item.second.status) {
+      if (item.second.status == "ACTIVE") {
         RCLCPP_INFO(logger_, "SENSOR %s active", item.first.c_str());
-      } else if (item.second == "INVALID" || item.second == "STALE") {
-        RCLCPP_WARN(logger_, "SENSOR %s %s", item.first.c_str(), item.second.c_str());
+      } else if (item.second.status == "INVALID" || item.second.status == "STALE") {
+        RCLCPP_WARN(logger_, "SENSOR %s %s", item.first.c_str(), item.second.status.c_str());
       }
     }
-    previous = item.second;
+    previous = item.second.status;
   }
-  for (const auto& item : h.receive_status) {
+  for (const auto& item : h.receives) {
     auto& previous = last_receive_status_[item.first];
-    if (!previous.empty() && previous != item.second &&
-        (item.second == "RX" || item.second == "STALE")) {
-      if (item.second == "RX") {
+    if (!previous.empty() && previous != item.second.status &&
+        (item.second.status == "RX" || item.second.status == "STALE")) {
+      if (item.second.status == "RX") {
         RCLCPP_INFO(logger_, "SENSOR_RECEIVE %s recovered", item.first.c_str());
       } else {
         RCLCPP_WARN(logger_, "SENSOR_RECEIVE %s timeout", item.first.c_str());
       }
     }
-    previous = item.second;
+    previous = item.second.status;
   }
 
   if (!input.summary_ready) {
     return;
   }
   const auto status = [&h](const char* name) {
-    const auto it = h.source_status.find(name);
-    return it == h.source_status.end() ? std::string("WAIT") : it->second;
+    const auto it = h.sources.find(name);
+    return it == h.sources.end() ? std::string("WAIT") : it->second.status;
   };
   RCLCPP_INFO(logger_,
               "%sESKF health %s\033[0m %s %s %s %s %s %s active=%s clock=%s activation=%s%s%s",

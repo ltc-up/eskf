@@ -532,8 +532,11 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.first_position_waiting =
       input.publication_active && !hasAcceptedPosition(input.lidar_enabled, input.gnss_enabled);
   out.imu_source = input.bosch_selected ? "Bosch" : input.vectornav_selected ? "VectorNav" : "none";
-  out.sources = sources_;
-  out.receives = receiveSnapshot();
+  for (const auto& [name, events] : sources_) {
+    auto& entry = out.sources[name];
+    entry.events = events;
+    entry.has_event_record = true;
+  }
   const auto accepted_fresh = [this, &input](const char* name, int64_t max_age_ns) {
     return acceptedFresh(name, input.tracking.now_ns, max_age_ns);
   };
@@ -574,19 +577,21 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     }
     return 1.0;
   };
-  for (const auto& item : out.receives) {
-    const auto age =
-        item.second.received == 0
-            ? std::numeric_limits<double>::infinity()
-            : std::chrono::duration<double>(input.steady_now - item.second.last_receive).count();
-    out.receive_status[item.first] = input.simulation_clock_paused ? "PAUSED"
-                                     : item.second.received == 0   ? "NO_RX"
-                                     : age > timeout(item.first)   ? "STALE"
-                                                                   : "RX";
+  for (const auto& [name, packets] : receiveSnapshot()) {
+    auto& entry = out.receives[name];
+    entry.packets = packets;
+    entry.timeout_s = timeout(name);
+    const auto age = packets.received == 0 ? std::numeric_limits<double>::infinity()
+        : std::chrono::duration<double>(input.steady_now - packets.last_receive).count();
+    entry.status = input.simulation_clock_paused ? "PAUSED"
+                 : packets.received == 0 ? "NO_RX"
+                 : age > entry.timeout_s ? "STALE" : "RX";
+    entry.level = entry.status == "PAUSED" || entry.status == "NO_RX" ? 3
+                : entry.status == "STALE" ? 1 : 0;
   }
   const auto receive_state = [&out](const std::string& name) {
-    const auto it = out.receive_status.find(name);
-    return it == out.receive_status.end() ? std::string("NO_RX") : it->second;
+    const auto it = out.receives.find(name);
+    return it == out.receives.end() ? std::string("NO_RX") : it->second.status;
   };
   const auto source_state = [&](const char* name,
                                 bool enabled,
@@ -637,31 +642,31 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
            : age <= 3000000000LL ? std::string("WARN")
                                  : std::string("STALE");
   };
-  out.source_status["IMU_BOSCH"] =
+  out.sources["IMU_BOSCH"].status =
       source_state("IMU_BOSCH", true, input.bosch_selected, true, 25000000LL);
-  out.source_status["IMU_VECTORNAV"] =
+  out.sources["IMU_VECTORNAV"].status =
       source_state("IMU_VECTORNAV", true, input.vectornav_selected, true, 25000000LL);
-  out.source_status["KISTLER"] =
+  out.sources["KISTLER"].status =
       source_state("KISTLER",
                    input.kistler_enabled,
                    out.vx_source == "Kistler" || out.vy_source == "Kistler",
                    true,
                    100000000LL);
-  out.source_status["WHEEL"] =
+  out.sources["WHEEL"].status =
       source_state("WHEEL",
                    input.wheel_enabled,
                    out.vx_source == "Wheel",
                    true,
                    100000000LL,
                    input.legacy_wheel_input ? "LEGACY_WHEEL_TWIST" : "WHEEL");
-  out.source_status["LIDAR"] = source_state(
+  out.sources["LIDAR"].status = source_state(
       "LIDAR", input.lidar_enabled, accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
-  if(input.radar_enabled) out.source_status["RADAR"] = source_state(
+  if(input.radar_enabled) out.sources["RADAR"].status = source_state(
       "RADAR",true,out.vy_source=="Radar",true,250000000LL);
-  out.source_status["GNSS"] = source_state(
+  out.sources["GNSS"].status = source_state(
       "GNSS", input.gnss_enabled, accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
   for (const auto& item : sources_) {
-    if (out.source_status.count(item.first)) {
+    if (!out.sources[item.first].status.empty()) {
       continue;
     }
     // Initialization is a one-shot decision; generic observation freshness
@@ -678,7 +683,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
         item.second.last_reason == "IN_ORDER" || item.second.last_reason == "REPROPAGATED" ||
         item.second.last_reason == "INITIALIZED" || item.second.last_reason == "RELOCALIZED" ||
         item.second.last_reason.find("ACCEPT") != std::string::npos;
-    out.source_status[item.first] =
+    out.sources[item.first].status =
         inactive                                ? "OFF"
         : item.second.last_event_header_ns <= 0 ? "WAIT"
         : age > 100000000LL                     ? "STALE"
@@ -693,38 +698,27 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     const auto& reason = init_it->second.last_reason;
     const bool accepted = reason == "INITIALIZED" || reason == "REPROPAGATED" ||
                           reason == "RELOCALIZED" || reason.find("ACCEPT") != std::string::npos;
-    out.source_status["INITIALIZATION"] = accepted ? "ACTIVE" : "REJECTED";
+    out.sources["INITIALIZATION"].status = accepted ? "ACTIVE" : "REJECTED";
   }
-  for (const auto& item : out.source_status) {
-    out.source_level[item.first] =
-        item.second == "INVALID"                                                       ? 2
-        : item.second == "PAUSED" || item.second == "NO_RX"                            ? 3
-        : item.second == "STALE" || item.second == "WARN" || item.second == "REJECTED" ? 1
-                                                                                       : 0;
-    const auto health = out.sources.find(item.first);
-    const bool rejected = health != out.sources.end() && health->second.last_event_header_ns > 0 &&
-                          health->second.last_reason != "IN_ORDER" &&
-                          health->second.last_reason != "REPROPAGATED" &&
-                          health->second.last_reason != "INITIALIZED" &&
-                          health->second.last_reason != "RELOCALIZED" &&
-                          health->second.last_reason.find("ACCEPT") == std::string::npos &&
-                          health->second.last_reason != "MODE_DISABLED" &&
-                          health->second.last_reason != "AUTO_REGION_DISABLED" &&
-                          health->second.last_reason != "KISTLER_VX_SELECTED";
-    out.source_ros_level[item.first] =
-        (item.second == "OFF" || item.second == "STANDBY")  ? 0
-        : item.second == "NO_RX" || item.second == "PAUSED" ? 3
-        : item.second == "STALE"                            ? 3
-        : item.second == "WARN" || item.second == "INVALID" || item.second == "REJECTED" || rejected
-            ? 2
-        : item.second == "WAIT" ? 1
-                                : 0;
-  }
-  for (const auto& item : out.receive_status) {
-    out.receive_level[item.first] = item.second == "PAUSED" || item.second == "NO_RX" ? 3
-                                    : item.second == "STALE"                          ? 1
-                                                                                      : 0;
-    out.receive_timeout_s[item.first] = timeout(item.first);
+  for (auto& [name, entry] : out.sources) {
+    const auto& status = entry.status;
+    entry.level = status == "INVALID" ? 2
+                : status == "PAUSED" || status == "NO_RX" ? 3
+                : status == "STALE" || status == "WARN" || status == "REJECTED" ? 1 : 0;
+    const auto& event = entry.events;
+    const bool rejected = entry.has_event_record && event.last_event_header_ns > 0 &&
+                          event.last_reason != "IN_ORDER" &&
+                          event.last_reason != "REPROPAGATED" &&
+                          event.last_reason != "INITIALIZED" &&
+                          event.last_reason != "RELOCALIZED" &&
+                          event.last_reason.find("ACCEPT") == std::string::npos &&
+                          event.last_reason != "MODE_DISABLED" &&
+                          event.last_reason != "AUTO_REGION_DISABLED" &&
+                          event.last_reason != "KISTLER_VX_SELECTED";
+    entry.ros_level = status == "OFF" || status == "STANDBY" ? 0
+                    : status == "NO_RX" || status == "PAUSED" || status == "STALE" ? 3
+                    : status == "WARN" || status == "INVALID" || status == "REJECTED" || rejected ? 2
+                    : status == "WAIT" ? 1 : 0;
   }
   out.overall_level = out.state == TrackingState::TRACKING ? 0
                       : out.state == TrackingState::LOST   ? 2

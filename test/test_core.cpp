@@ -249,8 +249,8 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
   const auto before =
       estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
-  ASSERT_EQ(before.sources.at("LIDAR").accepted, 1u);
-  ASSERT_EQ(before.sources.at("LIDAR").rejected, 0u);
+  ASSERT_EQ(before.sources.at("LIDAR").events.accepted, 1u);
+  ASSERT_EQ(before.sources.at("LIDAR").events.rejected, 0u);
 
   // A late earlier pose moves the filter so the already-reported later pose
   // now fails the physical gate; health and the fusion cache must follow.
@@ -263,9 +263,9 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
   const auto after =
       estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
-  EXPECT_EQ(after.sources.at("LIDAR").accepted, 1u);
-  EXPECT_EQ(after.sources.at("LIDAR").rejected, 1u);
-  EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kEarlier);
+  EXPECT_EQ(after.sources.at("LIDAR").events.accepted, 1u);
+  EXPECT_EQ(after.sources.at("LIDAR").events.rejected, 1u);
+  EXPECT_EQ(after.sources.at("LIDAR").events.last_good_ns, kEarlier);
 }
 
 TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
@@ -298,9 +298,9 @@ TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
   const auto after =
       estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
-  EXPECT_EQ(after.sources.at("LIDAR").accepted, 2u);
-  EXPECT_EQ(after.sources.at("LIDAR").rejected, 0u);
-  EXPECT_EQ(after.sources.at("LIDAR").last_good_ns, kLater);
+  EXPECT_EQ(after.sources.at("LIDAR").events.accepted, 2u);
+  EXPECT_EQ(after.sources.at("LIDAR").events.rejected, 0u);
+  EXPECT_EQ(after.sources.at("LIDAR").events.last_good_ns, kLater);
 }
 
 TEST(Replay, VelocityAxisHealthAndActivationFollowRevisedDecision)
@@ -343,7 +343,7 @@ TEST(Replay, VelocityAxisHealthAndActivationFollowRevisedDecision)
       ASSERT_TRUE(inserted.completed.front().fused);
       const auto after = estimator.status(later, now, false, 0, false, false, 0.0, 0.0);
       const auto check = [&](const char* source) {
-        const auto& health = after.sources.at(source);
+        const auto& health = after.sources.at(source).events;
         EXPECT_EQ(health.accepted, restore ? 1u : 0u);
         EXPECT_EQ(health.rejected, restore ? 0u : 1u);
         EXPECT_EQ(health.last_good_ns, restore ? later : 0);
@@ -683,9 +683,9 @@ TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
   input.tracking.committed_imu_ns = input.tracking.now_ns;
   input.steady_now = steady_now;
   auto snapshot = machine.status(input);
-  EXPECT_EQ(snapshot.source_status.at("LIDAR"), "WARN");
-  EXPECT_EQ(snapshot.source_level.at("LIDAR"), 1U);
-  EXPECT_EQ(snapshot.source_ros_level.at("LIDAR"), 2U);
+  EXPECT_EQ(snapshot.sources.at("LIDAR").status, "WARN");
+  EXPECT_EQ(snapshot.sources.at("LIDAR").level, 1U);
+  EXPECT_EQ(snapshot.sources.at("LIDAR").ros_level, 2U);
 
   input.wheel_enabled = true;
   input.legacy_wheel_input = true;
@@ -694,9 +694,9 @@ TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
   machine.recordReceived("LEGACY_WHEEL_TWIST", steady_now);
   snapshot = machine.status(input);
   EXPECT_EQ(snapshot.vx_source, "Wheel");
-  EXPECT_EQ(snapshot.source_status.at("WHEEL"), "ACTIVE");
-  EXPECT_EQ(snapshot.receive_status.at("WHEEL"), "NO_RX");
-  EXPECT_EQ(snapshot.receive_status.at("LEGACY_WHEEL_TWIST"), "RX");
+  EXPECT_EQ(snapshot.sources.at("WHEEL").status, "ACTIVE");
+  EXPECT_EQ(snapshot.receives.at("WHEEL").status, "NO_RX");
+  EXPECT_EQ(snapshot.receives.at("LEGACY_WHEEL_TWIST").status, "RX");
 }
 
 TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)

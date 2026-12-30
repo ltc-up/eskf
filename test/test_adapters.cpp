@@ -465,7 +465,7 @@ protected:
       EXPECT_EQ(filter.current().P, before.P);
       EXPECT_EQ(status().state, health.state);
       EXPECT_EQ(filter.fusion().lidar_stamp_ns, lidar);
-      EXPECT_EQ(status().sources["GNSS"].last_good_ns, health.sources["GNSS"].last_good_ns);
+      EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, health.sources["GNSS"].events.last_good_ns);
     };
     unchanged(); // OFF
     ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 2)).successful);
@@ -476,7 +476,7 @@ protected:
     unchanged(); // horizontal outlier
     fix->poslla.y = 54.605548;
     node.onGnss(fix);
-    EXPECT_EQ(status().sources["GNSS"].last_good_ns, 1103000000LL);
+    EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, 1103000000LL);
     unchanged(); // duplicate
     node.planner_s_ = 2641.;
     imu.stamp_ns += 5000000LL;
@@ -485,7 +485,7 @@ protected:
     unchanged();
     node.planner_s_ = 2640.;
     node.onGnss(fix);
-    EXPECT_EQ(status().sources["GNSS"].last_good_ns, 1108000000LL);
+    EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, 1108000000LL);
   }
 
   void exercise(EskfNode& node)

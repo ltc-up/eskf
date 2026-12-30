@@ -192,6 +192,23 @@ public:
     int vectornav_calibration_pairs = 0;
   };
 
+  struct SourceStatus
+  {
+    SourceHealth events;
+    bool has_event_record = false;
+    std::string status;
+    uint8_t level = 0;
+    uint8_t ros_level = 0;
+  };
+
+  struct ReceiveStatus
+  {
+    ReceiveHealth packets;
+    std::string status;
+    uint8_t level = 0;
+    double timeout_s = 0.;
+  };
+
   struct StatusSnapshot
   {
     std::chrono::steady_clock::time_point steady_now{};
@@ -212,14 +229,10 @@ public:
     std::string vx_source = "none";
     std::string vy_source = "none";
     std::string sensor_message;
-    std::map<std::string, SourceHealth> sources;
-    std::map<std::string, ReceiveHealth> receives;
-    std::map<std::string, std::string> source_status;
-    std::map<std::string, std::string> receive_status;
-    std::map<std::string, uint8_t> source_level;
-    std::map<std::string, uint8_t> source_ros_level;
-    std::map<std::string, uint8_t> receive_level;
-    std::map<std::string, double> receive_timeout_s;
+    // One record per logical observation and per physical receive channel.
+    // Transport receipt is deliberately not proof of observation acceptance.
+    std::map<std::string, SourceStatus> sources;
+    std::map<std::string, ReceiveStatus> receives;
     uint8_t overall_level = 1;
     uint8_t sensor_level = 1;
   };
