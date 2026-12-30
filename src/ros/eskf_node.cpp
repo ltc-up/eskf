@@ -266,6 +266,11 @@ void EskfNode::createServices()
           res->message = "publication disabled; filtering continues";
           return;
         }
+        if (restart_reason_) {
+          res->success = false;
+          res->message = restart_reason_;
+          return;
+        }
         // SetBool is an idempotent command. A repeated activation must not
         // disable an already publishing estimator when a later health sample
         // has become stale.
@@ -428,6 +433,10 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
                            bool stationary_confirmed,
                            std::string& reason)
 {
+  if (restart_reason_) {
+    reason = restart_reason_;
+    return false;
+  }
   if (message.header.frame_id != "map") {
     reason = "FRAME_ID_NOT_MAP";
     return false;
@@ -611,6 +620,18 @@ void EskfNode::enqueueInput(
 }
 
 /** @brief Process bounded input batches in one mutually exclusive callback group. */
+void EskfNode::requireRestart(const char* reason)
+{
+  if (restart_reason_) return;
+  restart_reason_ = reason;
+  active_ = activation_requested_ = false;
+  output_->setPublishingEnabled(false);
+  std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
+  ++input_epoch_;
+  imu_queue_.clear();
+  RCLCPP_ERROR(get_logger(), "%s", reason);
+}
+
 void EskfNode::processQueuedInputs()
 {
   const auto started = std::chrono::steady_clock::now();
@@ -619,6 +640,7 @@ void EskfNode::processQueuedInputs()
   last_compute_ros_ns_ = ros_ns;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (restart_reason_) return;
     if (rewind) {
       ++clock_rewinds_;
       {
@@ -680,6 +702,10 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto selection = estimator_->selectImuSource(sample, bosch);
+  if (estimator_->bridgeLost()) {
+    requireRestart("IMU_GAP_RESTART_REQUIRED");
+    return;
+  }
   if (selection.switched) {
     RCLCPP_WARN(get_logger(),
                 "IMU source changed to %s at Header %.9f (%s, calibrated pairs=%d)",

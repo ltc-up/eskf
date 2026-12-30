@@ -237,8 +237,22 @@ void ImuInputManager::confirmCommitted(int64_t stamp_ns)
   }
 }
 
+bool ImuInputManager::bridgeLost() const
+{
+  if (!bosch_unusable_ || last_output_ns_ <= 0) return false;
+  if (!config_.vectornav_fallback) return true;
+  // Both streams are strictly increasing. Only a buffered or still outstanding
+  // backup sample can bridge the first missing interval.
+  for (const auto& sample : vectornav_history_) {
+    if (sample.stamp_ns > last_output_ns_)
+      return sample.stamp_ns - last_output_ns_ > kMaximumImuGapNs;
+  }
+  return false;
+}
+
 bool ImuInputManager::bothUnavailable(int64_t now_ns) const
 {
+  if (bridgeLost()) return true;
   // Freshness is compared with ROS time; an uncalibrated backup is not usable.
   const auto fresh = [&](const std::optional<ImuSample>& candidate) {
     return candidate && candidate->stamp_ns <= now_ns &&

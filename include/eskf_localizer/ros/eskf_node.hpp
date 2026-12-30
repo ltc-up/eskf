@@ -129,6 +129,8 @@ private:
   bool handover_history_ = false;
   RearTracker d_;
   OutputTrust trust_;
+  const char* restart_reason_ = nullptr;
+  void requireRestart(const char* reason);
   bool tracking_ok_ = false;
   bool d_begin_ = true;
   int64_t d_input_ns_ = 0;

@@ -177,6 +177,10 @@ void EskfNode::runStatusTick()
                                        planner_s_,
                                        activation_requested_,
                                        activation_wait_reason_);
+    if (restart_reason_) {
+      report.health.state = TrackingState::LOST;
+      report.health.sensor_message = restart_reason_;
+    }
     const auto modes = estimator_->modes();
     report.lidar_enabled = modes.use_lidar_pose;
     report.gnss_mode = modes.use_gnss;

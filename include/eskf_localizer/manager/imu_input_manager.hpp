@@ -95,6 +95,7 @@ public:
   }
 
   /** @brief Report whether configured sources lack fresh Header-time samples. */
+  bool bridgeLost() const;
   bool bothUnavailable(int64_t now_ns) const;
 
   /** @brief Return a real recent sensor sample suitable for an operator-confirmed static reset. */

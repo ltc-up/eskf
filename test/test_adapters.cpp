@@ -904,3 +904,37 @@ TEST(DPairGate, RejectsAsymmetricAndIndefiniteRawPoseAndTwist)
     }
   }
 }
+TEST(Adapters, DualGapCannotBeHealedByFreshButUnreachableSamples)
+{
+  constexpr int64_t ms = 1000000;
+  for (int gap : {49, 50, 51, 80, 1000}) {
+    ImuInputManager::Config config;
+    config.calibration_min_pairs = 2;
+    config.vectornav_fallback = true;
+    ImuInputManager manager(config);
+    ImuSample u;
+    u.force.z() = 9.81;
+    for (int i = 0; i < 10; ++i) {
+      u.stamp_ns = (1000 + i * 5) * ms;
+      manager.ingestBosch(u);
+      manager.confirmCommitted(u.stamp_ns);
+      manager.ingestVectorNav(u);
+    }
+    const auto committed = manager.lastOutputStamp();
+    u.stamp_ns += gap * ms;
+    const auto primary = manager.ingestBosch(u);
+    if (gap <= 50) {
+      ASSERT_EQ(primary.samples.size(), 1u);
+      continue;
+    }
+    EXPECT_TRUE(primary.samples.empty());
+    for (int i = 0; i < 5; ++i) {
+      EXPECT_TRUE(manager.ingestVectorNav(u).samples.empty());
+      EXPECT_TRUE(manager.freshRecoverySample(u.stamp_ns, 50 * ms));
+      EXPECT_TRUE(manager.bothUnavailable(u.stamp_ns));
+      EXPECT_EQ(manager.lastOutputStamp(), committed);
+      u.stamp_ns += 5 * ms;
+      EXPECT_TRUE(manager.ingestBosch(u).samples.empty());
+    }
+  }
+}
