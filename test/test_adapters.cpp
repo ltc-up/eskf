@@ -468,6 +468,7 @@ protected:
     };
     unchanged(); // OFF
     ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 2)).successful);
+    node.event_received_ = std::chrono::steady_clock::now();
     node.planner_traj_ = 3.;
     unchanged();
     node.planner_traj_ = 4.;
@@ -485,6 +486,13 @@ protected:
     node.planner_s_ = 2640.;
     node.onGnss(fix);
     EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, 1108000000LL);
+    const auto before = filter.current();
+    ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 0)).successful);
+    ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 2)).successful);
+    fix->header.stamp.nanosec += 5000000;
+    unchanged(); // queued before the mode change
+    EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, 0);
+    EXPECT_EQ(filter.current().P, before.P);
   }
 
   void exercise(EskfNode& node)

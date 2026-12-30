@@ -304,7 +304,16 @@ void EskfNode::registerParameterCallback()
       }
     }
     std::string reason;
-    estimator_->setModes(m, reason);
+    const auto previous = estimator_->modes();
+    if (estimator_->setModes(m, reason)) {
+      const auto changed = std::chrono::steady_clock::now();
+      if (previous.use_lidar_pose != m.use_lidar_pose) {
+        lidar_mode_since_ = changed;
+      }
+      if (previous.use_gnss != m.use_gnss) {
+        gnss_mode_since_ = changed;
+      }
+    }
   });
 }
 

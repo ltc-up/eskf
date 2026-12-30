@@ -2134,3 +2134,34 @@ TEST(StateEstimator, CompatibilityTwistUsesOnlyAcceptedPrefix)
   EXPECT_TRUE(e.rawMotion(2120000000).velocity_valid);
   EXPECT_FALSE(e.rawMotion(2120000001).velocity_valid);
 }
+
+TEST(StateEstimator, LidarModeCycleRetiresPendingAndLiveEvidenceOnly)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+  initStationaryEstimator(e);
+  auto pose = [&](int64_t t) { e.submit({t, e.nextEventId(), poseAt(t, 0.)}, "LIDAR"); };
+  pose(2010000000);
+  ASSERT_EQ(e.fusion().lidar_stamp_ns, 2010000000);
+  pose(2150000000);
+  const auto before = e.current();
+  auto modes = e.modes();
+  std::string reason;
+  modes.use_lidar_pose = false;
+  ASSERT_TRUE(e.setModes(modes, reason));
+  modes.use_lidar_pose = true;
+  ASSERT_TRUE(e.setModes(modes, reason));
+  EXPECT_EQ(e.current().P, before.P);
+  EXPECT_EQ(e.current().x.p, before.x.p);
+  EXPECT_NE(e.trackingState(2010000000, true, 10000000, 0., 0.), TrackingState::TRACKING);
+  for (int64_t t = 2010000000; t <= 2160000000; t += 10000000) {
+    ImuSample imu;
+    imu.stamp_ns = t;
+    imu.force.z() = 9.80665;
+    ASSERT_TRUE(e.processSelectedImu(imu).processed);
+    e.retryDeferredAfterImu();
+  }
+  EXPECT_EQ(e.fusion().lidar_stamp_ns, 0);
+  pose(2160000000);
+  EXPECT_EQ(e.fusion().lidar_stamp_ns, 2160000000);
+}

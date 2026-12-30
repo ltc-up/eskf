@@ -345,27 +345,27 @@ StateMachine::OpticalPrefix StateMachine::opticalPrefix(int64_t t) const
   return prefix;
 }
 
-void StateMachine::retireVelocity(bool optical, bool wheel)
+void StateMachine::retireObservation(const std::string& source)
 {
+  retireSource(source);
   decisions_.erase(std::remove_if(decisions_.begin(),
                                   decisions_.end(),
-                                  [&](const auto& item) {
-                                    return (optical && item.source == "KISTLER") ||
-                                           (wheel && item.source == "WHEEL");
-                                  }),
+                                  [&](const auto& item) { return item.source == source; }),
                    decisions_.end());
-  if (optical) {
-    retireSource("KISTLER");
+  if (source == "LIDAR") {
+    projectLidar(nullptr);
+  } else if (source == "KISTLER") {
     retireSource("KISTLER_VX");
     retireSource("KISTLER_VY");
     projectY(nullptr);
-  }
-  if (wheel) {
-    retireSource("WHEEL");
+    if (!fusion_.velocity_from_wheel) {
+      projectX(nullptr);
+    }
+  } else if (source == "WHEEL") {
     retireSource("WHEEL_VX");
-  }
-  if (fusion_.velocity_from_wheel ? wheel : optical) {
-    projectX(nullptr);
+    if (fusion_.velocity_from_wheel) {
+      projectX(nullptr);
+    }
   }
 }
 

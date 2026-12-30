@@ -101,7 +101,7 @@ public:
   bool
   recordReplay(const SensorEvent& event, const std::string& source, const ReplayResult& result);
   std::vector<WheelRevision> reconcileReplay(const std::vector<ReplayDecision>& revised);
-  void retireVelocity(bool optical, bool wheel);
+  void retireObservation(const std::string& source);
   void resetObservationCache();
 
   void clearLateral()

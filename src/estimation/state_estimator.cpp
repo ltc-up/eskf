@@ -329,25 +329,32 @@ bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
   }
   const bool optical = old.use_kistler != modes.use_kistler;
   const bool wheel = old.use_wheel_fallback != modes.use_wheel_fallback;
+  // Retain committed replay events, but retire live evidence and pending work.
+  const auto retire = [&](const char* source) {
+    health_.retireObservation(source);
+    pending_observations_.erase(
+        std::remove_if(pending_observations_.begin(),
+                       pending_observations_.end(),
+                       [&](const auto& item) { return item.source == source; }),
+        pending_observations_.end());
+  };
+  if (old.use_lidar_pose != modes.use_lidar_pose) {
+    retire("LIDAR");
+  }
+  if (old.use_gnss != modes.use_gnss) {
+    retire("GNSS");
+  }
   if (!optical && !wheel) {
     return true;
   }
-
-  // Keep the posterior and physical replay events. Retire only live eligibility
-  // and decision records that could resurrect it on a later replay revision.
-  const auto retired = [&](const auto& item) {
-    return (optical && item.source == "KISTLER") || (wheel && item.source == "WHEEL");
-  };
-  health_.retireVelocity(optical, wheel);
-  pending_observations_.erase(
-      std::remove_if(pending_observations_.begin(), pending_observations_.end(), retired),
-      pending_observations_.end());
   velocity_input_.reset();
   clearStationaryEvidence();
   if (optical) {
+    retire("KISTLER");
     init_.clearOpticalHistory();
   }
   if (wheel) {
+    retire("WHEEL");
     init_.clearWheelHistory();
   }
   return true;

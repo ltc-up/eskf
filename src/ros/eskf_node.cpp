@@ -719,10 +719,10 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
 
 void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m)
 {
-  if (!estimator_->modes().use_lidar_pose) {
+  std::lock_guard<std::mutex> l(mutex_);
+  if (!estimator_->modes().use_lidar_pose || event_received_ < lidar_mode_since_) {
     return;
   }
-  std::lock_guard<std::mutex> l(mutex_);
   const uint64_t input_id = estimator_->nextEventId();
   if (!estimator_->initialized()) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
@@ -760,6 +760,9 @@ void EskfNode::onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr m)
     z.stamp_ns -= gnss_delay_ns_;
   }
   std::lock_guard<std::mutex> l(mutex_);
+  if (event_received_ < gnss_mode_since_) {
+    return;
+  }
   const auto rejection = estimator_->gnssRejection(z, plannerTrajectory(now_ns), planner_s_);
   if (!rejection.empty()) {
     estimator_->record("GNSS", false, z.stamp_ns, rejection);

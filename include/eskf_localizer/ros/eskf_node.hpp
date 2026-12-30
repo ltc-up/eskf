@@ -171,6 +171,8 @@ private:
 
   // Only the mutually exclusive compute group reads or writes these timestamps.
   std::chrono::steady_clock::time_point event_received_{};
+  // Ignore position callbacks queued before their own mode transaction.
+  std::chrono::steady_clock::time_point lidar_mode_since_{}, gnss_mode_since_{};
   int64_t last_compute_ros_ns_ = 0;
   std::mutex imu_queue_mutex_;
   std::deque<QueuedInput> imu_queue_;
