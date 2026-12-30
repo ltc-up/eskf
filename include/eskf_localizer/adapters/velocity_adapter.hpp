@@ -4,6 +4,7 @@
 #include <string>
 
 #include <eav25_bsu_msgs/msg/kistler.hpp>
+#include <eav25_bsu_msgs/msg/kistler_status.hpp>
 #include <eav26_bsu_msgs/msg/wheel_speed.hpp>
 #include <eav26_bsu_msgs/msg/psa_status.hpp>
 
@@ -32,6 +33,7 @@ public:
 
   /** @brief Cache a Kistler `stst` sample and its sensor Header time. */
   void setStatus(int64_t stamp_ns, int status);
+  void setStatus(const eav25_bsu_msgs::msg::KistlerStatus& msg);
   bool opticalUsableAt(int64_t stamp_ns) const;
 
   /**

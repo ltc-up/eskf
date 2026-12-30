@@ -27,6 +27,11 @@ void VelocityAdapter::setStatus(int64_t stamp_ns, int status)
   status_ = status;
 }
 
+void VelocityAdapter::setStatus(const eav25_bsu_msgs::msg::KistlerStatus& msg)
+{
+  setStatus(stampNs(msg.header.stamp), msg.stst);
+}
+
 bool VelocityAdapter::opticalUsableAt(int64_t stamp_ns) const
 {
   return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 && last_valid_optical_stamp_ns_ > 0 &&
@@ -48,6 +53,11 @@ VelocityAdapter::checkedOptical(const eav25_bsu_msgs::msg::Kistler& msg, double 
   OpticalResult result;
   result.measurement = optical(msg, false);
   const auto& z = result.measurement;
+  // A wrong-frame packet is not part of the monotonic optical sample stream.
+  if (msg.header.frame_id != "kistler") {
+    result.reason = "FRAME_INVALID";
+    return result;
+  }
   if (z.stamp_ns <= 0 || !z.xy.allFinite() || !std::isfinite(msg.resultant_velocity_raw.x)) {
     result.reason = "FIELDS_INVALID";
   } else if (z.stamp_ns <= last_optical_stamp_ns_) {

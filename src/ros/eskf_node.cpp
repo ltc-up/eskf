@@ -54,7 +54,7 @@ void EskfNode::receiveImu(const Msg& msg, bool bosch, Convert convert)
   const auto received = std::chrono::steady_clock::now();
   const char* source = bosch ? "IMU_BOSCH" : "IMU_VECTORNAV";
   estimator_->recordReceived(source, received);
-  if (msg.header.frame_id == (bosch ? "imu_bosch" : "vectornav")) {
+  if (ImuAdapter::validFrame(msg)) {
     enqueueImu(convert(msg), bosch, epoch);
     return;
   }
@@ -78,7 +78,7 @@ void EskfNode::receiveVectorNav(vectornav_msgs::msg::ImuGroup::SharedPtr msg)
 void EskfNode::onKistlerStatus(eav25_bsu_msgs::msg::KistlerStatus::SharedPtr msg)
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  velocity_adapter_.setStatus(stampNs(msg->header.stamp), msg->stst);
+  velocity_adapter_.setStatus(*msg);
 }
 
 void EskfNode::onSteering(eav26_bsu_msgs::msg::PsaStatus::SharedPtr msg)
@@ -692,10 +692,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   const uint64_t input_id = estimator_->nextEventId();
   if (!estimator_->initialized()) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), "INITIALIZATION_NOT_READY");
-    RCLCPP_DEBUG(get_logger(),
-                 "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=INITIALIZATION reason=NOT_READY",
-                 static_cast<unsigned long>(input_id),
-                 static_cast<long>(stampNs(m->header.stamp)));
     logLidarEvent(false, "INITIALIZATION_NOT_READY");
     return;
   }
@@ -703,37 +699,9 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
   std::string reason;
   if (!lidar_adapter_.convert(*m, z, reason)) {
     estimator_->record("LIDAR", false, stampNs(m->header.stamp), reason);
-    RCLCPP_DEBUG(get_logger(),
-                 "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=ADAPTER accepted=0 reason=%s "
-                 "frame=%s covariance=[%.6g %.6g %.6g %.6g %.6g %.6g]",
-                 static_cast<unsigned long>(input_id),
-                 static_cast<long>(stampNs(m->header.stamp)),
-                 reason.c_str(),
-                 m->header.frame_id.c_str(),
-                 m->pose.covariance[0],
-                 m->pose.covariance[7],
-                 m->pose.covariance[14],
-                 m->pose.covariance[21],
-                 m->pose.covariance[28],
-                 m->pose.covariance[35]);
     logLidarEvent(false, reason);
     return;
   }
-  RCLCPP_DEBUG(get_logger(),
-               "LIDAR_TRACE event_id=%lu stamp_ns=%ld stage=ADAPTER accepted=1 frame=%s "
-               "covariance=[%.6g %.6g %.6g %.6g %.6g %.6g] pose=[%.3f %.3f %.3f]",
-               static_cast<unsigned long>(input_id),
-               static_cast<long>(z.stamp_ns),
-               m->header.frame_id.c_str(),
-               m->pose.covariance[0],
-               m->pose.covariance[7],
-               m->pose.covariance[14],
-               m->pose.covariance[21],
-               m->pose.covariance[28],
-               m->pose.covariance[35],
-               z.p_base.x(),
-               z.p_base.y(),
-               z.p_base.z());
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 
@@ -776,10 +744,6 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
-  if (m->header.frame_id != "kistler") {
-    estimator_->record("KISTLER", false, stampNs(m->header.stamp), "FRAME_INVALID");
-    return;
-  }
   const double wheel_speed = estimator_->wheelSpeedAt(stampNs(m->header.stamp));
   auto checked = velocity_adapter_.checkedOptical(*m, wheel_speed);
   auto z = checked.measurement;

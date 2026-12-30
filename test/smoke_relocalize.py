@@ -160,8 +160,7 @@ def main():
     log = tempfile.NamedTemporaryFile(mode="w", dir=os.environ.get("ROS_LOG_DIR"),
                                       prefix="relocalize-", suffix=".log", delete=False)
     proc = subprocess.Popen([BINARY, "--ros-args", "-r", "__ns:=/eskf_test",
-                            "--params-file", CONFIG, "-p", "use_sim_time:=false",
-                            "-p", "use_legacy_wheel_twist:=false"],
+                            "--params-file", CONFIG, "-p", "use_sim_time:=false"],
                            stdout=log, stderr=subprocess.STDOUT,
                            env=os.environ.copy())
     rclpy.init()

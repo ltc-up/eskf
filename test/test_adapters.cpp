@@ -352,6 +352,9 @@ TEST(Adapters, KistlerStatusZeroFaultAndDuplicateSample)
   sample.velocity_raw.x = 8.0;
   sample.velocity_raw.y = 0.2;
   sample.resultant_velocity_raw.x = 0.0;
+  sample.header.frame_id = "wrong_frame";
+  EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "FRAME_INVALID");
+  sample.header.frame_id = "kistler";
   adapter.setStatus(10000000000LL, 1);
   EXPECT_EQ(adapter.checkedOptical(sample, 8.0).reason, "STATUS_INVALID");
   sample.header.stamp.nanosec = 10000000;

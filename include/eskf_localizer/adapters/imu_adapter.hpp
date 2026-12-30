@@ -25,6 +25,9 @@ public:
   {
   }
 
+  static bool validFrame(const sensor_msgs::msg::Imu& msg) { return msg.header.frame_id == "imu_bosch"; }
+  static bool validFrame(const vectornav_msgs::msg::ImuGroup& msg) { return msg.header.frame_id == "vectornav"; }
+
   /** @brief Convert Bosch raw values while preserving the Header timestamp. */
   ImuSample bosch(const sensor_msgs::msg::Imu& msg) const;
 
