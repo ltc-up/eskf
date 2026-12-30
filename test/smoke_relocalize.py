@@ -124,12 +124,12 @@ def run_for(executor, duration):
         executor.spin_once(timeout_sec=0.01)
 
 
-def call(executor, node, pose_stamp_ns, confirmed):
+def call(executor, node, pose_stamp_ns, confirmed, x=12.0):
     request = Relocalize.Request()
     request.stationary_confirmed = confirmed
     request.pose.header.frame_id = "map"
     stamp(request.pose, pose_stamp_ns)
-    request.pose.pose.pose.position.x = 12.0
+    request.pose.pose.pose.position.x = x
     request.pose.pose.pose.orientation.w = 1.0
     future = node.client.call_async(request)
     if not spin_until(executor, future.done, 3.0):
@@ -137,10 +137,11 @@ def call(executor, node, pose_stamp_ns, confirmed):
     return future.result()
 
 
-def publish_scan_result(node, stamp_ns):
+def publish_scan_result(node, stamp_ns, x=12.0):
     final = PoseStamped()
     final.header.frame_id = "map"
     stamp(final, stamp_ns)
+    final.pose.position.x = x
     final.pose.orientation.w = 1.0
     node.final_pose_pub.publish(final)
 
@@ -245,21 +246,27 @@ def main():
         run_for(executor, 0.05)
         response = call(executor, node, node.get_clock().now().nanoseconds - 6_000_000_000, True)
         assert not response.success and response.reason == "INITIALIZATION_RESULT_STALE_OR_NOT_NEW", response
+        response = call(executor, node, node.get_clock().now().nanoseconds, True, x=13.0)
+        assert not response.success and response.reason == "GLOBAL_INIT_POSE_MISMATCH", response
         response = call(executor, node, node.get_clock().now().nanoseconds, True)
         assert response.success and response.reason == "RELOCALIZED", response
         response = call(executor, node, node.get_clock().now().nanoseconds, True)
         assert not response.success, response
 
-        # Exercise the actual existing global_init output topic as the operator retry trigger.
+        # A latched global_init pose is not authorization for live relocalization.
         run_for(executor, 0.2)
         direct_scan_stamp = node.get_clock().now().nanoseconds
-        publish_scan_result(node, direct_scan_stamp)
+        publish_scan_result(node, direct_scan_stamp, x=15.0)
         run_for(executor, 0.03)
         direct_pose_stamp = node.get_clock().now().nanoseconds
         before_direct_retry = node.last_odom_x
         publish_init_pose(node, direct_pose_stamp, 15.0)
         run_for(executor, 0.15)
-        assert abs(node.last_odom_x - 15.0) < 2.0, "fresh global_init output did not reset the filter"
+        assert abs(node.last_odom_x - before_direct_retry) < 0.5, "latched pose reset the live filter"
+        response = call(executor, node, node.get_clock().now().nanoseconds, True, x=15.0)
+        assert response.success and response.reason == "RELOCALIZED", response
+        run_for(executor, 0.05)
+        assert abs(node.last_odom_x - 15.0) < 2.0, "explicit authorized reset did not update pose"
 
         # Let the committed frontier become LOST, while valid zero planar speed continues.
         run_for(executor, 3.15)
@@ -272,7 +279,7 @@ def main():
         assert response.success and response.reason == "RELOCALIZED", response
         response = call(executor, node, recovery_scan_stamp, True)
         assert not response.success, response
-        print("PASS: EAV26 fresh-wheel static evidence without valid Kistler, service guards, stale result, /initialpose3d retry, duplicate pose, LOST recovery")
+        print("PASS: EAV26 fresh-wheel static evidence without valid Kistler, service guards, stale result, unauthorized latched pose rejected, explicit recovery, duplicate pose, LOST recovery")
     finally:
         executor.remove_node(node)
         node.destroy_node()
