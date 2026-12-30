@@ -1,3 +1,0 @@
-case,raw,d,checked,paired,checked_without_raw,checked_without_d,byte_identical,received_lag_max_ms
-sim_closed,40553,40552,40551,40551,0,0,40551,6.040467
-fault,40553,40552,40551,40551,0,0,40551,4.6973769999999995

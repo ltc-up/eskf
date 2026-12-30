@@ -1,34 +1,49 @@
-# Isolated review only. Use the matching NDT and Seed remaps.
-# Real car. Static TF takes precedence over the built-in URDF defaults.
+# Real-car wiring for isolated integration review. Not authorized for vehicle control.
+# Never launch alongside a production EKF/Converter in the same ROS graph.
+# TF is authoritative; built-in calibration is the fallback from the race URDF.
 /**:
   ros__parameters:
+    use_lidar_pose: true
+    use_gnss: 0  # 0=OFF, 1=ON, 2=AUTO
+    use_kistler: true
+    use_wheel_fallback: true
+    use_legacy_wheel_twist: false  # EAV26 native rear-wheel CAN
+    use_vectornav_fallback: true
     gnss:
-      header_delay_ms: 68.0
-      time_std_ms: 7.1
+      # 0 for a driver with aligned Header; calibrate explicitly if required.
+      header_delay_ms: 0.0
+      time_std_ms: 0.0
+      auto_region:
+        enabled: true
+        trajectory_id: 4.0
+        minimum_station_m: 680.0
+        maximum_station_m: 2640.0
     imu:
       bosch_timeout_ms: 30.0
-    lidar:
-      diagnostics: true
-      diagnostics_topic: /eskf_review/eskf/lidar_observation
+    radar:
+      enabled: true  # installed four-radar capability, not a health flag
     output:
       formal_100hz: true
       handover_history: true
-    # Installed capability. Never toggle on packet loss.
-    radar:
-      enabled: true
     shadow:
-      d_enabled: true
+      d_enabled: true  # continuous D is a separate shadow stream
+    lidar:
+      diagnostics: false  # periodic /diagnostics remains active
     topics:
-      acc_compat: /eskf_review/acc
-      lidar_pose: /eskf_review/ndt_pose
-      odom: /eskf_review/odom
-      pose_prediction: /eskf_review/prediction
-      pose_with_covariance: /eskf_review/pose_with_covariance
-      seed_odom: /eskf_review/seed_odom
-      twist_compat: /eskf_review/twist_compat
-    use_gnss: 0
-    use_kistler: true
-    use_legacy_wheel_twist: false
-    use_lidar_pose: true
-    use_vectornav_fallback: true
-    use_wheel_fallback: true
+      bosch_imu: /sensor/bosch/imu
+      vectornav_imu: /vectornav/raw/imu
+      kistler: /sensor/kistler/measurement
+      kistler_status: /sensor/kistler/status
+      wheel: /vehicle/eav26_bsu/wheels_speed
+      steering: /vehicle/eav26_bsu/psa_status
+      gnss: /vectornav/raw/gps
+      lidar_pose: /localization/ndt_pose
+      initial_pose: /initialpose3d
+      planner_s: /flyeagle/a2rl/planner/reference_s_distance
+      # Native production endpoint for Raw, NOT a control-qualified D output.
+      odom: /localization/pose_twist_fusion_filter/kinematic_state
+      seed_odom: /localization/eskf/seed_odom
+      pose_prediction: /localization/eskf/prediction
+      pose_with_covariance: /localization/pose_with_covariance
+      twist_compat: /localization/twist_estimator/twist_from_ins
+      acc_compat: /localization/acc_lowpass

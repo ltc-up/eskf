@@ -113,37 +113,38 @@ void OutputAdapter::publishOdometry(
   m.twist.twist.angular.x = w.x();
   m.twist.twist.angular.y = w.y();
   m.twist.twist.angular.z = w.z();
-  Eigen::Matrix<double, 6, 15> J = Eigen::Matrix<double, 6, 15>::Zero();
-  // Map position and attitude error into base_link pose covariance, including
-  // the rotational contribution caused by the IMU-to-base lever arm.
-  J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-  J.block<3, 3>(0, 6) = e.x.R * skew(lever_);
-  J.block<3, 3>(3, 6) = e.x.R;
-  const Eigen::Matrix<double, 6, 6> pose_cov = J * e.P * J.transpose();
-  for (int i = 0; i < 6; ++i) {
-    for (int j = 0; j < 6; ++j) {
-      m.pose.covariance[i * 6 + j] = pose_cov(i, j);
+  if (covariance_available) {
+    Eigen::Matrix<double, 6, 15> J = Eigen::Matrix<double, 6, 15>::Zero();
+    // Map position and attitude error into base_link pose covariance, including
+    // the rotational contribution caused by the IMU-to-base lever arm.
+    J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
+    J.block<3, 3>(0, 6) = e.x.R * skew(lever_);
+    J.block<3, 3>(3, 6) = e.x.R;
+    const Eigen::Matrix<double, 6, 6> pose_cov = J * e.P * J.transpose();
+    for (int i = 0; i < 6; ++i) {
+      for (int j = 0; j < 6; ++j) {
+        m.pose.covariance[i * 6 + j] = pose_cov(i, j);
+      }
     }
-  }
 
-  // V maps the 15D state error to base-frame twist. N adds the fixed angular
-  // measurement noise contribution at the displaced base reference point.
-  Eigen::Matrix<double, 6, 15> V = Eigen::Matrix<double, 6, 15>::Zero();
-  V.block<3, 3>(0, 3) = e.x.R.transpose();
-  V.block<3, 3>(0, 6) = skew(e.x.R.transpose() * e.x.v);
-  V.block<3, 3>(0, 9) = -skew(lever_);
-  V.block<3, 3>(3, 9) = -Eigen::Matrix3d::Identity();
-  Eigen::Matrix<double, 6, 3> N = Eigen::Matrix<double, 6, 3>::Zero();
-  N.block<3, 3>(0, 0) = skew(lever_);
-  N.block<3, 3>(3, 0) = Eigen::Matrix3d::Identity();
-  const Eigen::Matrix<double, 6, 6> twist_cov =
-      V * e.P * V.transpose() + kAngularRateVariance * N * N.transpose();
-  for (int i = 0; i < 6; ++i) {
-    for (int j = 0; j < 6; ++j) {
-      m.twist.covariance[i * 6 + j] = twist_cov(i, j);
+    // V maps the 15D state error to base-frame twist. N adds the fixed angular
+    // measurement noise contribution at the displaced base reference point.
+    Eigen::Matrix<double, 6, 15> V = Eigen::Matrix<double, 6, 15>::Zero();
+    V.block<3, 3>(0, 3) = e.x.R.transpose();
+    V.block<3, 3>(0, 6) = skew(e.x.R.transpose() * e.x.v);
+    V.block<3, 3>(0, 9) = -skew(lever_);
+    V.block<3, 3>(3, 9) = -Eigen::Matrix3d::Identity();
+    Eigen::Matrix<double, 6, 3> N = Eigen::Matrix<double, 6, 3>::Zero();
+    N.block<3, 3>(0, 0) = skew(lever_);
+    N.block<3, 3>(3, 0) = Eigen::Matrix3d::Identity();
+    const Eigen::Matrix<double, 6, 6> twist_cov =
+        V * e.P * V.transpose() + kAngularRateVariance * N * N.transpose();
+    for (int i = 0; i < 6; ++i) {
+      for (int j = 0; j < 6; ++j) {
+        m.twist.covariance[i * 6 + j] = twist_cov(i, j);
+      }
     }
-  }
-  if (!covariance_available) {
+  } else {
     m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
     m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
   }

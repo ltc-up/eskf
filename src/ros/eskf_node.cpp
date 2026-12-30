@@ -3,7 +3,6 @@
 #include <cmath>
 #include <functional>
 #include <cstdio>
-#include <iomanip>
 #include <sstream>
 #include <utility>
 
@@ -865,19 +864,7 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
     put("quality_reason", rejection);
     put("dimension", "0");
     put("header_ns", std::to_string(stampNs(m->header.stamp)));
-    put("matcher_valid", "missing");
-    put("converged", "missing");
-    put("fitness", "missing");
-    put("match_score", "missing");
-    std::ostringstream raw;
-    raw << std::setprecision(17);
-    for (double v : m->pose.covariance) {
-      raw << v << ' ';
-    }
-    put("input_covariance", raw.str());
-    put("update_R", "unavailable_no_linearization");
-    put("reference_R", "unavailable_no_linearization");
-    put("raw_innovation", "unavailable_no_historical_prior");
+    put("acceptance_reason", rejection);
     put("nis", "unavailable");
     array.status.push_back(std::move(status));
     lidar_observation_pub_->publish(array);

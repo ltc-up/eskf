@@ -1,9 +1,0 @@
-# 源码与实验审计
-
-- 研究仓唯一 worktree 为 ~/flyagle/eskf_localizer，起点 codex/fa68-quality-observer，1083fed，工作树干净。git diff 10d62eb -- src include config 为空。遵循根 AGENTS.md，外置 eskf-workspace preflight 确认 Jazzy、四个固定消息包和无竞争 ESKF，构建入口要求源码已提交。生产仓 d88876e5 在开始时已有多项改动，全程只读。未 push、未发送控制、未改默认参数。
-- 代码 f1509f8 首试，100dc6a 恢复原速度观测，36642db 增加测试。改动集中于 src/estimation/delayed_replay.cpp 的 advanceWithHeld、step 和 kalman_filter/parked*.hpp。仅手动定义 ESKF_FA73_RESEARCH 编译并指定 FA73_INTERVALS 才启用。默认构建未定义，未把包名或 GT 写入核心。实验限原 legacy_fixed 六维地图、旧 stationary 关闭、雷达/GNSS 关闭、无研究 robust 增益控制的配置。
-- src/kalman_filter/imu_propagation.cpp 为原中点传播及低速后轴变体，eskf_filter.cpp 为 Joseph、注入及修正域，covariance.cpp 要求正定。src/ros/node_output.cpp 实算后轴位置和速度，原 D 递推及 Header 不改。SIM l=(1.465,−0.172,0.353) m，Loop44、Loop7 l=(1.465,+0.172,0.0403) m。每包分别读取 FA71 的 YAML。NHC independent_gate 为真，标准差 0.175 m/s。启用 Kistler 和轮速回退，Loop44 用 legacy wheel twist。资格读取 Loop44 原始四轮作为额外运动检查，与融合的 twist 有共因。
-- src/adapters/velocity_adapter.cpp 使用原始光学 xy、stst=0、状态 250 ms、测量 100 ms，VelocityInputManager 按实际融合结果管理速度轴。冻结输入是 FA68 的 .in，FA69 harness 用物理 Header 注入既有故障状态、原生 ROS 订阅、独立模拟时钟、输入队列及激活。FA73 的资格脚本同步使用该故障表。GT 文件只在标签和评分程序中打开。B27 为 FA68 extended 生产记录，GPS 为 FA55C 的同点天线评分。生产参考没有补造 vy、三维姿态或实车 GT。
-- e727307 及现有 stationary_constraint.cpp 中 stationaryPropagate 仅累加偏置噪声，另有惯性观测、后轴水平 ZUPT 和静止检测。FA73 没有调用这些路径作为第二份约束。FA71 mean/cov 拆开名义和 P，FA73 对每个过程显式传播联合误差。FA58 是克隆标量参与的周期位移观测，曾有 81.23 mm 单步。这里只在事后克隆。FA66/67 的低速滚动侧向过程和独立输出模型覆盖运动，本轮仅改资格段，原 D 不变。
-- FA69 工程报告及 FA69_ASTRA_REVIEW 的可复用成果是输入、健康、同 Header 配对、超时与隔离消费者。FA70 的五步融合和 B27 对照保留为参考。FA71、FA72 的报告、THEORY、CROSS_TIME_DERIVATION、FA58_COMPARISON、WINDOW_DECOMPOSITION 对照原始二进制和输出重算。FA72 插桩在外部生成，FA73 用同一 FA71 生成器对当前 replay 插桩，单独记录接触 F/G/Q。FILTER 更新记录含真实 H/K/S/r/V。Loop44 窗口边缘旧时刻上的似然可能有记录而目标事件在窗外，按事件 Header 剔除这些不完整事务片段，窗内 P 逐步闭合。发布标记的提交身份与 P、R、Raw 同时匹配。
-- 原生复核单独用 36642db 的构建参数编译未插桩的 replay，链接原 main、节点和库。生产已有 NDT 只在隔离网络和私有挂载空间运行，配置只读绑定，日志重定向至外置。Observer 是 FA69 独立复审的隔离可执行文件。二者都没有连接控制。

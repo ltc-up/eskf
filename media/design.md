@@ -37,12 +37,12 @@
 
 | 层 | 状态所有者 | 调用方向与边界 |
 |---|---|---|
-| ROS | EskfNode | 接收、FIFO、epoch、参数与发布开关。IMU 独立互斥组，计算与重定位共用互斥组，默认执行器两线程 |
+| ROS | EskfNode | 接收、FIFO、epoch、参数与发布开关。IMU 独立互斥组，计算与重定位共用互斥组，多线程执行器 |
 | 适配 | ExtrinsicsManager、各 Adapter | 缓存静态 TF，转换消息及单位。TF 优先，YAML 的 xyz + xyzw 为后备。OutputAdapter 记录实际正式发布 Header |
-| 编排 | StateEstimator | 选择后 IMU、启动历史、待融合事件、决策缓存与静止证据。是否已初始化以 replay 已提交时间为准 |
+| 编排 | StateEstimator | 选择后 IMU、启动历史、待融合事件、决策缓存与按轴来源资格。是否已初始化以 replay 已提交时间为准 |
 | 策略 | InitializationManager、SensorModeManager | 前者持有初值和 IMU 对齐依据，后者管理模式与 GNSS AUTO 区域 |
 | 输入 | ImuInputManager、VelocityInputManager | 双 IMU FIR 与切换、速度观测选择和等待。传感器接收、选中与最终融合是三个不同事件 |
-| 健康 | StateMachine、Diagnostics | 前者按最终接受记录、激活和时钟计算状态，后者发布快照。不在定位进程内写研究文件 |
+| 健康 | StateMachine、Diagnostics | 前者按最终接受记录、激活和时钟计算状态，后者发布快照。只发布健康快照及可选轻量标量，不在定位进程内写研究文件 |
 | 历史 | DelayedReplay、LidarObservationManager | 保留按时间排序的事件和检查点，随重放重新判断观测 |
 | 数学 | ImuPropagation、Covariance、EskfFilter、各观测模型 | 在候选状态中传播、线性化、门控及校正。核心不调用 Node、文件系统或 CSV |
 
@@ -51,10 +51,18 @@
 ## 源码阅读路线
 
 1. IMU 经 `createSubscriptions → ImuAdapter → enqueueImu → processQueuedInputs → onImu → selectImuSource → processSelectedImu`，首次走初始化，后续走 replay 和 propagate，重试待融合事件，最后由 OutputAdapter 转参考点并发布。
-2. 扫描经前端 Match 保留 Header，进入 `onLidar → LidarPoseAdapter → StateEstimator::submit → DelayedReplay::ingest`。检查点插入、Joseph 更新、重放后修订历史决策和健康缓存。选中 IMU 驱动 Seed 发布。整车专用入口将 NDT 重映射到 Seed，原 EKF 可继续使用正式里程计。
+2. 扫描经前端 Match 保留 Header，进入 `onLidar → LidarPoseAdapter → StateEstimator::submit → DelayedReplay::ingest`。检查点插入、Joseph 更新、重放后修订历史决策和健康缓存。选中 IMU 驱动 Seed 发布。NDT 的初值订阅重映射到 Seed。Raw 保留原后验，D 在后轴连续输出层独立跟踪，不反向修改滤波器。
 
 输出快照包含已提交状态和传播使用的保持 IMU。相同 Header 的迟到观测可产生新的后验版本。Seed 仅在状态与所选 IMU 时间对齐时发布。
 
 `include/eskf_localizer/` 只划分包内编译边界，不是安装接口。
 `kalman_filter/nominal_validity.hpp` 由核心传播、滤波和状态估计共同使用，
 统一检查名义状态与旋转矩阵有效性，避免不同调用路径重复实现。
+
+
+## 生产精剪边界
+
+- 低速按轴接入 Wheel/Kistler/Radar，Radar 缺失不得伪造零速；方向性 NDT 在有效运动证据下管理横纵信息，仍保留完整门控及渐进恢复。无 ZUPT、无静止过程模型。
+- D 使用独立 RearTracker，Raw 和 Seed 仍据真实后验；不再为 D 计算随后会被标为未知的协方差。D_health 与配对检查仍保留。
+- 10 Hz 总体诊断、1 s 摘要以及必要的失效/初始化事件继续发布；逐扫描记录仅显式开启时提供标量，不拷贝或串行化大矩阵。离线算法研究使用保留历史提交或外置插桩。核心中的 P/H/K/R 是数学计算，不能删。
+- 短小适配器、无独立编译价值的观测和模式管理合入对应 .hpp；高频传播、协方差分解、重放、雷达及大型 ROS 编排仍保留独立 .cpp，避免头文件膨胀、重复 Eigen 模板编译和失去职责边界。

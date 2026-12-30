@@ -1,4 +1,4 @@
-# Isolated review only. Use the matching NDT and Seed remaps.
+# Simulator replay only, in an isolated graph. Same output contract as real-car wiring.
 # Simulator calibration fallback. TF takes precedence where available.
 /**:
   ros__parameters:
@@ -65,8 +65,7 @@
     imu:
       bosch_timeout_ms: 30.0
     lidar:
-      diagnostics: true
-      diagnostics_topic: /eskf_review/eskf/lidar_observation
+      diagnostics: false
     nhc:
       directional_sim_zero_bin: true
     output:
@@ -78,14 +77,14 @@
     shadow:
       d_enabled: true
     topics:
-      acc_compat: /eskf_review/acc
+      acc_compat: /localization/acc_lowpass
       gnss: /flyeagle/vectornav/raw/gps
-      lidar_pose: /eskf_review/ndt_pose
-      odom: /eskf_review/odom
-      pose_prediction: /eskf_review/prediction
-      pose_with_covariance: /eskf_review/pose_with_covariance
-      seed_odom: /eskf_review/seed_odom
-      twist_compat: /eskf_review/twist_compat
+      lidar_pose: /localization/ndt_pose
+      odom: /localization/pose_twist_fusion_filter/kinematic_state
+      pose_prediction: /localization/eskf/prediction
+      pose_with_covariance: /localization/pose_with_covariance
+      seed_odom: /localization/eskf/seed_odom
+      twist_compat: /localization/twist_estimator/twist_from_ins
       vectornav_imu: /flyeagle/vectornav/raw/imu
     use_gnss: 0
     use_kistler: true

@@ -460,6 +460,8 @@ protected:
     EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
     EXPECT_EQ(node.get_parameter("topics.pose_prediction").as_string(), "/localization/eskf/prediction");
     EXPECT_FALSE(node.has_parameter("output.mode"));
+    EXPECT_FALSE(node.has_parameter("lidar.position_variance_m2"));
+    EXPECT_FALSE(node.has_parameter("lidar.attitude_stddev_deg"));
     EXPECT_FALSE(node.has_parameter("research.event_trace_path"));
     EXPECT_FALSE(node.has_parameter("topics.output_candidate"));
     const auto result_startup = node.set_parameter(rclcpp::Parameter("output.formal_100hz", false));

@@ -1,5 +1,0 @@
-sim_closed C same inventory 102418 state max 0.0 P max 0.0
-sim_closed D same inventory 102418 state max 0.0 P max 0.0
-fault C same inventory 88117 state max 0.0 P max 0.0
-fault D same inventory 88117 state max 0.0 P max 0.0
-PASS

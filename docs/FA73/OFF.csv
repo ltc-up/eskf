@@ -1,9 +1,0 @@
-case,slot,headers,values
-sim_closed,0,True,True
-sim_closed,1,True,True
-sim_closed,2,True,True
-sim_closed,3,True,True
-fault,0,True,True
-fault,1,True,True
-fault,2,True,True
-fault,3,True,True

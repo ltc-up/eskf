@@ -48,8 +48,6 @@ void EskfNode::declareParameters()
   declare_startup("lidar.pose_observation", std::string("xyz_rpy"));
   declare_startup("lidar.diagnostics", false);
   declare_startup("lidar.diagnostics_topic", std::string("/localization/eskf/lidar_observation"));
-  declare_startup("lidar.position_variance_m2", std::vector<double>{.25, .25, .25});
-  declare_startup("lidar.attitude_stddev_deg", std::vector<double>{1., 1., 1.});
   declare_startup("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_startup("topics.initial_pose", std::string("/initialpose3d"));
   declare_startup("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -209,18 +207,6 @@ void EskfNode::configureCore()
   }
   kistler_axis_variance_m2s2_ = {kistler_variance[0], kistler_variance[1]};
   LidarObservationManager::Config lc;
-  const auto pv = get_parameter("lidar.position_variance_m2").as_double_array();
-  const auto av = get_parameter("lidar.attitude_stddev_deg").as_double_array();
-  if (pv.size() != 3 || av.size() != 3) {
-    throw std::invalid_argument("lidar variance arrays must have 3 entries");
-  }
-  for (int i = 0; i < 3; ++i) {
-    if (!std::isfinite(av[i]) || av[i] <= 0.) {
-      throw std::invalid_argument("invalid lidar attitude stddev");
-    }
-    lc.position_variance[i] = pv[i];
-    lc.attitude_variance[i] = std::pow(av[i] * M_PI / 180., 2);
-  }
   const auto gnss_auto_region =
       get_parameter("gnss.auto_region.enabled").as_bool()
           ? std::optional<GnssAutoRegion>(
@@ -240,7 +226,6 @@ void EskfNode::configureCore()
     }
     lidar_observation_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
         diagnostics_topic, 10);
-    estimator_->setEventTraceEnabled(true);
   }
   formal_100hz_ = get_parameter("output.formal_100hz").as_bool();
   SensorModes m;

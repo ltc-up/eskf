@@ -1,3 +1,0 @@
-Radar raw identity Counter({'archive_valid': 2970})
-{'label': '66_radar_hold', 'start': 66.00761182000001, 'samples': 13897, 'min_sampled_eigenvalue': 1.969265661527362e-07, 'counts': {'wheel': 11738, 'radar_y': 1705, 'radar_ACCEPT': 1705, 'map': 424, 'map_axial': 1812, 'map_taper': 542, 'opt_y': 5408, 'opt_x': 5393, 'radar_KISTLER_PRIORITY': 287}}
-{'label': 'start_radar_hold', 'start': 4.77212982, 'samples': 20020, 'min_sampled_eigenvalue': 1.9687821099554315e-07, 'counts': {'wheel': 17861, 'map': 425, 'radar_y': 2609, 'radar_ACCEPT': 2609, 'map_axial': 2805, 'map_taper': 771, 'opt_y': 5408, 'opt_x': 5393, 'radar_KISTLER_PRIORITY': 287}}
