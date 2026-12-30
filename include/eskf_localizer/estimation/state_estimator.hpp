@@ -33,16 +33,13 @@ public:
   }
 
   using RearModel = DelayedReplay::RearModel;
-  void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
+  void configureRearModel(RearModel model)
   {
     if (model == RearModel::DirectionalContact && radar_enabled_ && !replay_.directionalMapEnabled())
       throw std::invalid_argument("directional contact excludes Radar");
-    replay_.configureRearModel(model, sigma, independent);
+    replay_.configureRearModel(model);
   }
 
-  void configureRearConstraint(double sigma, bool independent = false) {
-    replay_.configureRearConstraint(sigma, independent);
-  }
   LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
   void configureHandoff(const RadarHandoffConfig& config)
   {

@@ -9,7 +9,7 @@ namespace eskf_localizer {
 struct LowSpeedGate {
   using Time = int64_t;
   uint64_t applied = 0;
-  Time lidar = 0, anchor = 0, velocity = 0, side = 0, imu = 0, ready = 0, last = 0, span = 0;
+  Time velocity = 0, side = 0, imu = 0, ready = 0, last = 0;
   Time lateral_release = 0;
   double lateral_force_reference = 0.;
   bool priorDue(Time t) const {
@@ -18,25 +18,10 @@ struct LowSpeedGate {
     return directionalActive(t) && t - last >= cadence &&
            (!lateral_release || t - lateral_release >= release_duration + cadence);
   }
-  Eigen::Vector2d start = Eigen::Vector2d::Zero();
-  double translation = 1e6, speed = 1e6, slip = 0;
-  enum Reason { Stale, MovingFast, Turn, Conflict, Waiting, Enabled } reason = Stale;
+  double speed = 1e6, slip = 0;
+  // Preserve existing diagnostic codes.
+  enum Reason { Stale = 0, Conflict = 3, Waiting = 4, Enabled = 5 } reason = Stale;
   static bool fresh(Time now, Time then, Time life) { return then > 0 && now >= then && now - then <= life; }
-  void scan(Time t, const Eigen::Vector2d &p) {
-    if (!fresh(t, lidar, 150000000)) {
-      anchor = t;
-      start = p;
-      span = 0;
-      translation = 1e6;
-    }
-    if (t - anchor >= 350000000) {
-      translation = (p - start).norm() / ((t - anchor) * 1e-9);
-      span = t;
-      anchor = t;
-      start = p;
-    }
-    lidar = t;
-  }
   void longitudinal(Time t, double vx) {
     velocity = t;
     speed = std::abs(vx);
@@ -63,32 +48,7 @@ struct LowSpeedGate {
   bool directionalActive(Time t) const {
     return reason==Enabled && fresh(t,imu,25000000) && fresh(t,velocity,100000000);
   }
-  bool tick(Time t, double yawRate, bool independent = false) {
-    bool gap = !fresh(t, imu, 25000000);
-    imu = t;
-    bool on = ready && t - ready >= 250000000;
-    if (gap || !fresh(t, velocity, 60000000) ||
-        (!independent && (!fresh(t, lidar, 150000000) || !fresh(t, span, 500000000))))
-      reason = Stale;
-    else if (speed > (on ? 8. : 7.) || (!independent && translation > (on ? 8.5 : 7.5)))
-      reason = MovingFast;
-    else if (std::abs(yawRate) > (on ? .14 : .09))
-      reason = Turn;
-    else if ((!independent && std::abs(speed - translation) > 1.5) || (fresh(t, side, 100000000) && std::abs(slip) > .35))
-      reason = Conflict;
-    else {
-      if (!ready)
-        ready = t;
-      reason = on ? Enabled : Waiting;
-      if (on && t - last >= 47500000) {
-        last = t;
-        return true;
-      }
-      return false;
-    }
-    ready = 0;
-    return false;
-  }
+
 };
 inline LinearizedObservation rearConstraint(const EskfState &x, const Eigen::Vector3d &w,
                                             const Eigen::Vector3d &imuInBase, double stddev) {

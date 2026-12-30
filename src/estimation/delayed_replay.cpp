@@ -176,11 +176,6 @@ bool DelayedReplay::step(Snapshot& s,
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
       }
-    } else if (rear_model_ == RearModel::SoftNHC &&
-        s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z(), independent_nhc_)) {
-      const auto observation =
-          rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
-      if (josephUpdate(s.estimate, observation).accepted) ++s.rear.applied;
     }
     if (directional_map_) {
       const bool rolling = s.rear.directionalActive(e.stamp_ns) &&
@@ -326,35 +321,6 @@ bool DelayedReplay::step(Snapshot& s,
   Eigen::VectorXd map_raw;
   double map_heading = 0.;
   double map_f=1., map_gate_limit=0.;
-  const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
-      o.source == "LIDAR" && o.R.rows() == 6 &&
-      s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
-  const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) : 1.;
-  const bool ndt_scale = repeated_view;
-  const double unscaled_nis_limit = ndt_scale ? o.nis_limit : 0.;
-  if (ndt_scale) {
-    // Check the unchanged physical innovation against the original NIS gate.
-    // The probe is disposable; a rejected observation cannot alter the state.
-    Estimate probe = s.estimate;
-    LinearizedObservation base_observation = o;
-    const auto base_result = josephUpdate(probe, base_observation);
-    if (!base_result.accepted) {
-      if (update) {
-        *update = base_result;
-      }
-      reason = o.source + ":" + base_result.reason;
-      return true;
-    }
-    const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
-    const Eigen::Vector2d lateral(-forward.y(), forward.x());
-    const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
-        (std::sqrt(lateral_scale) - 1.) *
-        lateral * lateral.transpose();
-    Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
-    transform.topLeftCorner<2, 2>() = D;
-    o.R = transform * o.R * transform.transpose();
-    o.nis_limit = 0.; // acceptance was decided under the base covariance
-  }
   if (project_map) {
     // Full legacy reference gate is evaluated once on a disposable copy.
     Estimate probe=s.estimate;
@@ -419,9 +385,7 @@ bool DelayedReplay::step(Snapshot& s,
     update_trace->observation = o;
   }
   if (rear_model_ != RearModel::Inertial && r.accepted) {
-    if (auto z = std::get_if<LidarPoseMeasurement>(&e.data)) {
-      s.rear.scan(e.stamp_ns, z->p_base.head<2>());
-    } else if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+    if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
       s.rear.longitudinal(e.stamp_ns, z->speed_m_s);
     } else if (auto z = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
       if (velocity_axes & 1) s.rear.longitudinal(e.stamp_ns, z->xy.x());
@@ -463,13 +427,11 @@ bool DelayedReplay::step(Snapshot& s,
     r.observation_dimension = 6;
     r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
     r.raw_innovation = o.residual;
-    if (ndt_scale) r.nis_limit = unscaled_nis_limit;
     if(project_map) {
       r.observation_dimension=o.H.rows();
       if(map_projection.rows()>0)r.reliable_projection=map_projection;
       r.raw_innovation=map_raw;
       r.nis_limit=map_gate_limit;
-
     }
   }
   if (update) {

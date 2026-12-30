@@ -24,7 +24,7 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
                        (s.held.omega - s.estimate.x.bg).cross(imu_offset_)).eval();
   bool structural = fit.axes == 3 && fit.motion.head<2>().allFinite() &&
                     p->stamp_ns == t && s.held.stamp_ns <= t &&
-                    t - s.held.stamp_ns <= 30000000LL && rear_stddev_mps_ <= 0. &&
+                    t - s.held.stamp_ns <= 30000000LL &&
                     s.handoff.wheel_present && s.handoff.wheel_stamp_ns > 0 &&
                     s.handoff.wheel_stamp_ns <= t &&
                     t - s.handoff.wheel_stamp_ns <= cfg.wheel_freshness_ns &&

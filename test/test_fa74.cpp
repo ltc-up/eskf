@@ -252,24 +252,20 @@ TEST(Directional, InstanceOwnership)
   ImuSample imu; imu.stamp_ns=e.x.stamp_ns; imu.force={0.,0.,9.80665};
   const auto z=Eigen::Vector3d::Zero();
   auto make=[&]{ return DelayedReplay(e,imu,{},z,z,z,Eigen::Matrix3d::Identity()); };
-  auto native=make(), native_ref=make(), soft=make(), directional=make();
+  auto native=make(), native_ref=make(), directional=make();
   using Mode=DelayedReplay::RearModel;
-  soft.configureRearConstraint(.175,true);
   directional.configureRearModel(Mode::DirectionalContact);
   EXPECT_EQ(native.rearModel(),Mode::Inertial);
-  EXPECT_EQ(soft.rearModel(),Mode::SoftNHC);
   EXPECT_EQ(directional.rearModel(),Mode::DirectionalContact);
-  EXPECT_THROW(directional.configureRearModel(Mode::DirectionalContact,.175),std::invalid_argument);
   for(int i=1;i<=80;++i){
     imu.stamp_ns+=10000000LL;
     WheelVelocityMeasurement w{1.,.01,imu.stamp_ns,true};
-    for(auto *r:{&native,&soft,&directional,&native_ref}){
+    for(auto *r:{&native,&directional,&native_ref}){
       ASSERT_TRUE(r->ingest({imu.stamp_ns,uint64_t(2*i),imu}).accepted);
       ASSERT_TRUE(r->ingest({imu.stamp_ns,uint64_t(2*i+1),w}).accepted);
     }
   }
   EXPECT_EQ(native.rearStatus().applied,0u);
-  EXPECT_GT(soft.rearStatus().applied,0u);
   EXPECT_GT(directional.rearStatus().applied,0u);
   ASSERT_TRUE(directional.rearStatus().directionalActive(imu.stamp_ns));
   EXPECT_LT(std::abs(directional.current().x.v.y()),std::abs(native.current().x.v.y()));

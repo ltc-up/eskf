@@ -1593,16 +1593,15 @@ TEST(RearConstraint, FreshnessAndConflict)
   LowSpeedGate g;
   for (int j = 1; j <= 300; ++j) {
     const int64_t t = j * 10000000LL;
-    if (j % 5 == 0) g.scan(t, {j * .04, 0});
-    g.longitudinal(t, j < 120 ? 0. : 4.);
-    const bool use = g.tick(t, 0.);
-    if (j < 120) EXPECT_FALSE(use);
+    g.longitudinal(t, 4.);
+    g.directionalTick(t, 0.);
+    if (j < 27) EXPECT_FALSE(g.directionalActive(t));
   }
   EXPECT_EQ(g.reason, LowSpeedGate::Enabled);
-  EXPECT_FALSE(g.tick(3010000000LL, .35));
-  EXPECT_EQ(g.reason, LowSpeedGate::Turn);
-  EXPECT_FALSE(g.tick(3200000000LL, 0.));
-  EXPECT_EQ(g.reason, LowSpeedGate::Stale);
+  g.directionalTick(3010000000LL, .35);
+  EXPECT_EQ(g.reason, LowSpeedGate::Conflict);
+  g.directionalTick(3200000000LL, 0.);
+  EXPECT_FALSE(g.directionalActive(3200000000LL));
 }
 
 TEST(RearConstraint, DelayedScanRebuildsGate)
@@ -1615,8 +1614,10 @@ TEST(RearConstraint, DelayedScanRebuildsGate)
   held.force = {0, .04, 9.80665};
   DelayedReplay a(e, held, {}, {1.465, .172, .0403}, {}, {}, Eigen::Matrix3d::Identity());
   auto b = a, legacy = a;
-  a.configureRearConstraint(.175);
-  b.configureRearConstraint(.175);
+  a.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+  b.configureRearModel(DelayedReplay::RearModel::DirectionalContact);
+  a.configureDirectionalMap(true);
+  b.configureDirectionalMap(true);
   for (int j = 1; j <= 120; ++j) {
     const auto t = 1000000000LL + j * 10000000LL;
     held.stamp_ns = t;
@@ -1814,18 +1815,20 @@ TEST(StateEstimator, OpticalOwnsExactHeaderAndWheelRemainsReplayable)
   }
 }
 
-TEST(RearConstraint, IndependentGateDoesNotRequireScan)
+TEST(RearConstraint, DirectionalGateDoesNotRequireScan)
 {
-  LowSpeedGate legacy, independent;
+  LowSpeedGate gate;
   for (int64_t t = 1000000000; t <= 1300000000; t += 10000000) {
-    legacy.longitudinal(t, 0.);
-    independent.longitudinal(t, 0.);
-    EXPECT_FALSE(legacy.tick(t, 0.));
-    EXPECT_EQ(independent.tick(t, 0., true), t == 1260000000);
+    gate.longitudinal(t, 0.);
+    gate.directionalTick(t, 0.);
+    const bool due = gate.priorDue(t);
+    EXPECT_EQ(due, t == 1260000000);
+    if (due) gate.last = t;
   }
-  independent.lateral(1310000000, .6);
-  EXPECT_FALSE(independent.tick(1310000000, 0., true));
-  EXPECT_EQ(independent.ready, 0);
+  gate.lateral(1310000000, .6);
+  gate.directionalTick(1310000000, 0.);
+  EXPECT_FALSE(gate.priorDue(1310000000));
+  EXPECT_EQ(gate.ready, 0);
 }
 
 

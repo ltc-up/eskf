@@ -171,34 +171,12 @@ public:
   void reset(const Estimate& initial, const ImuSample& held);
 
   // One owner for the entire replay epoch, including historical queries.
-  enum class RearModel { Inertial, SoftNHC, DirectionalContact };
+  enum class RearModel { Inertial, DirectionalContact };
   RearModel rearModel() const { return rear_model_; }
-  void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
+  void configureRearModel(RearModel model)
   {
     if (!events_.empty()) throw std::logic_error("rear model requires empty replay epoch");
-    if (independent && model != RearModel::SoftNHC)
-      throw std::invalid_argument("Independent gate requires soft NHC");
-    switch (model) {
-      case RearModel::DirectionalContact:
-        [[fallthrough]];
-      case RearModel::Inertial:
-        if (sigma != 0.) throw std::invalid_argument("unexpected rear sigma");
-        break;
-      case RearModel::SoftNHC:
-        if (!std::isfinite(sigma) || sigma < .02 || sigma > 1.)
-          throw std::invalid_argument("NHC stddev outside [0.02,1] m/s");
-        break;
-      default:
-        throw std::invalid_argument("unknown rear model");
-    }
-    independent_nhc_ = independent;
     rear_model_ = model;
-    rear_stddev_mps_ = sigma;
-  }
-
-  void configureRearConstraint(double sigma, bool independent = false)
-  {
-    configureRearModel(sigma == 0. ? RearModel::Inertial : RearModel::SoftNHC, sigma, independent);
   }
   void configureDirectionalMap(bool enabled, bool sim_zero_bin = true) {
     if (!events_.empty()) throw std::logic_error("map policy requires empty replay epoch");
@@ -296,10 +274,8 @@ private:
   OpticalVelocityObservation optical_;
   WheelVelocityObservation wheel_;
   Eigen::Vector3d imu_offset_, optical_offset_;
-  bool independent_nhc_ = false;
   bool directional_map_ = false, directional_sim_zero_bin_ = true;
   RearModel rear_model_ = RearModel::Inertial;
-  double rear_stddev_mps_ = 0.;
   RadarHandoffConfig handoff_config_{};
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;
