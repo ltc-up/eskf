@@ -643,17 +643,8 @@ void EskfNode::processQueuedInputs()
     if (restart_reason_) return;
     if (rewind) {
       ++clock_rewinds_;
-      {
-        std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
-        ++input_epoch_;
-        imu_queue_.clear();
-      }
-      velocity_adapter_ = {};
-      if (radar_adapter_) radar_adapter_->resetFrames();
-      pending_radar_.clear();
-      RCLCPP_ERROR(get_logger(), "CLOCK_REWIND: reinitialize cold node or restart running node");
-      active_ = activation_requested_ = false;
-      output_->setPublishingEnabled(false);
+      requireRestart("CLOCK_REWIND_RESTART_REQUIRED");
+      return;
     }
     if (estimator_->expireInitialPose(started, rewind)) {
       logInitializationReport();
@@ -714,6 +705,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
                 selection.reason.c_str(),
                 estimator_->imuCalibrationPairs());
   }
+  bool switch_pending = selection.switched;
   for (const auto& selected : selection.samples) {
     const auto event_steady = event_received_;
     const auto step = estimator_->processSelectedImu(selected, event_steady);
@@ -766,7 +758,8 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         last_formal_output_ns_ = slot.x.stamp_ns;
         formal = &slot;
       }
-      if (c20_shadow_) publishC20Shadow(step.selected, selection.switched, formal);
+      if (c20_shadow_) publishC20Shadow(step.selected, switch_pending, formal);
+      switch_pending = false;
       if (!available && d_status_) reportD(selected.stamp_ns, RearTracker::BadInput);
     }
   }

@@ -375,6 +375,17 @@ TEST(MessageTime, MalformedTimeCannotAliasManualZero)
 class InputQueueTest : public ::testing::Test
 {
 protected:
+  void checkRewind(EskfNode& node)
+  {
+    ASSERT_NE(node.restart_reason_, nullptr);
+    EXPECT_FALSE(node.activation_requested_);
+    EXPECT_FALSE(node.active_);
+    EXPECT_TRUE(node.imu_queue_.empty());
+    std::string reason;
+    EXPECT_FALSE(node.resetToPose(geometry_msgs::msg::PoseWithCovarianceStamped(), true, reason));
+    EXPECT_EQ(reason, "CLOCK_REWIND_RESTART_REQUIRED");
+  }
+
   void checkOptionalGnss(EskfNode& node)
   {
     auto& filter = *node.estimator_;
@@ -590,6 +601,7 @@ TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
   {
     EskfNode node;
     exercise(node);
+    checkRewind(node);
   }
   rclcpp::shutdown();
 }

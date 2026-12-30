@@ -262,6 +262,7 @@ void EskfNode::registerParameterCallback()
       } else if (x.get_name() == "use_legacy_wheel_twist") {
         use_legacy_wheel_twist_.store(x.as_bool());
       } else if (x.get_name() == "use_sim_time") {
+        if (simulation_time_ != x.as_bool()) requireRestart("CLOCK_DOMAIN_RESTART_REQUIRED");
         simulation_time_ = x.as_bool();
       }
     }
