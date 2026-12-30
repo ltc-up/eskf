@@ -165,28 +165,6 @@ void Diagnostics::publish(const DiagnosticsInput& input)
                                       : "none");
   value(sensor, "vectornav_calibration_pairs", std::to_string(h.vectornav_calibration_pairs));
   array.status.push_back(std::move(sensor));
-  if (input.stationary.enabled) {
-    diagnostic_msgs::msg::DiagnosticStatus stop;
-    stop.name = "eskf_localizer/stationary";
-    stop.hardware_id = "a2rl";
-    stop.message = stationaryStateName(input.stationary.state);
-    stop.level = input.stationary.stop_evidence ? 0 : 1;
-    value(stop, "stop_sources", std::to_string(input.stationary.stop_sources));
-    value(stop, "radar_fresh_complete", input.stationary.radar_fresh_complete ? "true" : "false");
-    value(stop, "radar_header_ns", std::to_string(input.stationary.radar_stamp_ns));
-    value(stop, "radar_available_ns", std::to_string(input.stationary.radar_available_ns));
-    value(stop, "conflict", input.stationary.conflict ? "true" : "false");
-    value(stop, "zupt_applied", std::to_string(input.stationary.zupt_applied));
-    value(stop, "first_zupt_header_ns", std::to_string(input.stationary.first_zupt_header_ns));
-    value(stop, "first_zupt_half", input.stationary.first_zupt_half ? "true" : "false");
-    value(stop, "first_zupt_base_nis", std::to_string(input.stationary.first_zupt_base_nis));
-    value(stop, "first_zupt_update_nis", std::to_string(input.stationary.first_zupt_update_nis));
-    value(stop, "first_zupt_base_delta_x", std::to_string(input.stationary.first_zupt_base_delta_map.x()));
-    value(stop, "first_zupt_base_delta_y", std::to_string(input.stationary.first_zupt_base_delta_map.y()));
-    value(stop, "first_zupt_base_delta_z", std::to_string(input.stationary.first_zupt_base_delta_map.z()));
-    value(stop, "zupt_rejected", std::to_string(input.stationary.zupt_rejected));
-    array.status.push_back(std::move(stop));
-  }
   diag_pub_->publish(array);
 
   if (last_state_ != state_text) {

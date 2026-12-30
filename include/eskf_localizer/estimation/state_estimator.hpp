@@ -49,18 +49,12 @@ public:
     replay_.configureRearConstraint(sigma, independent);
   }
   LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
-  void configureStationary(const StationaryConfig& config)
-  {
-    replay_.configureStationary(config);
-  }
   void configureHandoff(const RadarHandoffConfig& config)
   {
     replay_.configureHandoff(config);
   }
   RadarHandoffState handoffState() const { return replay_.handoffState(); }
   RadarOwnership ownershipState() const { return replay_.ownershipState(); }
-  StationaryStatus stationaryStatus() const { return replay_.stationaryStatus(); }
-  StationaryState stationaryState() const { return replay_.stationaryState(); }
 
   LidarObservationManager::State lidarObservationState() const
   {

@@ -177,7 +177,6 @@ void EskfNode::runStatusTick()
                                        planner_s_,
                                        activation_requested_,
                                        activation_wait_reason_);
-    report.stationary = estimator_->stationaryStatus();
     const auto modes = estimator_->modes();
     report.lidar_enabled = modes.use_lidar_pose;
     report.gnss_mode = modes.use_gnss;
@@ -201,19 +200,6 @@ void EskfNode::runStatusTick()
         RCLCPP_INFO(get_logger(), "Rear NHC applied=%llu reason=%d last_ns=%lld",
                     static_cast<unsigned long long>(rear.applied), int(rear.reason),
                     static_cast<long long>(rear.last));
-      }
-      const auto stationary = estimator_->stationaryStatus();
-      if (stationary.enabled) {
-        RCLCPP_INFO(get_logger(),
-                    "Stationary state=%s sources=%d imu_fresh=%d imu_quiet=%d static_quiet=%d "
-                    "zupt=%llu static_updates=%llu zupt_reject=%llu static_reject=%llu",
-                    stationaryStateName(stationary.state), stationary.stop_sources,
-                    stationary.imu_fresh ? 1 : 0, stationary.imu_quiet ? 1 : 0,
-                    stationary.imu_static_quiet ? 1 : 0,
-                    static_cast<unsigned long long>(stationary.zupt_applied),
-                    static_cast<unsigned long long>(stationary.static_applied),
-                    static_cast<unsigned long long>(stationary.zupt_rejected),
-                    static_cast<unsigned long long>(stationary.static_rejected));
       }
       report.lidar_fused = std::exchange(lidar_fused_window_, 0);
       report.lidar_rejected = std::exchange(lidar_rejected_window_, 0);

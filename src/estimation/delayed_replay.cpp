@@ -91,43 +91,6 @@ void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
   seen_.clear();
 }
 
-void DelayedReplay::configureStationary(const StationaryConfig& config)
-{
-  if (!events_.empty()) {
-    throw std::logic_error("stationary policy requires empty replay epoch");
-  }
-  std::string why;
-  if (!config.valid(&why)) {
-    throw std::invalid_argument("stationary config: " + why);
-  }
-  if (config.enabled && rear_model_ == RearModel::DirectionalContact)
-    throw std::invalid_argument("directional contact excludes stationary policies");
-  const auto& lidar_config = lidar_manager_.config();
-  const bool reduced_pose =
-      lidar_config.reduced();
-  const bool stationary_ndt_policy =
-      config.ndt_horizontal_variance_scale > 1.0 ||
-      config.creep_ndt_lateral_variance_scale > 1.0 || config.first_zupt_half_information;
-  if (stationary_ndt_policy &&
-      lidar_config.mode != LidarObservationManager::Mode::LegacyFixed) {
-    throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
-  }
-  if (stationary_ndt_policy && reduced_pose) {
-    throw std::invalid_argument(
-        "stationary NDT scale is unsupported with reduced_pose lidar observation");
-  }
-  if (config.enabled && config.lidar_isolation) {
-    if (lidar_config.mode != LidarObservationManager::Mode::LegacyFixed) {
-      throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
-    }
-    if (reduced_pose) {
-      throw std::invalid_argument(
-          "stationary lidar isolation is unsupported with reduced_pose lidar observation");
-    }
-  }
-  stationary_config_ = config;
-}
-
 void DelayedReplay::configureHandoff(const RadarHandoffConfig& config)
 {
   if (!events_.empty()) {
@@ -136,14 +99,6 @@ void DelayedReplay::configureHandoff(const RadarHandoffConfig& config)
   std::string why;
   if (!config.valid(&why)) {
     throw std::invalid_argument("Radar handoff config: " + why);
-  }
-  if (config.mode != RadarHandoffMode::Off &&
-      !(directional_map_ && !stationary_config_.enabled && config.mode == RadarHandoffMode::Decoupled) &&
-      (!stationary_config_.enabled || !stationary_config_.strict_radar_stop)) {
-    throw std::invalid_argument("Radar handoff requires strict stationary stop");
-  }
-  if (stationary_config_.soft_zupt && config.mode != RadarHandoffMode::Decoupled) {
-    throw std::invalid_argument("soft ZUPT requires decoupled Radar handoff");
   }
   handoff_config_ = config;
 }
@@ -190,13 +145,7 @@ bool DelayedReplay::step(Snapshot& s,
     return true;
   }
   const double gravity_norm = noise_.gravity_map_m_s2.norm();
-  const bool was_static = stationary_config_.enabled &&
-                          s.stationary.state() == StationaryState::INERTIALLY_STATIC;
-  if (was_static) {
-    if (!stationaryPropagate(s.estimate, e.stamp_ns, noise_, stationary_config_, &reason)) {
-      return false;
-    }
-  } else if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
+  if (!advanceWithHeld(s.estimate, s.held, e.stamp_ns, noise_, reason)) {
     return false;
   }
   if (handoff_config_.mode != RadarHandoffMode::Off) {
@@ -210,97 +159,7 @@ bool DelayedReplay::step(Snapshot& s,
     }
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
-    const ImuSample previous_held = s.held;
     s.held = *p;
-    UpdateResult stationary_update;
-    bool stationary_attempted = false;
-    if (stationary_config_.enabled) {
-      s.stationary.observeImu(*p, stationary_config_);
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-      if (s.stationary.staticUpdateActive()) {
-        const double dt = previous_held.stamp_ns >= 0 && e.stamp_ns > previous_held.stamp_ns
-                              ? (e.stamp_ns - previous_held.stamp_ns) * 1e-9
-                              : 0.0;
-        if (dt > 0.0 && noise_.max_interval_s > 0.0 && dt <= 2.0 * noise_.max_interval_s) {
-          const auto observation = stationaryInertialObservation(
-              s.estimate.x, *p, noise_, dt, stationary_config_);
-          auto r = josephUpdate(s.estimate, observation);
-          if (r.accepted) {
-            s.stationary.noteStaticApplied(e.stamp_ns);
-          } else {
-            s.stationary.noteStaticRejected(e.stamp_ns);
-          }
-          stationary_update = std::move(r);
-          stationary_attempted = true;
-        }
-      }
-      if (s.stationary.zuptDue(e.stamp_ns, stationary_config_)) {
-        auto observation =
-            rearAxleHorizontalZupt(s.estimate.x, p->omega, imu_offset_, stationary_config_);
-        const bool first = s.stationary.firstZuptInLock();
-        const bool half = stationary_config_.first_zupt_half_information && first;
-        const Estimate before_zupt = s.estimate;
-        UpdateResult base;
-        if (half) {
-          Estimate probe = s.estimate;
-          base = josephUpdate(probe, observation);
-          if (base.accepted) {
-            const Eigen::MatrixXd S = observation.H * s.estimate.P * observation.H.transpose() +
-                                      observation.R;
-            observation.R += S;
-            observation.nis_limit = 0.;
-          }
-        }
-        // Do not use stationary_attempted here: a separate static inertial
-        // update may already have run and must not suppress the legacy ZUPT.
-        auto r = half && !base.accepted ? base : josephUpdate(s.estimate, observation);
-        if (r.accepted) {
-          if (first) {
-            const Eigen::Vector3d dp =
-                (s.estimate.x.p - s.estimate.x.R * imu_offset_) -
-                (before_zupt.x.p - before_zupt.x.R * imu_offset_);
-            s.stationary.noteFirstZupt(e.stamp_ns, half, half ? base.nis : r.nis,
-                                       r.nis, dp);
-          }
-          s.stationary.noteZuptApplied(e.stamp_ns);
-        } else {
-          s.stationary.noteZuptRejected(e.stamp_ns);
-        }
-        if (half) {
-          r.raw_nis = base.nis;
-          r.gate_measurement_covariance = base.measurement_covariance;
-        }
-        stationary_update = std::move(r);
-        stationary_attempted = true;
-      }
-      if (stationary_config_.soft_zupt &&
-          handoff_config_.mode != RadarHandoffMode::Off) {
-        const bool soft = !stationary_attempted && !s.stationary.zuptActive() &&
-                          s.stationary.softZuptActive();
-        if (!soft) {
-          s.handoff.last_soft_zupt_ns = -1;
-        } else if (s.handoff.last_soft_zupt_ns < 0 || e.stamp_ns < s.handoff.last_soft_zupt_ns ||
-                   e.stamp_ns - s.handoff.last_soft_zupt_ns >= stationary_config_.zupt_interval_ns) {
-          auto observation =
-              rearAxleHorizontalZupt(s.estimate.x, p->omega, imu_offset_, stationary_config_);
-          observation.source = "SOFT_ZUPT";
-          observation.R = Eigen::MatrixXd::Identity(2, 2) * 0.0025;
-          observation.nis_limit = stationary_config_.zupt_nis_limit;
-          auto sr = josephUpdate(s.estimate, observation);
-          if (sr.accepted) {
-            s.handoff.last_soft_zupt_ns = e.stamp_ns;
-            stationary_update = std::move(sr);
-            stationary_attempted = true;
-          } else {
-            s.handoff.last_soft_zupt_ns = -1;
-          }
-        }
-      }
-      if (update && stationary_attempted) {
-        *update = stationary_update;
-      }
-    }
-    const bool zupt_active = stationary_config_.enabled && s.stationary.zuptActive();
     if (rear_model_ == RearModel::DirectionalContact) {
       // Always propagate the held IMU. A rolling prior is a separate, finite
       // information update, vetoed before fusion by evidence of side motion.
@@ -322,7 +181,7 @@ bool DelayedReplay::step(Snapshot& s,
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
         if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
       }
-    } else if (rear_model_ == RearModel::SoftNHC && !zupt_active &&
+    } else if (rear_model_ == RearModel::SoftNHC &&
         s.rear.tick(e.stamp_ns, p->omega.z() - s.estimate.x.bg.z(), independent_nhc_)) {
       const auto observation =
           rearConstraint(s.estimate.x, p->omega, imu_offset_, rear_stddev_mps_);
@@ -366,25 +225,11 @@ bool DelayedReplay::step(Snapshot& s,
       }
       return true;
     }
-    if ((stationary_config_.ndt_horizontal_variance_scale > 1.0 ||
-         stationary_config_.creep_ndt_lateral_variance_scale > 1.0) &&
-        e.robust_mode != SensorEvent::RobustMode::None) {
-      reason = "STATIONARY_NDT_ROBUST_MODE_CONFLICT";
-      return true;
-    }
-    if (stationary_config_.enabled) {
-      s.stationary.observeLidarRaw(e.stamp_ns, p->p_base.head<2>());
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-    }
     if (lidar_config.mode != LidarObservationManager::Mode::LegacyFixed) {
       // Production policy ignores all virtual/robust research event controls.
       const auto before = s.estimate;
       auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
       if (rear_stddev_mps_ > 0. && r.accepted) s.rear.scan(e.stamp_ns, p->p_base.head<2>());
-      if (r.accepted && stationary_config_.enabled) {
-        s.stationary.observeLidarAccepted(e.stamp_ns, p->p_base.head<2>(), stationary_config_);
-        s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-      }
       if (update) {
         *update = r;
       }
@@ -469,25 +314,6 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "LIDAR_PHYSICAL_GATE";
       return true;
     }
-    if (stationary_config_.enabled && stationary_config_.lidar_isolation &&
-        s.stationary.zuptActive()) {
-      s.stationary.observeLidarAccepted(e.stamp_ns, p->p_base.head<2>(), stationary_config_);
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-      reason = "LIDAR_STATIONARY_ISOLATED";
-      if (update) {
-        UpdateResult isolated;
-        isolated.reason = "STATIONARY_ISOLATED";
-        isolated.raw_innovation = isolated.innovation = o.residual;
-        isolated.measurement_covariance = isolated.base_measurement_covariance = o.R;
-        isolated.gate_measurement_covariance = o.R;
-        isolated.nis_limit = o.nis_limit;
-        isolated.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
-        isolated.innovation_covariance = isolated.projected_state_covariance + o.R;
-        isolated.observation_dimension = 6;
-        *update = std::move(isolated);
-      }
-      return true;
-    }
   } else if (auto p = std::get_if<GnssMeasurement>(&e.data)) {
     if (!gnss_.valid(*p)) {
       reason = "GNSS_UNAVAILABLE";
@@ -502,13 +328,6 @@ bool DelayedReplay::step(Snapshot& s,
       s.handoff.kistler_valid = optical_valid;
       s.handoff.kistler_use_y = optical_valid && p->use_y;
     }
-    if (stationary_config_.enabled) {
-      s.stationary.observeKistler(
-          e.stamp_ns, optical_valid && p->use_x && p->use_y,
-          optical_valid ? p->xy.norm() : std::numeric_limits<double>::quiet_NaN(),
-          stationary_config_);
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-    }
     if (!optical_valid) {
       reason = "KISTLER_INVALID";
       return true;
@@ -520,7 +339,7 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
     if (!directional_map_ && handoff_config_.mode != RadarHandoffMode::Off && masked.use_y &&
-        !s.stationary.zuptActive() && s.ownership.radarOwnsVy(e.stamp_ns)) {
+        s.ownership.radarOwnsVy(e.stamp_ns)) {
       masked.use_y = false;
       if (!masked.use_x) {
         reason = "KISTLER_Y_RADAR_OWNER";
@@ -549,16 +368,6 @@ bool DelayedReplay::step(Snapshot& s,
       s.handoff.wheel_median_mps = p->raw_median_mps;
       s.handoff.wheel_max_mps = p->raw_max_mps;
     }
-    if (stationary_config_.enabled) {
-      const bool raw_valid = p->valid && std::isfinite(p->speed_m_s) &&
-                             std::isfinite(p->variance) && p->variance >= 0.;
-      const bool semantic_valid = raw_valid &&
-          (stationary_config_.strict_radar_stop ||
-           wheel_.valid(s.estimate.x, s.held.omega, *p));
-      s.stationary.observeWheel(
-          e.stamp_ns, p->speed_m_s, raw_valid, semantic_valid, stationary_config_);
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-    }
     if (s.ownership.wheelRadarOnly(e.stamp_ns) &&
         std::abs(p->speed_m_s) <= .8 && s.estimate.x.v.norm() <= 1.) {
       reason = "WHEEL_RADAR_ONLY";
@@ -582,33 +391,6 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "RADAR_INVALID";
       return true;
     }
-    if (stationary_config_.enabled) {
-      bool radar_valid = false;
-      bool complete = false;
-      double speed = std::numeric_limits<double>::quiet_NaN();
-      if (p->research) {
-        const auto& z = *p->research;
-        if (z.policy.valid() && z.velocity.allFinite() && p->stamp_ns == e.stamp_ns &&
-            z.axes >= 1 && z.axes <= 3) {
-          radar_valid = true;
-          speed = z.velocity.norm();
-          complete = (z.axes & 3) == 3;
-        }
-      } else if (p->stamp_ns == e.stamp_ns && std::isfinite(p->vy_mps)) {
-        radar_valid = true;
-        speed = std::abs(p->vy_mps);
-      }
-      if (!p->research && p->planar_evidence_valid && p->stamp_ns == e.stamp_ns &&
-          p->planar_evidence_mps.allFinite()) {
-        radar_valid = true;
-        complete = true;
-        speed = p->planar_evidence_mps.norm();
-      }
-      s.stationary.observeRadar(
-          e.stamp_ns, radar_valid, complete, speed, stationary_config_,
-          p->evidence_available_ns);
-      s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
-    }
     // A new physical scan supersedes old support even on early rejection.
     // Only a successful, strong update below may issue another ticket.
     if (directional_map_) s.map_gate.radar_support = 0;
@@ -622,9 +404,8 @@ bool DelayedReplay::step(Snapshot& s,
     if (handoff_r0) {
       if (!prepareRadar(s, e, o, reason)) return true;
     } else {
-      if (p->evidence_only ||
-          (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
-        reason = p->evidence_only ? "RADAR_EVIDENCE_ONLY" : "RADAR_ZUPT_PRIORITY";
+      if (p->evidence_only) {
+        reason = "RADAR_EVIDENCE_ONLY";
         return true;
       }
       if (p->research) {
@@ -734,12 +515,6 @@ bool DelayedReplay::step(Snapshot& s,
     gate_R *= e.gate_covariance_scale;
   }
   o.R *= e.covariance_scale;
-  const bool stationary_ndt_scale = o.source == "LIDAR" &&
-      stationary_config_.ndt_horizontal_variance_scale > 1.0 &&
-      s.stationary.zuptActive();
-  const bool creep_ndt_scale = o.source == "LIDAR" && !stationary_ndt_scale &&
-      stationary_config_.creep_ndt_lateral_variance_scale > 1.0 &&
-      s.stationary.qualifiedCreep(e.stamp_ns, stationary_config_);
   // Same-view lateral map information is discounted over one second of
   // 10 Hz scans. Retain a finite contribution even with no measured travel.
   const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6 &&
@@ -751,11 +526,10 @@ bool DelayedReplay::step(Snapshot& s,
   const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
       o.source == "LIDAR" && o.R.rows() == 6 && e.robust_mode == SensorEvent::RobustMode::None &&
       s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
-  const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) :
-      stationary_config_.creep_ndt_lateral_variance_scale;
-  const bool ndt_scale = stationary_ndt_scale || creep_ndt_scale || repeated_view;
-  const Eigen::MatrixXd stationary_base_R = ndt_scale ? o.R : Eigen::MatrixXd{};
-  const double stationary_base_nis_limit = ndt_scale ? o.nis_limit : 0.;
+  const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) : 1.;
+  const bool ndt_scale = repeated_view;
+  const Eigen::MatrixXd unscaled_R = ndt_scale ? o.R : Eigen::MatrixXd{};
+  const double unscaled_nis_limit = ndt_scale ? o.nis_limit : 0.;
   Eigen::VectorXd raw;
   double robust_distance = 0.;
   double raw_nis = 0.;
@@ -840,27 +614,20 @@ bool DelayedReplay::step(Snapshot& s,
     if (!base_result.accepted) {
       if (update) {
         *update = base_result;
-        update->base_measurement_covariance = stationary_base_R;
-        update->gate_measurement_covariance = stationary_base_R;
-        update->stationary_state_at_observation = stationaryStateName(s.stationary.state());
+        update->base_measurement_covariance = unscaled_R;
+        update->gate_measurement_covariance = unscaled_R;
       }
       reason = o.source + ":" + base_result.reason;
       return true;
     }
-    if (stationary_ndt_scale) {
-      const double root_scale = std::sqrt(stationary_config_.ndt_horizontal_variance_scale);
-      o.R.topRows(2) *= root_scale;
-      o.R.leftCols(2) *= root_scale;
-    } else {
-      const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
-      const Eigen::Vector2d lateral(-forward.y(), forward.x());
-      const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
-          (std::sqrt(lateral_scale) - 1.) *
-          lateral * lateral.transpose();
-      Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
-      transform.topLeftCorner<2, 2>() = D;
-      o.R = transform * o.R * transform.transpose();
-    }
+    const Eigen::Vector2d forward = s.estimate.x.R.matrix().col(0).head<2>().normalized();
+    const Eigen::Vector2d lateral(-forward.y(), forward.x());
+    const Eigen::Matrix2d D = Eigen::Matrix2d::Identity() +
+        (std::sqrt(lateral_scale) - 1.) *
+        lateral * lateral.transpose();
+    Eigen::MatrixXd transform = Eigen::MatrixXd::Identity(o.R.rows(), o.R.cols());
+    transform.topLeftCorner<2, 2>() = D;
+    o.R = transform * o.R * transform.transpose();
     o.nis_limit = 0.; // acceptance was decided under the base covariance
     raw_nis = base_result.nis;
   }
@@ -930,12 +697,6 @@ bool DelayedReplay::step(Snapshot& s,
           !s.ownership.radarOwnsVy(e.stamp_ns)) {
         s.ownership.vy_owner = VyOwner::Kistler;
         s.ownership.vy_valid_until_ns = e.stamp_ns + 100000000LL;
-      }
-    }
-    if (stationary_config_.enabled) {
-      if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {
-        s.stationary.observeLidarAccepted(e.stamp_ns, z->p_base.head<2>(), stationary_config_);
-        s.stationary.evaluate(e.stamp_ns, stationary_config_, gravity_norm);
       }
     }
   }
@@ -1010,17 +771,13 @@ bool DelayedReplay::step(Snapshot& s,
         r.full_reference_nis = lidar_full_reference_nis;
         r.full_physical_gate_pass = lidar_full_physical_gate_pass;
       }
-      r.gate_measurement_covariance = ndt_scale ? stationary_base_R : o.R;
+      r.gate_measurement_covariance = ndt_scale ? unscaled_R : o.R;
     }
-    r.stationary_ndt_horizontal_variance_scale = stationary_ndt_scale ?
-        stationary_config_.ndt_horizontal_variance_scale :
-        (ndt_scale ? lateral_scale : 1.0);
-    r.stationary_ndt_scale_mode = stationary_ndt_scale ? "strict_xy" :
-                                  (repeated_view ? "rolling_lateral" : (creep_ndt_scale ? "creep_lateral" : "none"));
-    r.stationary_state_at_observation = stationaryStateName(s.stationary.state());
+    r.stationary_ndt_horizontal_variance_scale = lateral_scale;
+    r.stationary_ndt_scale_mode = repeated_view ? "rolling_lateral" : "none";
     if (ndt_scale) {
       r.raw_model_nis = raw_nis;
-      r.nis_limit = stationary_base_nis_limit;
+      r.nis_limit = unscaled_nis_limit;
     }
     if(project_map) {
       r.observation_dimension=o.H.rows();
@@ -1290,21 +1047,12 @@ bool DelayedReplay::at(int64_t t, Estimate& out) const
         return true;
       }
       std::string why;
-      if (stationary_config_.enabled &&
-          snapshots_[last].stationary.state() == StationaryState::INERTIALLY_STATIC) {
-        return stationaryPropagate(out, t, noise_, stationary_config_, &why);
-      }
       return advanceWithHeld(out, snapshots_[last].held, t, noise_, why);
     }
     if (events_[i].stamp_ns > t) {
       Snapshot prev = i ? snapshots_[i - 1] : base_;
       std::string why;
-      if (stationary_config_.enabled &&
-          prev.stationary.state() == StationaryState::INERTIALLY_STATIC) {
-        if (!stationaryPropagate(prev.estimate, t, noise_, stationary_config_, &why)) {
-          return false;
-        }
-      } else if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
+      if (!advanceWithHeld(prev.estimate, prev.held, t, noise_, why)) {
         return false;
       }
       out = prev.estimate;

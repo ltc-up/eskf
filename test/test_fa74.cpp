@@ -259,8 +259,6 @@ TEST(Directional, InstanceOwnership)
   EXPECT_EQ(soft.rearModel(),Mode::SoftNHC);
   EXPECT_EQ(directional.rearModel(),Mode::DirectionalContact);
   EXPECT_THROW(directional.configureRearModel(Mode::DirectionalContact,.175),std::invalid_argument);
-  StationaryConfig stationary; stationary.enabled=true;
-  EXPECT_THROW(directional.configureStationary(stationary),std::invalid_argument);
   for(int i=1;i<=80;++i){
     imu.stamp_ns+=10000000LL;
     WheelVelocityMeasurement w{1.,.01,imu.stamp_ns,true};

@@ -20,8 +20,6 @@
 #include "eskf_localizer/measurements/low_speed.hpp"
 #include "eskf_localizer/measurements/directional_map.hpp"
 #include "eskf_localizer/measurements/radar_velocity.hpp"
-#include "eskf_localizer/measurements/stationary_constraint.hpp"
-#include "eskf_localizer/estimation/stationary_detection.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */
@@ -196,28 +194,6 @@ public:
     if (!events_.empty()) {
       throw std::logic_error("lidar policy requires empty replay epoch");
     }
-    const bool reduced_pose =
-        config.reduced();
-    const bool stationary_ndt_policy =
-        stationary_config_.ndt_horizontal_variance_scale > 1.0 ||
-        stationary_config_.creep_ndt_lateral_variance_scale > 1.0 ||
-        stationary_config_.first_zupt_half_information;
-    if (stationary_ndt_policy && config.mode != LidarObservationManager::Mode::LegacyFixed) {
-      throw std::invalid_argument("stationary NDT scale requires legacy_fixed lidar mode");
-    }
-    if (stationary_ndt_policy && reduced_pose) {
-      throw std::invalid_argument(
-          "stationary NDT scale is unsupported with reduced_pose lidar observation");
-    }
-    if (stationary_config_.enabled && stationary_config_.lidar_isolation) {
-      if (config.mode != LidarObservationManager::Mode::LegacyFixed) {
-        throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
-      }
-      if (reduced_pose) {
-        throw std::invalid_argument(
-            "stationary lidar isolation is unsupported with reduced_pose lidar observation");
-      }
-    }
     lidar_manager_ = LidarObservationManager(config);
   }
 
@@ -241,8 +217,6 @@ public:
       throw std::invalid_argument("Independent gate requires soft NHC");
     switch (model) {
       case RearModel::DirectionalContact:
-        if (stationary_config_.enabled)
-          throw std::invalid_argument("directional contact excludes stationary policies");
         [[fallthrough]];
       case RearModel::Inertial:
         if (sigma != 0.) throw std::invalid_argument("unexpected rear sigma");
@@ -274,8 +248,6 @@ public:
     return snapshots_.empty() ? base_.rear : snapshots_.back().rear;
   }
 
-  /** @brief Configure the multi-source stationary detector for a new replay epoch. */
-  void configureStationary(const StationaryConfig& config);
   /** @brief Configure replay-owned Radar qualification/handoff for a new epoch. */
   void configureHandoff(const RadarHandoffConfig& config);
   RadarHandoffState handoffState() const
@@ -287,16 +259,6 @@ public:
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
     return s.ownership;
-  }
-  StationaryStatus stationaryStatus() const
-  {
-    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
-    return s.stationary.status(stationary_config_);
-  }
-  StationaryState stationaryState() const
-  {
-    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
-    return s.stationary.state();
   }
 
   /** @brief Set retained replay horizon in nanoseconds. */
@@ -319,7 +281,6 @@ private:
     int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;
     RadarOwnership ownership{};
     RadarHandoffState handoff{};
-    StationaryDetector stationary{};
   };
 
   bool prepareRadar(Snapshot&, const SensorEvent&, LinearizedObservation&, std::string&) const;
@@ -347,7 +308,6 @@ private:
   bool directional_map_ = false, directional_sim_zero_bin_ = true;
   RearModel rear_model_ = RearModel::Inertial;
   double rear_stddev_mps_ = 0.;
-  StationaryConfig stationary_config_{};
   RadarHandoffConfig handoff_config_{};
   /// Maximum retained rollback/query interval, default 500 ms.
   int64_t horizon_ns_ = 500000000;

@@ -1356,7 +1356,6 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     z.planar_evidence_valid = true;
     z.planar_evidence_mps = fit.motion.head<2>();
     z.evidence_available_ns = received_ros_ns;
-    z.suppress_vy_while_stopped = true;
     z.quality_points =
         std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
     addEvent({t, estimator_->nextEventId(), z}, "RADAR");

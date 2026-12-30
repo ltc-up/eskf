@@ -17,13 +17,6 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
     s.ownership.vy_owner = VyOwner::None;
     s.ownership.vy_valid_until_ns = 0;
   };
-  if (s.stationary.zuptActive() ||
-      (p->suppress_vy_while_stopped && s.stationary.zuptActive())) {
-    reset_all();
-    s.handoff.conflict = false;
-    reason = "RADAR_EVIDENCE_ONLY";
-    return false;
-  }
   const auto& pts = *p->quality_points;
   const auto fit = fitRadarFa24R0(pts);
   const auto t = e.stamp_ns;
@@ -155,7 +148,6 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
   zz.planar_evidence_valid = true;
   zz.planar_evidence_mps = fit.motion.head<2>();
   zz.evidence_only = false;
-  zz.suppress_vy_while_stopped = true;
   o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, zz);
   reason.clear();
   return true;

@@ -82,7 +82,6 @@ struct RadarHandoffState
   bool kistler_valid = false;
   bool kistler_use_y = false;
   bool kistler_seen = false;
-  int64_t last_soft_zupt_ns = -1;
   std::deque<RadarHandoffMotionPoint> motion;
 };
 
@@ -99,7 +98,6 @@ struct RadarLateralMeasurement
   Eigen::Vector2d planar_evidence_mps = Eigen::Vector2d::Zero();
   int64_t evidence_available_ns = 0;
   bool evidence_only = false;
-  bool suppress_vy_while_stopped = false;
   // Immutable R0 cloud for replay-deterministic qualification/diagnostics.
   std::shared_ptr<const std::vector<RadarPoint>> quality_points{};
   bool invalid_fit = false;

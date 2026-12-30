@@ -62,7 +62,6 @@ RadarLateralMeasurement handoffRadar(int64_t t, const std::vector<RadarPoint>& p
   z.stamp_ns = t;
   z.variance_m2s2 = .01;
   z.planar_evidence_valid = true;
-  z.suppress_vy_while_stopped = true;
   auto fit = fitRadarFa24R0(pts);
   z.vy_mps = fit.motion.y();
   z.planar_evidence_mps = fit.motion.head<2>();
@@ -76,21 +75,13 @@ struct HandoffHarness
   int64_t next_imu;
   int64_t next_wheel;
   uint64_t id = 1;
-  HandoffHarness(RadarHandoffMode mode, bool continuous, bool soft = false,
+  HandoffHarness(RadarHandoffMode mode, bool continuous,
                  Eigen::Vector3d v0 = Eigen::Vector3d(.2, .05, 0))
       : replay(makeEstimate(v0), makeHeld(t0), ImuNoise{}, Eigen::Vector3d::Zero(),
                Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity())
   {
     next_imu = t0 + 10000000LL;
     next_wheel = t0 + 50000000LL;
-    StationaryConfig sc;
-    sc.enabled = true;
-    sc.strict_radar_stop = true;
-    sc.min_stop_sources = 2;
-    sc.radar_freshness_ns = 300000000LL;
-    sc.wheel_freshness_ns = 150000000LL;
-    sc.soft_zupt = soft;
-    replay.configureStationary(sc);
     RadarHandoffConfig hc;
     hc.mode = mode;
     hc.continuous_weight = continuous;
@@ -763,48 +754,6 @@ TEST(Radar, HandoffAxisOwnershipAndReplayRollbackConsistency)
   EXPECT_EQ(ordered.replay.handoffState().consecutive, late.replay.handoffState().consecutive);
   EXPECT_EQ(ordered.replay.handoffState().strong_ready, late.replay.handoffState().strong_ready);
 }
-TEST(Stationary, SoftZuptRequiresIndependentAgreementAndReleasesImmediately)
-{
-  StationaryConfig c;
-  c.enabled = true;
-  c.strict_radar_stop = true;
-  c.min_stop_sources = 2;
-  c.soft_zupt = true;
-  EXPECT_TRUE(c.valid());
-  const int64_t t = 100000000LL;
-  const int64_t now = t + 100000000LL;
-  {
-    StationaryDetector d;
-    d.observeImu(testStillImu(now), c);
-    d.observeRadar(t, true, true, 0., c, 0);
-    d.observeWheel(t, 0., true, true, c);
-    d.evaluate(now, c, 9.80665);
-    EXPECT_TRUE(d.softZuptActive());
-    EXPECT_FALSE(d.zuptActive());
-    // Single-wheel conflict releases immediately with no lock.
-    d.observeImu(testStillImu(now + 10000000LL), c);
-    d.observeWheel(now + 10000000LL, .5, true, true, c);
-    d.evaluate(now + 10000000LL, c, 9.80665);
-    EXPECT_FALSE(d.softZuptActive());
-  }
-  {
-    // Wheel stuck zero while Radar reports motion must never soft-lock.
-    StationaryDetector w;
-    w.observeImu(testStillImu(now), c);
-    w.observeRadar(t, true, true, .2, c, 0);
-    w.observeWheel(t, 0., true, true, c);
-    w.evaluate(now, c, 9.80665);
-    EXPECT_FALSE(w.softZuptActive());
-  }
-  {
-    // Missing Radar cannot soft-lock either.
-    StationaryDetector nr;
-    nr.observeImu(testStillImu(now), c);
-    nr.observeWheel(t, 0., true, true, c);
-    nr.evaluate(now, c, 9.80665);
-    EXPECT_FALSE(nr.softZuptActive());
-  }
-}
 TEST(Radar, DirectionalDiagnosticDetectsGyroDisagreement)
 {
   const auto pts = diagRays(Eigen::Vector3d(.2, .05, 0));
@@ -815,52 +764,6 @@ TEST(Radar, DirectionalDiagnosticDetectsGyroDisagreement)
   auto bad = fitRadarFa24R0Gyro(pts, .1);
   EXPECT_TRUE(bad.ok);
   EXPECT_GT(std::abs(bad.velocity.y() - .05), .025);
-}
-
-TEST(Radar, SoftZuptIsFull15DAndReleasesOnSingleWheelConflict)
-{
-  const auto zero_pts = rays(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
-  HandoffHarness r0(RadarHandoffMode::Decoupled, false, true, Eigen::Vector3d::Zero());
-  for (int64_t t = r0.t0 + 10000000LL; t <= r0.t0 + 250000000LL; t += 10000000LL) {
-    if ((t - r0.t0) % 50000000LL == 0) r0.wheel(t, 0.);
-    r0.imu(t);
-  }
-  auto radar = r0.radar(r0.t0 + 250000000LL, zero_pts);
-  ASSERT_TRUE(radar.update.accepted) << radar.reason;
-  for (int64_t t = r0.t0 + 260000000LL; t <= r0.t0 + 330000000LL; t += 10000000LL)
-    r0.imu(t);
-  {
-    SensorEvent e(r0.t0 + 340000000LL, r0.id++, HandoffHarness::makeHeld(r0.t0 + 340000000LL, 0.));
-    auto r = r0.replay.ingest(e);
-    ASSERT_TRUE(r.accepted) << r.reason;
-    ASSERT_TRUE(r.update.accepted) << r.reason;
-    ASSERT_EQ(r.update.measurement_covariance.rows(), 2);
-    ASSERT_EQ(r.update.measurement_covariance.cols(), 2);
-    EXPECT_NEAR(r.update.measurement_covariance(0, 0), .0025, 1e-12);
-    EXPECT_EQ(r0.replay.handoffState().last_soft_zupt_ns, e.stamp_ns);
-  }
-  // A single conflicting Wheel sample releases soft ZUPT immediately.
-  r0.wheel(r0.t0 + 360000000LL, .5);
-  SensorEvent move(r0.t0 + 370000000LL, r0.id++, HandoffHarness::makeHeld(r0.t0 + 370000000LL, 0.));
-  auto after = r0.replay.ingest(move);
-  ASSERT_TRUE(after.accepted) << after.reason;
-  EXPECT_FALSE(after.update.accepted);
-  EXPECT_EQ(r0.replay.handoffState().last_soft_zupt_ns, -1);
-  // Wheel stuck zero with moving Radar must not apply soft ZUPT either.
-  HandoffHarness stuck(RadarHandoffMode::Decoupled, false, true, Eigen::Vector3d::Zero());
-  const auto moving_pts = rays(Eigen::Vector3d(.2, 0., 0.), Eigen::Vector3d::Zero());
-  for (int64_t t = stuck.t0 + 10000000LL; t <= stuck.t0 + 250000000LL; t += 10000000LL) {
-    if ((t - stuck.t0) % 50000000LL == 0) stuck.wheel(t, 0.);
-    stuck.imu(t);
-  }
-  stuck.radar(stuck.t0 + 250000000LL, moving_pts);
-  for (int64_t t = stuck.t0 + 260000000LL; t <= stuck.t0 + 360000000LL; t += 10000000LL) {
-    if ((t - stuck.t0) % 50000000LL == 0) stuck.wheel(t, 0.);
-    SensorEvent e(t, stuck.id++, HandoffHarness::makeHeld(t, 0.));
-    auto r = stuck.replay.ingest(e);
-    EXPECT_EQ(stuck.replay.handoffState().last_soft_zupt_ns, -1);
-    EXPECT_FALSE(r.update.accepted) << t;
-  }
 }
 
 TEST(DirectionalMap, SustainedForwardAndReverseLeaveRepeatedView)

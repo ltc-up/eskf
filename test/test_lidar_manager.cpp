@@ -1198,34 +1198,6 @@ TEST(LidarManager, XyzYawRejectsLegacyResearchControlsAndStationaryPolicies)
     EXPECT_EQ(result.reason, "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED");
   }
 
-  StationaryConfig static_scale;
-  static_scale.enabled = true;
-  static_scale.strict_radar_stop = true;
-  static_scale.ndt_horizontal_variance_scale = 10.;
-  ASSERT_TRUE(static_scale.valid());
-  auto a = make();
-  a.configureLidar(config_yaw);
-  EXPECT_THROW(a.configureStationary(static_scale), std::invalid_argument);
-  auto b = make();
-  b.configureStationary(static_scale);
-  EXPECT_THROW(b.configureLidar(config_yaw), std::invalid_argument);
-
-  StationaryConfig first_zupt;
-  first_zupt.enabled = true;
-  first_zupt.strict_radar_stop = true;
-  first_zupt.first_zupt_half_information = true;
-  ASSERT_TRUE(first_zupt.valid());
-  auto c = make();
-  c.configureLidar(config_yaw);
-  EXPECT_THROW(c.configureStationary(first_zupt), std::invalid_argument);
-
-  StationaryConfig isolation;
-  isolation.enabled = true;
-  isolation.lidar_isolation = true;
-  ASSERT_TRUE(isolation.valid());
-  auto d = make();
-  d.configureLidar(config_yaw);
-  EXPECT_THROW(d.configureStationary(isolation), std::invalid_argument);
 }
 
 TEST(LidarManager, FiveAxisLeverJacobianWrapGatesAndReplay)
