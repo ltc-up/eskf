@@ -6,7 +6,7 @@
 
 namespace eskf_localizer {
 
-/** FA20 independent first-order 20ms feedback, zero-slot-delay B/C20 pair.
+/** Internal first-order velocity predictor for rear tracking.
  *  Advance only from selected IMU and its aligned posterior; do not modify posterior.
  */
 void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal)
@@ -18,7 +18,10 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
   const bool pose_reset = pose_epoch > 0 && pose_epoch != shadow_pose_epoch_ns_;
   shadow_last_imu_ns_ = imu.stamp_ns;
   shadow_pose_epoch_ns_ = pose_epoch;
-  if (pose_reset) d_begin_ = true;
+  if (pose_reset) {
+    d_begin_ = true;
+    trust_ = {};
+  }
   Estimate posterior;
   if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
     if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
@@ -32,7 +35,15 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
     c20_shadow_->reset(Estimate{}, ImuSample{});
     return;
   }
-  if (!active_ || trackingState(imu.stamp_ns) == TrackingState::LOST) {
+  const auto state = trackingState(imu.stamp_ns);
+  tracking_ok_ = state == TrackingState::TRACKING;
+  if (active_) {
+    const auto t = imu.stamp_ns;
+    trust_.observe(posterior.x.v.head<2>().norm(), estimator_->opticalFresh(false, t),
+                   estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
+                   state == TrackingState::LOST);
+  }
+  if (!active_ || state == TrackingState::LOST) {
     if (d_status_ && d_.status != RearTracker::Inactive)
       reportD(imu.stamp_ns, RearTracker::Inactive);
     c20_shadow_->reset(posterior, imu);
@@ -52,15 +63,19 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
   s.name = "rear_tracker";
   s.hardware_id = "research";
   static constexpr const char* names[] = {"VALID", "BAD_INPUT", "GAP", "EXCESS", "INACTIVE"};
-  s.message = stale ? "DELIVERY_TIMEOUT" : names[status];
-  s.level = status == RearTracker::Valid ? s.OK : s.ERROR;
+  const auto block = trust_.reason() ? trust_.reason() :
+                     tracking_ok_ ? nullptr : "TRACKING_UNAVAILABLE";
+  const bool valid = !stale && status == RearTracker::Valid && !block;
+  s.message = stale ? "DELIVERY_TIMEOUT" :
+              status == RearTracker::Valid && block ? block : names[status];
+  s.level = valid ? s.OK : s.ERROR;
   auto field = [&](const char* name, double value) {
     auto& kv = s.values.emplace_back();
     kv.key = name;
     kv.value = std::to_string(value);
   };
-  field("valid", status == RearTracker::Valid);
-  field("status", stale ? 5 : static_cast<int>(status));
+  field("valid", valid);
+  field("status", stale ? 5 : status == RearTracker::Valid && block ? 6 : static_cast<int>(status));
   field("residual_m", residual);
   field("correction_x_m", d_.correction.x());
   field("correction_y_m", d_.correction.y());

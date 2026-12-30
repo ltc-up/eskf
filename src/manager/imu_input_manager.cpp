@@ -108,6 +108,21 @@ ImuSelection ImuInputManager::ingestBosch(const ImuSample& raw)
       std::abs(sample.stamp_ns - last_vectornav_->stamp_ns) <= config_.pair_window_ns) {
     const Eigen::Vector3d gyro_difference = last_vectornav_->omega - sample.omega;
     const Eigen::Vector3d force_difference = last_vectornav_->force - sample.force;
+    // The two sensors cannot identify the faulty unit. Inhibit consumption
+    // after sustained disagreement, without switching to an unverified peer.
+    const int64_t t = sample.stamp_ns;
+    if (last_vectornav_->stamp_ns <= t) {
+      if (gyro_difference.norm() >= kMaximumPairedGyroDifferenceRadS ||
+          force_difference.norm() >= kMaximumPairedForceDifferenceMps2) {
+        if (!conflict_start_ || t - conflict_last_ > config_.bosch_timeout_ns)
+          conflict_start_ = t;
+        conflict_last_ = t;
+        disagreement_ = t - conflict_start_ >= 100000000LL;
+      } else {
+        conflict_start_ = 0;
+        disagreement_ = false;
+      }
+    }
     if (gyro_difference.norm() < kMaximumPairedGyroDifferenceRadS &&
         force_difference.norm() < kMaximumPairedForceDifferenceMps2) {
       const double gain = 1.0 / static_cast<double>(std::min(calibration_pairs_ + 1, 200));

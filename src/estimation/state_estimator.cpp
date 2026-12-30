@@ -1167,7 +1167,8 @@ StateEstimator::status(int64_t now_ns,
   input.activation_wait_reason = activation_wait_reason;
   input.kistler_enabled = modes.use_kistler;
   input.radar_enabled = radar_enabled_;
-  if(radar_enabled_) std::tie(input.radar_x_ns,input.radar_y_ns)=replay_.radarStamps();
+  if (radar_enabled_ && replay_.ownershipState().radarOwnsVy(now_ns))
+    input.radar_y_ns = replay_.radarStamps().second;
   input.wheel_enabled = modes.use_wheel_fallback;
   input.legacy_wheel_input = legacy_wheel_input;
   input.gnss_enabled = gnss_enabled;

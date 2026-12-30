@@ -282,3 +282,36 @@ TEST(Directional, InstanceOwnership)
   ASSERT_TRUE(directional.at(imu.stamp_ns-5000000LL,d));
   EXPECT_LT(std::abs(d.x.v.y()),std::abs(n.x.v.y()));
 }
+
+#include "eskf_localizer/manager/output_trust.hpp"
+#include "eskf_localizer/manager/state_machine.hpp"
+#include "eskf_localizer/manager/imu_input_manager.hpp"
+
+TEST(OutputTrust, EachAxisAndEpoch)
+{
+  for (int mask = 0; mask < 4; ++mask) {
+    OutputTrust trust;
+    trust.observe(24., false, false, false, false);
+    EXPECT_EQ(trust.reason(), nullptr);
+    trust.observe(25., true, true, false, false);
+    trust.observe(21., mask & 1, mask & 2, false, false);
+    trust.observe(0., true, true, false, false);
+    EXPECT_EQ(trust.reason() != nullptr, mask != 3);
+    trust = {};
+    EXPECT_EQ(trust.reason(), nullptr);
+  }
+  OutputTrust trust;
+  trust.observe(0., true, true, false, true);
+  EXPECT_NE(trust.reason(), nullptr);
+}
+
+TEST(OutputTrust, HeaderBoundaryAndRevocation)
+{
+  StateMachine health;
+  health.record("KISTLER_VY", true, 1000000000, "OK");
+  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 999999999));
+  EXPECT_TRUE(health.acceptedBy("KISTLER_VY", 1100000000));
+  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000001));
+  health.revise("KISTLER_VY", true, false, 1000000000, "REPLAY");
+  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000000));
+}

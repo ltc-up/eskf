@@ -1,4 +1,5 @@
 #pragma once
+#include "eskf_localizer/manager/output_trust.hpp"
 #include "eskf_localizer/estimation/rear_tracker.hpp"
 
 #include <atomic>
@@ -168,6 +169,8 @@ private:
   void publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal);
   bool handover_history_ = false;
   RearTracker d_;
+  OutputTrust trust_;
+  bool tracking_ok_ = false;
   bool d_begin_ = true;
   int64_t d_input_ns_ = 0;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr d_status_;

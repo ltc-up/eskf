@@ -35,6 +35,11 @@ struct ReceiveHealth
 class StateMachine
 {
 public:
+  bool acceptedBy(const char* axis, int64_t stamp) const
+  {
+    const auto last = lastAccepted(axis);
+    return last > 0 && last <= stamp && stamp - last <= 100000000LL;
+  }
   struct ActivationInputs
   {
     TrackingState state = TrackingState::UNINITIALIZED;

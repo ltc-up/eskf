@@ -81,6 +81,8 @@ public:
   }
 
   /** @brief Number of plausible paired samples accumulated for source alignment. */
+  bool disagreement() const { return disagreement_; }
+
   int calibrationPairs() const
   {
     return calibration_pairs_;
@@ -99,6 +101,8 @@ public:
   std::optional<ImuSample> freshRecoverySample(int64_t now_ns, int64_t max_age_ns) const;
 
 private:
+  int64_t conflict_start_ = 0, conflict_last_ = 0;
+  bool disagreement_ = false;
   class Fir
   {
   public:

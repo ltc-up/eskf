@@ -240,6 +240,12 @@ public:
   void clearStationaryEvidence();
   void observeGlobalInitScan(int64_t stamp_ns);
 
+  bool imuDisagreement() const { return imu_input_.disagreement(); }
+  bool opticalFresh(bool lateral, int64_t t) const
+  {
+    return modes_.get().use_kistler && health_.acceptedBy(lateral ? "KISTLER_VY" : "KISTLER_VX", t);
+  }
+
   int64_t lastRelocalizedPose() const
   {
     return last_relocalized_pose_ns_;
