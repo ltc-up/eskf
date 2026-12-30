@@ -264,14 +264,11 @@ public:
   ImuStep processSelectedImu(const ImuSample& selected,
                              std::chrono::steady_clock::time_point received = {});
 
-  struct RawMotionDecision
+  StateMachine::RawMotionDecision rawMotion(int64_t imu_stamp_ns) const
   {
-    bool velocity_valid = false;
-    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
-    Eigen::Vector2d variance = Eigen::Vector2d::Zero();
-  };
+    return health_.rawMotion(imu_stamp_ns);
+  }
 
-  RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
   /** Start the replay epoch exactly once after a pose and a selected IMU exist.
    *  @param rejection Optional stable rejection reason for the caller's log. */
   bool initializeIfReady(std::string* rejection = nullptr);

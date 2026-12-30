@@ -81,6 +81,15 @@ public:
     return fusion_;
   }
 
+  struct RawMotionDecision
+  {
+    bool velocity_valid = false;
+    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+    Eigen::Vector2d variance = Eigen::Vector2d::Zero();
+  };
+
+  RawMotionDecision rawMotion(int64_t imu_stamp_ns) const;
+
   struct OpticalPrefix
   {
     std::optional<double> vx;

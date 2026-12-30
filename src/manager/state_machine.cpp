@@ -274,6 +274,54 @@ void StateMachine::projectLidar(const DecisionRecord* d)
   fusion_.lidar_covariance = d->lidar_covariance;
 }
 
+StateMachine::RawMotionDecision StateMachine::rawMotion(int64_t t) const
+{
+  RawMotionDecision out;
+  if (!fusion_.have_velocity || !fusion_.have_lateral) {
+    return out;
+  }
+  if (fusion_.velocity_stamp_ns <= t && fusion_.lateral_stamp_ns <= t) {
+    if (t - std::min(fusion_.velocity_stamp_ns, fusion_.lateral_stamp_ns) <= 100000000LL) {
+      out.velocity = fusion_.velocity;
+      out.variance << fusion_.velocity_variance, fusion_.lateral_variance;
+      out.velocity_valid = true;
+    }
+    return out;
+  }
+
+  // Replay has advanced beyond this IMU. Resolve each axis against its
+  // accepted prefix, including revisions, without changing the live cache.
+  const auto x = std::max(recentAxisStamp("KISTLER_VX", t), recentAxisStamp("WHEEL_VX", t));
+  const auto y = recentAxisStamp("KISTLER_VY", t);
+  if (!x || !y) {
+    return out;
+  }
+  bool have_x = false;
+  bool have_y = false;
+  for (auto it = decisions_.rbegin(); it != decisions_.rend(); ++it) {
+    const auto& d = *it;
+    if (!d.fused) {
+      continue;
+    }
+    if (d.stamp_ns == x &&
+        (d.source == "WHEEL" || (d.source == "KISTLER" && (d.fused_velocity_axes & 1)))) {
+      out.velocity.x() = d.source == "WHEEL" ? d.speed_m_s : d.xy.x();
+      out.variance.x() = d.variance;
+      have_x = true;
+    }
+    if (d.stamp_ns == y && d.source == "KISTLER" && (d.fused_velocity_axes & 2)) {
+      out.velocity.y() = d.xy.y();
+      out.variance.y() = d.lateral_variance;
+      have_y = true;
+    }
+    if (have_x && have_y) {
+      out.velocity_valid = true;
+      break;
+    }
+  }
+  return out;
+}
+
 StateMachine::OpticalPrefix StateMachine::opticalPrefix(int64_t t) const
 {
   const auto optical = recentAxisStamp("KISTLER_VX", t);

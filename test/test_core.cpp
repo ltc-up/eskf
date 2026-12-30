@@ -2107,3 +2107,30 @@ TEST(StateEstimator, BrakingWithSingleWheelIsIndependentOfArrival)
     }
   }
 }
+
+TEST(StateEstimator, CompatibilityTwistUsesOnlyAcceptedPrefix)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+  initStationaryEstimator(e);
+  OpticalVelocityMeasurement k;
+  k.status_good = true;
+  k.xy << 1.1, .1;
+  k.stamp_ns = 2010000000;
+  k.variance_x = .26;
+  e.processOptical(k);
+  EXPECT_FALSE(e.rawMotion(2005000000).velocity_valid);
+  const auto first = e.rawMotion(k.stamp_ns);
+  ASSERT_TRUE(first.velocity_valid);
+  k.stamp_ns = 2020000000;
+  k.xy << 1.2, .2;
+  k.variance_x = .14;
+  e.processOptical(k);
+  ASSERT_EQ(e.fusion().velocity_stamp_ns, k.stamp_ns);
+  const auto past = e.rawMotion(2015000000);
+  ASSERT_TRUE(past.velocity_valid);
+  EXPECT_EQ(past.velocity, first.velocity);
+  EXPECT_EQ(past.variance, first.variance);
+  EXPECT_TRUE(e.rawMotion(2120000000).velocity_valid);
+  EXPECT_FALSE(e.rawMotion(2120000001).velocity_valid);
+}

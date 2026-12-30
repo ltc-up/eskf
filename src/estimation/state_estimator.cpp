@@ -277,21 +277,6 @@ StateEstimator::processSelectedImu(const ImuSample& selected,
   return step;
 }
 
-StateEstimator::RawMotionDecision StateEstimator::rawMotion(int64_t imu_stamp_ns) const
-{
-  RawMotionDecision output;
-  const auto recent = [imu_stamp_ns](int64_t stamp) {
-    return stamp > 0 && std::abs(imu_stamp_ns - stamp) <= VelocityInputManager::kWindowNs;
-  };
-  output.velocity_valid = fusion().have_velocity && fusion().have_lateral &&
-                          recent(fusion().velocity_stamp_ns) && recent(fusion().lateral_stamp_ns);
-  if (output.velocity_valid) {
-    output.velocity = fusion().velocity;
-    output.variance << fusion().velocity_variance, fusion().lateral_variance;
-  }
-  return output;
-}
-
 void StateEstimator::retryPending(Submission& report)
 {
   const auto retry_begin = std::chrono::steady_clock::now();
