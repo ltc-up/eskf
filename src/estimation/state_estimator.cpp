@@ -304,8 +304,6 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
   if (!initialized()) {
     return report;
   }
-  const FrontierSnapshot trace_before =
-      event_trace_enabled_ ? captureTraceBefore() : FrontierSnapshot{};
   const auto started = std::chrono::steady_clock::now();
   const auto result = replay_.ingest(event);
   report.max_replay_ms =
@@ -332,8 +330,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
         complete(report,
                  expired.event,
                  expired.source,
-                 {false, "PENDING_CAPACITY_EXCEEDED", 0, {}},
-                 event_trace_enabled_ ? &trace_before : nullptr);
+                 {false, "PENDING_CAPACITY_EXCEEDED", 0, {}});
       }
     }
     report.pending_count = pending_observations_.size();
@@ -343,8 +340,7 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
   complete(report,
            event,
            source,
-           result,
-           event_trace_enabled_ ? &trace_before : nullptr);
+           result);
   report.pending_count = pending_observations_.size();
   return report;
 }
@@ -579,13 +575,10 @@ void StateEstimator::retryPending(Submission& report)
                           (it->source == "WHEEL" && !modes.use_wheel_fallback) ||
                           (it->source == "GNSS" && modes.use_gnss == 0);
     if (disabled) {
-      const FrontierSnapshot trace_before =
-          event_trace_enabled_ ? captureTraceBefore() : FrontierSnapshot{};
       complete(report,
                it->event,
                it->source,
-               {false, "MODE_DISABLED", 0, {}},
-               event_trace_enabled_ ? &trace_before : nullptr);
+               {false, "MODE_DISABLED", 0, {}});
       it = pending_observations_.erase(it);
       continue;
     }
@@ -600,8 +593,6 @@ void StateEstimator::retryPending(Submission& report)
          std::chrono::steady_clock::now() - retry_begin >= kPendingRetryBudget)) {
       break;
     }
-    const FrontierSnapshot trace_before =
-        event_trace_enabled_ ? captureTraceBefore() : FrontierSnapshot{};
     const auto started = std::chrono::steady_clock::now();
     const auto result = replay_.ingest(it->event);
     ++retry_count;
@@ -617,8 +608,7 @@ void StateEstimator::retryPending(Submission& report)
     complete(report,
              it->event,
              it->source,
-             result,
-             event_trace_enabled_ ? &trace_before : nullptr);
+             result);
     it = pending_observations_.erase(it);
   }
 }
@@ -769,20 +759,12 @@ void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revis
 void StateEstimator::complete(Submission& report,
                               const SensorEvent& event,
                               const std::string& source,
-                              const ReplayResult& result,
-                              const FrontierSnapshot* frontier_before)
+                              const ReplayResult& result)
 {
   if (!result.revised_decisions.empty()) {
     reconcileRevisions(result.revised_decisions);
   }
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
-  if (frontier_before) {
-    completed.has_trace_before = true;
-    completed.frontier_before_ns = frontier_before->stamp_ns;
-    completed.p_before = frontier_before->p;
-    completed.v_before = frontier_before->v;
-    completed.q_before = frontier_before->q;
-  }
   completed.fused = result.accepted && result.update.accepted;
   completed.publish_estimate = result.accepted && have_imu_;
   completed.imu_gap = source == "IMU" && !result.accepted && result.reason == "DEFERRED_IMU_GAP";
@@ -888,15 +870,6 @@ void StateEstimator::complete(Submission& report,
     decisions_.pop_front();
   }
   report.completed.push_back(std::move(completed));
-}
-
-StateEstimator::FrontierSnapshot StateEstimator::captureTraceBefore() const
-{
-  const auto& estimate = replay_.current();
-  return {estimate.x.stamp_ns,
-          estimate.x.p,
-          estimate.x.v,
-          Eigen::Quaterniond(estimate.x.R).normalized()};
 }
 
 void StateEstimator::selectImu(const ImuSample& sample,

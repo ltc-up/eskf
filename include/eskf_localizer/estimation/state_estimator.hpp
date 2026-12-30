@@ -146,13 +146,6 @@ public:
     bool publish_estimate = false;
     bool fused_velocity = false;
     bool imu_gap = false;
-    // Lightweight pre-submit frontier snapshot, populated only when an
-    // opt-in event trace is enabled by the ROS node.
-    bool has_trace_before = false;
-    int64_t frontier_before_ns = 0;
-    Eigen::Vector3d p_before = Eigen::Vector3d::Zero();
-    Eigen::Vector3d v_before = Eigen::Vector3d::Zero();
-    Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
   };
 
   struct Submission
@@ -164,19 +157,6 @@ public:
     double max_replay_ms = 0.0;
     std::vector<CompletedEvent> completed;
   };
-
-  struct FrontierSnapshot
-  {
-    int64_t stamp_ns = 0;
-    Eigen::Vector3d p = Eigen::Vector3d::Zero();
-    Eigen::Vector3d v = Eigen::Vector3d::Zero();
-    Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
-  };
-
-  void setEventTraceEnabled(bool enabled)
-  {
-    event_trace_enabled_ = enabled;
-  }
 
   struct FusionCache
   {
@@ -460,10 +440,7 @@ private:
   void complete(Submission& report,
                 const SensorEvent& event,
                 const std::string& source,
-                const ReplayResult& result,
-                const FrontierSnapshot* frontier_before = nullptr);
-  FrontierSnapshot captureTraceBefore() const;
-  bool event_trace_enabled_ = false;
+                const ReplayResult& result);
 };
 
 } // namespace eskf_localizer
