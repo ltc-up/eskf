@@ -4,6 +4,9 @@
 #include <string>
 #include <vector>
 #include <deque>
+#include <chrono>
+#include <optional>
+#include "eskf_localizer/manager/state_machine.hpp"
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
 
@@ -130,7 +133,74 @@ public:
                    const Eigen::Vector3d& v_map,
                    const Eigen::Vector3d& position_offset_map = Eigen::Vector3d::Zero()) const;
 
+  struct InitializationReport
+  {
+    uint64_t serial = 0;
+    bool accepted = false;
+    int64_t pose_stamp_ns = 0;
+    int64_t state_stamp_ns = 0;
+    int64_t pose_age_ns = 0;
+    bool repropagated = false;
+    bool aligned = false;
+    std::string seed_source = "none";
+    double seed_vx = 0.0;
+    std::string rejection;
+  };
+
+  struct RelocalizationRequest
+  {
+    Eigen::Vector3d p_base = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    int64_t pose_stamp_ns = 0;
+    int64_t now_ns = 0;
+    bool stationary_confirmed = false;
+    std::chrono::steady_clock::time_point steady_now{};
+  };
+
+  using SteadyClock = std::chrono::steady_clock;
+  const InitializationReport& report() const { return report_; }
+  int64_t lastPoseStamp() const { return last_relocalized_pose_ns_; }
+  bool acceptPose(const Eigen::Vector3d& position, const Eigen::Matrix3d& rotation,
+                  int64_t stamp_ns, SteadyClock::time_point received, bool have_imu);
+  bool expirePose(SteadyClock::time_point now, bool rewind);
+  void resetEpoch();
+
+  struct Plan {
+    bool ready = false;
+    InitTiming timing;
+    Estimate estimate;
+    ImuSample held;
+    VelocitySeed seed;
+    std::string health_rejection;
+  };
+  Plan prepare(const ImuSample& latest, const Eigen::Vector3d& imu_in_base,
+               const Eigen::Vector3d& optical_in_imu, const Eigen::Matrix3d& R_imu_optical,
+               int64_t max_future_ns);
+  void rejectAttempt(const std::string& reason);
+  void finish(const Plan& plan, int64_t frontier_ns);
+
+  void clearStationaryEvidence();
+  void updateStationaryEvidence(const ImuSample& imu, bool have_imu,
+                                const StateMachine::FusionCache& motion);
+  void observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
+                             const Eigen::Matrix3d& rotation);
+  std::optional<Estimate> prepareRelocalization(const RelocalizationRequest& request,
+      const ImuSample& imu, bool have_imu, SteadyClock::time_point imu_receive,
+      const StateMachine::FusionCache& motion, const Eigen::Vector3d& imu_in_base,
+      std::string& reason);
+  void commitRelocalization(int64_t pose_stamp_ns);
+
 private:
+  InitializationReport report_;
+  uint64_t serial_ = 0;
+  SteadyClock::time_point pose_deadline_{};
+  int64_t stationary_since_ns_ = 0;
+  int64_t stationary_evidence_ns_ = 0;
+  int64_t last_relocalized_pose_ns_ = 0;
+  Eigen::Vector3d scan_position_ = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d scan_rotation_ = Eigen::Matrix3d::Identity();
+  int64_t last_global_init_scan_ns_ = 0;
+  int64_t last_used_global_init_scan_ns_ = 0;
   const ImuSample* imuNear(int64_t target_ns, const ImuSample* latest) const;
   std::vector<ImuSample> imu_history_;
   std::deque<OpticalVelocityMeasurement> optical_history_;

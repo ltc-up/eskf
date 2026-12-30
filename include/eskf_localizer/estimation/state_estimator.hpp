@@ -186,7 +186,7 @@ public:
 
   int64_t lastRelocalizedPose() const
   {
-    return last_relocalized_pose_ns_;
+    return init_.lastPoseStamp();
   }
 
   using SteadyClock = std::chrono::steady_clock;
@@ -196,16 +196,7 @@ public:
                          SteadyClock::time_point received = SteadyClock::now());
   bool expireInitialPose(SteadyClock::time_point now, bool rewind = false);
 
-  struct RelocalizationRequest
-  {
-    Eigen::Vector3d p_base = Eigen::Vector3d::Zero();
-    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
-    int64_t pose_stamp_ns = 0;
-    int64_t now_ns = 0;
-    bool stationary_confirmed = false;
-    std::chrono::steady_clock::time_point steady_now{};
-  };
-
+  using RelocalizationRequest = InitializationManager::RelocalizationRequest;
   bool relocalize(const RelocalizationRequest& request, std::string& reason);
   TrackingState trackingState(int64_t now_ns,
                               bool active,
@@ -281,31 +272,14 @@ public:
   bool initializeIfReady(std::string* rejection = nullptr);
 
   /** Last initialization decision, including accepted seed and rejection details. */
-  struct InitializationReport
-  {
-    uint64_t serial = 0;
-    bool accepted = false;
-    int64_t pose_stamp_ns = 0;
-    int64_t state_stamp_ns = 0;
-    int64_t pose_age_ns = 0;
-    bool repropagated = false;
-    bool aligned = false;
-    std::string seed_source = "none";
-    double seed_vx = 0.0;
-    std::string rejection;
-  };
-
-  const InitializationReport& initializationReport() const
-  {
-    return init_report_;
-  }
+  using InitializationReport = InitializationManager::InitializationReport;
+  const InitializationReport& initializationReport() const { return init_.report(); }
 
 private:
   DelayedReplay replay_;
   ImuInputManager imu_input_;
   VelocityInputManager velocity_input_;
   InitializationManager init_;
-  SteadyClock::time_point pose_deadline_{};
   SensorModeManager modes_;
   StateMachine health_;
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
@@ -314,16 +288,8 @@ private:
   uint64_t next_id_ = 1;
   ImuSample last_imu_;
   bool have_imu_ = false;
-  InitializationReport init_report_;
-  uint64_t init_serial_ = 0;
   std::chrono::steady_clock::time_point last_selected_imu_steady_{};
-  int64_t stationary_since_ns_ = 0;
-  int64_t stationary_evidence_ns_ = 0;
-  int64_t last_relocalized_pose_ns_ = 0;
-  Eigen::Vector3d scan_position_ = Eigen::Vector3d::Zero();
-  Eigen::Matrix3d scan_rotation_ = Eigen::Matrix3d::Identity();
-  int64_t last_global_init_scan_ns_ = 0;
-  int64_t last_used_global_init_scan_ns_ = 0;
+
 
 
   struct PendingObservation

@@ -40,117 +40,38 @@ constexpr auto kPendingRetryBudget = std::chrono::milliseconds(3);
  */
 bool StateEstimator::initializeIfReady(std::string* rejection)
 {
-  if (rejection) {
-    rejection->clear();
-  }
+  if (rejection) rejection->clear();
   const auto now = SteadyClock::now();
   if (expireInitialPose(now)) {
-    if (rejection) {
-      *rejection = init_report_.rejection;
-    }
+    if (rejection) *rejection = init_.report().rejection;
     return false;
   }
   if (!init_.ready() || initialized() ||
-      now - last_selected_imu_steady_ > std::chrono::milliseconds(100)) {
-    return false;
-  }
-  const auto timing = init_.resolveTiming();
-  // A scheduling lead of at most one bridgeable IMU gap is recoverable.
-  // Keep the original 5 ms alignment decision and wait for another Header.
-  if (timing.pose_age_ns < -InitializationManager::kCurrentPoseToleranceNs &&
-      timing.pose_age_ns >= -ImuInputManager::kMaximumImuGapNs) {
-    return false;
-  }
-  if (!timing.decided) {
-    return false;
-  }
-
-  init_report_ = InitializationReport{};
-  init_report_.serial = ++init_serial_;
-  init_report_.pose_stamp_ns = init_.poseStamp();
-  init_report_.pose_age_ns = timing.pose_age_ns;
-
-  if (timing.reject) {
-    init_report_.rejection = timing.reason;
-    health_.record(
-        "INITIALIZATION", false, init_.poseStamp(), "INITIALIZATION_REJECTED:" + timing.reason);
-    init_.clearPose();
-    if (rejection) {
-      *rejection = timing.reason;
+      now - last_selected_imu_steady_ > std::chrono::milliseconds(100)) return false;
+  const auto plan = init_.prepare(last_imu_, imu_in_base_, optical_in_imu_, R_imu_optical_,
+                                  ImuInputManager::kMaximumImuGapNs);
+  if (!plan.ready) {
+    if (!plan.health_rejection.empty()) {
+      health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns, plan.health_rejection);
+      if (rejection) *rejection = init_.report().rejection;
     }
     return false;
   }
-
-  // A historical replay must know the speed at the pose time; a zero seed in
-  // high-speed motion would make the first observations fail their gates.
-  const int64_t seed_target_ns = timing.repropagate ? init_.poseStamp() : timing.state_stamp_ns;
-  const auto seed = init_.velocitySeedAt(seed_target_ns, have_imu_ ? &last_imu_ : nullptr,
-                                         imu_in_base_, optical_in_imu_, R_imu_optical_);
-  if (timing.repropagate && !seed.valid) {
-    init_report_.rejection = "INITIALIZATION_VELOCITY_SEED_MISSING";
-    health_.record("INITIALIZATION",
-                   false,
-                   init_.poseStamp(),
-                   "INITIALIZATION_REJECTED:VELOCITY_SEED_MISSING");
-    init_.clearPose();
-    if (rejection) {
-      *rejection = init_report_.rejection;
-    }
-    return false;
-  }
-
-  const Eigen::Vector3d v_map = seed.valid ? seed.v_map : Eigen::Vector3d::Zero();
-  Eigen::Vector3d position_offset = Eigen::Vector3d::Zero();
-  if (timing.aligned) {
-    const double age_s = static_cast<double>(timing.pose_age_ns) * 1e-9;
-    position_offset = v_map * age_s;
-  }
-  Estimate initial = init_.initial(imu_in_base_, timing.state_stamp_ns, v_map, position_offset);
-  if (!validNominal(initial.x)) {
-    init_report_.rejection = "INVALID_INITIAL_STATE";
-    health_.record("INITIALIZATION", false, init_.poseStamp(), init_report_.rejection);
-    init_.clearPose();
-    if (rejection) {
-      *rejection = init_report_.rejection;
-    }
-    return false;
-  }
-  if (timing.aligned) {
-    const double age_s = static_cast<double>(timing.pose_age_ns) * 1e-9;
-    const double sigma_m = 2.0 * age_s;
-    initial.P.block<3, 3>(0, 0).diagonal().array() += sigma_m * sigma_m;
-  }
-
-  if (timing.repropagate) {
-    ImuSample held = init_.imuHistory()[timing.first_replay_index - 1];
+  if (plan.timing.repropagate) {
     std::string reason;
-    if (!repropagateFromPose(timing, initial, held, reason)) {
-      init_report_.rejection = reason;
-      health_.record(
-          "INITIALIZATION", false, init_.poseStamp(), "INITIALIZATION_REJECTED:" + reason);
-      init_.clearPose();
-      if (rejection) {
-        *rejection = reason;
-      }
+    if (!repropagateFromPose(plan.timing, plan.estimate, plan.held, reason)) {
+      init_.rejectAttempt(reason);
+      health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns,
+                     "INITIALIZATION_REJECTED:" + reason);
+      if (rejection) *rejection = reason;
       return false;
     }
   } else {
-    ImuSample held = last_imu_;
-    held.stamp_ns = initial.x.stamp_ns;
-    replay_.reset(initial, held);
+    replay_.reset(plan.estimate, plan.held);
   }
-
-  health_.record("INITIALIZATION",
-                 true,
-                 initial.x.stamp_ns,
-                 timing.repropagate ? "REPROPAGATED" : "INITIALIZED");
-  init_report_.accepted = true;
-  init_report_.state_stamp_ns = replay_.current().x.stamp_ns;
-  init_report_.repropagated = timing.repropagate;
-  init_report_.aligned = timing.aligned;
-  init_report_.seed_source = seed.valid ? seed.source : "none";
-  init_report_.seed_vx = seed.vx;
-  init_.clearHistory();
+  health_.record("INITIALIZATION", true, plan.estimate.x.stamp_ns,
+                 plan.timing.repropagate ? "REPROPAGATED" : "INITIALIZED");
+  init_.finish(plan, replay_.current().x.stamp_ns);
   return true;
 }
 
@@ -479,98 +400,39 @@ void StateEstimator::restoreSelectedImu(const ImuSample& sample, bool had_imu)
   have_imu_ = had_imu;
 }
 
-void StateEstimator::clearStationaryEvidence()
-{
-  stationary_since_ns_ = 0;
-  stationary_evidence_ns_ = 0;
-}
-
+void StateEstimator::clearStationaryEvidence() { init_.clearStationaryEvidence(); }
 void StateEstimator::updateStationaryEvidence()
 {
-  constexpr int64_t freshness_ns = 100000000LL;
-  constexpr double max_speed_m_s = 0.2;
-  constexpr double max_gyro_rad_s = 0.05;
-  const bool selected_speed_valid = fusion().have_velocity && fusion().velocity_stamp_ns > 0 &&
-                                    fusion().velocity_receive.time_since_epoch().count() > 0 &&
-                                    std::chrono::steady_clock::now() - fusion().velocity_receive <=
-                                        std::chrono::nanoseconds(freshness_ns);
-  const bool lateral_recent =
-      fusion().have_lateral && fusion().lateral_stamp_ns > 0 && last_imu_.stamp_ns > 0 &&
-      std::abs(last_imu_.stamp_ns - fusion().lateral_stamp_ns) <= freshness_ns;
-  if (!have_imu_ || !selected_speed_valid || last_imu_.stamp_ns <= 0 ||
-      std::abs(last_imu_.stamp_ns - fusion().velocity_stamp_ns) > freshness_ns ||
-      std::abs(fusion().velocity.x()) > max_speed_m_s ||
-      (lateral_recent && std::abs(fusion().velocity.y()) > max_speed_m_s) ||
-      last_imu_.omega.norm() > max_gyro_rad_s) {
-    clearStationaryEvidence();
-    return;
-  }
-  const int64_t evidence_ns = std::max(last_imu_.stamp_ns, fusion().velocity_stamp_ns);
-  if (stationary_since_ns_ <= 0 || stationary_evidence_ns_ <= 0 ||
-      evidence_ns - stationary_evidence_ns_ > freshness_ns ||
-      evidence_ns < stationary_evidence_ns_) {
-    stationary_since_ns_ = evidence_ns;
-  }
-  stationary_evidence_ns_ = evidence_ns;
+  init_.updateStationaryEvidence(last_imu_, have_imu_, fusion());
 }
-
 void StateEstimator::observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
-                                           const Eigen::Matrix3d& rotation)
+                                          const Eigen::Matrix3d& rotation)
 {
-  if (stamp_ns > last_global_init_scan_ns_ && position.allFinite() && rotation.allFinite()) {
-    scan_position_ = position;
-    scan_rotation_ = rotation;
-    last_global_init_scan_ns_ = stamp_ns;
-  }
+  init_.observeGlobalInitScan(stamp_ns, position, rotation);
 }
 
 bool StateEstimator::expireInitialPose(SteadyClock::time_point now, bool rewind)
 {
-  if (initialized()) {
-    return false;
-  }
-  const bool expired = init_.poseReady() && (rewind || now >= pose_deadline_);
-  if (expired) {
-    init_report_ = {};
-    init_report_.serial = ++init_serial_;
-    init_report_.pose_stamp_ns = init_.poseStamp();
-    init_report_.rejection = rewind ? "INITIALIZATION_CLOCK_REWIND" : "INITIALIZATION_IMU_TIMEOUT";
-    health_.record("INITIALIZATION", false, init_.poseStamp(), init_report_.rejection);
-    init_.clearPose();
-  }
+  if (initialized()) return false;
+  const bool expired = init_.expirePose(now, rewind);
+  if (expired) health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns, init_.report().rejection);
   if (rewind) {
-    init_.clearHistory();
-    init_ = {};
+    init_.resetEpoch();
     imu_input_.resetEpoch();
     velocity_input_.reset();
     resetFusionCache();
     have_imu_ = false;
     last_imu_ = {};
     last_selected_imu_steady_ = {};
-    last_relocalized_pose_ns_ = last_global_init_scan_ns_ = last_used_global_init_scan_ns_ = 0;
   }
   return expired;
 }
 
 bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
-                                       const Eigen::Matrix3d& R,
-                                       int64_t pose_stamp_ns,
+                                       const Eigen::Matrix3d& R, int64_t pose_stamp_ns,
                                        SteadyClock::time_point received)
 {
-  if (initialized() || pose_stamp_ns < 0 || !p_base.allFinite() || !R.allFinite()) {
-    return false;
-  }
-  if (pose_stamp_ns > 0 && pose_stamp_ns <= last_relocalized_pose_ns_) {
-    return false;
-  }
-  // Allow discovery before the first IMU, then use the activation freshness budget.
-  pose_deadline_ =
-      received + (have_imu_ ? std::chrono::milliseconds(100) : std::chrono::milliseconds(5000));
-  init_.setPose(p_base, R, pose_stamp_ns);
-  if (pose_stamp_ns > 0) {
-    last_relocalized_pose_ns_ = pose_stamp_ns;
-  }
-  last_used_global_init_scan_ns_ = last_global_init_scan_ns_;
+  if (initialized() || !init_.acceptPose(p_base, R, pose_stamp_ns, received, have_imu_)) return false;
   replay_.reset(Estimate{}, ImuSample{});
   pending_observations_.clear();
   return true;
@@ -578,88 +440,22 @@ bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
 
 bool StateEstimator::relocalize(const RelocalizationRequest& request, std::string& reason)
 {
-  constexpr int64_t input_fresh_ns = 100000000LL;
-  constexpr int64_t pose_fresh_ns = 5000000000LL;
   if (!initialized()) {
     reason = "FILTER_NOT_INITIALIZED";
     return false;
   }
-  if (!request.stationary_confirmed) {
-    reason = "STATIONARY_CONFIRMATION_REQUIRED";
-    return false;
-  }
-  const bool imu_recent =
-      last_selected_imu_steady_.time_since_epoch().count() > 0 &&
-      request.steady_now - last_selected_imu_steady_ <= std::chrono::nanoseconds(input_fresh_ns);
-  if (!have_imu_ || !imu_recent || last_imu_.stamp_ns <= 0 || !last_imu_.omega.allFinite() ||
-      !last_imu_.force.allFinite()) {
-    reason = "NO_FRESH_VALID_IMU";
-    return false;
-  }
-  const bool speed_recent =
-      fusion().have_velocity && fusion().velocity_stamp_ns > 0 &&
-      fusion().velocity_receive.time_since_epoch().count() > 0 &&
-      request.steady_now - fusion().velocity_receive <= std::chrono::nanoseconds(input_fresh_ns);
-  if (!speed_recent || std::abs(fusion().velocity_stamp_ns - last_imu_.stamp_ns) > input_fresh_ns) {
-    reason = "NO_FRESH_VALID_PLANAR_SPEED";
-    return false;
-  }
-  const bool lateral_recent =
-      fusion().have_lateral && fusion().lateral_stamp_ns > 0 &&
-      std::abs(fusion().lateral_stamp_ns - last_imu_.stamp_ns) <= input_fresh_ns;
-  if (std::abs(fusion().velocity.x()) > 0.2 ||
-      (lateral_recent && std::abs(fusion().velocity.y()) > 0.2) || last_imu_.omega.norm() > 0.05) {
-    reason = "MOTION_DETECTED";
-    return false;
-  }
-  if (request.pose_stamp_ns <= 0 || request.pose_stamp_ns > request.now_ns ||
-      request.now_ns - request.pose_stamp_ns > pose_fresh_ns ||
-      request.pose_stamp_ns <= last_relocalized_pose_ns_) {
-    reason = "INITIALIZATION_RESULT_STALE_OR_NOT_NEW";
-    return false;
-  }
-  if (last_global_init_scan_ns_ <= last_used_global_init_scan_ns_ ||
-      last_global_init_scan_ns_ <= last_relocalized_pose_ns_ ||
-      request.now_ns - last_global_init_scan_ns_ > pose_fresh_ns ||
-      last_global_init_scan_ns_ <= 0 || last_global_init_scan_ns_ > request.pose_stamp_ns ||
-      request.pose_stamp_ns - last_global_init_scan_ns_ > pose_fresh_ns) {
-    reason = "NO_NEW_GLOBAL_INIT_SCAN_RESULT";
-    return false;
-  }
-  // Both messages encode the same ENU transform. This tolerance is for
-  // serialization only, not a spatial search radius.
-  if (!((request.p_base - scan_position_).norm() <= 1e-6 &&
-        (request.R - scan_rotation_).norm() <= 1e-6)) {
-    reason = "GLOBAL_INIT_POSE_MISMATCH";
-    return false;
-  }
-  if (stationary_since_ns_ <= 0 ||
-      stationary_since_ns_ > last_global_init_scan_ns_ + input_fresh_ns ||
-      last_imu_.stamp_ns < request.pose_stamp_ns - input_fresh_ns ||
-      fusion().velocity_stamp_ns < request.pose_stamp_ns - input_fresh_ns) {
-    reason = "NOT_STATIONARY_FROM_SCAN_TO_COMMIT";
-    return false;
-  }
-  auto candidate = init_;
-  candidate.setImu(last_imu_);
-  candidate.setPose(request.p_base, request.R, request.pose_stamp_ns);
-  const Estimate estimate =
-      candidate.initial(imu_in_base_, last_imu_.stamp_ns, Eigen::Vector3d::Zero());
-  if (!validNominal(estimate.x)) {
-    reason = "INVALID_RELOCALIZATION_STATE";
-    return false;
-  }
-  init_ = candidate;
-  replay_.reset(estimate, last_imu_);
+  const auto estimate = init_.prepareRelocalization(request, last_imu_, have_imu_,
+      last_selected_imu_steady_, fusion(), imu_in_base_, reason);
+  if (!estimate) return false;
+  replay_.reset(*estimate, last_imu_);
   imu_input_.confirmCommitted(last_imu_.stamp_ns);
-  last_relocalized_pose_ns_ = request.pose_stamp_ns;
-  last_used_global_init_scan_ns_ = last_global_init_scan_ns_;
+  init_.commitRelocalization(request.pose_stamp_ns);
   pending_observations_.clear();
   velocity_input_.reset();
   resetFusionCache();
   init_.clearHistory();
   health_.resetFreshness();
-  health_.record("INITIALIZATION", true, estimate.x.stamp_ns, "RELOCALIZED");
+  health_.record("INITIALIZATION", true, estimate->x.stamp_ns, "RELOCALIZED");
   reason = "RELOCALIZED";
   return true;
 }
