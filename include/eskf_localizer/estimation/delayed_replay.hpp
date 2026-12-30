@@ -31,12 +31,6 @@ using EventData = std::variant<ImuSample,
 
 struct SensorEvent
 {
-  enum class RobustMode
-  {
-    None,
-    FarReference,
-    RawGateConservative
-  };
   SensorEvent() = default;
 
   SensorEvent(int64_t stamp, uint64_t event_id, EventData payload)
@@ -49,17 +43,6 @@ struct SensorEvent
   /// Producer-local event identity; a header/source pair also guards duplicates.
   uint64_t id = 0;
   EventData data;
-  /// Candidate-only virtual update weight. Defaults preserve event-mode A.
-  double covariance_scale = 1.0;
-  /// Candidate raw-NIS gate scale, independent of repeated-use update weight.
-  double gate_covariance_scale = 1.0;
-  /// Optional measured diagonal, before age scaling; empty keeps model R.
-  std::vector<double> covariance_diagonal;
-  /// Candidate physical-input variance for raw gate, before adaptive/age/reuse R.
-  std::vector<double> gate_covariance_diagonal;
-  /// FAR uses these values as a residual-space covariance diagonal, not metre bounds.
-  std::vector<double> robust_bound_diagonal;
-  RobustMode robust_mode = RobustMode::None;
 };
 
 /** Latest committed decision for a retained physical event. */

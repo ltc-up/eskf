@@ -44,7 +44,6 @@ struct UpdateResult
   /// NIS under configured base R before any bounded robust inflation.
   double raw_model_nis = 0.;
   bool robust_applied = false;
-  double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;
   /// Populated only when LinearizedObservation::capture_update_matrices is true.

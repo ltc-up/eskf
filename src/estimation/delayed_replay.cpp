@@ -14,16 +14,6 @@ namespace {
 constexpr size_t kMaxBufferedEvents = 10000;
 constexpr double kMaxKistlerResidualMps = 5.0;
 
-double directionalDistance(const Eigen::VectorXd& residual,
-                           const std::vector<double>& bound_diagonal)
-{
-  double squared = 0.;
-  for (Eigen::Index i = 0; i < residual.size(); ++i) {
-    squared += residual[i] * residual[i] / bound_diagonal[static_cast<size_t>(i)];
-  }
-  return std::sqrt(squared);
-}
-
 using RearModel = DelayedReplay::RearModel;
 
 bool advanceWithHeld(Estimate& estimate,
@@ -276,11 +266,6 @@ bool DelayedReplay::step(Snapshot& s,
       s.handoff.wheel_median_mps = p->raw_median_mps;
       s.handoff.wheel_max_mps = p->raw_max_mps;
     }
-    if (s.ownership.wheelRadarOnly(e.stamp_ns) &&
-        std::abs(p->speed_m_s) <= .8 && s.estimate.x.v.norm() <= 1.) {
-      reason = "WHEEL_RADAR_ONLY";
-      return true;
-    }
     if (!wheel_.valid(s.estimate.x, s.held.omega, *p)) {
       reason = "WHEEL_INVALID";
       return true;
@@ -336,140 +321,19 @@ bool DelayedReplay::step(Snapshot& s,
       o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, *p);
     }
   }
-  if (!(e.covariance_scale > 0.0) || !std::isfinite(e.covariance_scale)) {
-    reason = "INVALID_VIRTUAL_R_SCALE";
-    return true;
-  }
-  Eigen::MatrixXd gate_R;
-  if (e.robust_mode != SensorEvent::RobustMode::None) {
-    gate_R = o.R;
-    if (!e.gate_covariance_diagonal.empty()) {
-      if (e.gate_covariance_diagonal.size() != static_cast<size_t>(o.residual.size())) {
-        reason = "INVALID_GATE_R_DIMENSION";
-        return true;
-      }
-      for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
-        const double variance = e.gate_covariance_diagonal[static_cast<size_t>(i)];
-        if (!(variance > 0.) || !std::isfinite(variance)) {
-          reason = "INVALID_GATE_R";
-          return true;
-        }
-        gate_R(i, i) = std::max(gate_R(i, i), variance);
-      }
-    }
-  }
-  if (!e.covariance_diagonal.empty()) {
-    if (e.covariance_diagonal.size() != static_cast<size_t>(o.residual.size())) {
-      reason = "INVALID_VIRTUAL_R_DIMENSION";
-      return true;
-    }
-    for (Eigen::Index i = 0; i < o.residual.size(); ++i) {
-      const double variance = e.covariance_diagonal[static_cast<size_t>(i)];
-      if (!(variance > 0.0) || !std::isfinite(variance)) {
-        reason = "INVALID_VIRTUAL_R";
-        return true;
-      }
-      o.R(i, i) = std::max(o.R(i, i), variance);
-    }
-  }
-  if (e.robust_mode != SensorEvent::RobustMode::None) {
-    if (!(e.gate_covariance_scale > 0.) || !std::isfinite(e.gate_covariance_scale)) {
-      reason = "INVALID_VIRTUAL_GATE_R_SCALE";
-      return true;
-    }
-    gate_R *= e.gate_covariance_scale;
-  }
-  o.R *= e.covariance_scale;
-  // Same-view lateral map information is discounted over one second of
-  // 10 Hz scans. Retain a finite contribution even with no measured travel.
-  const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6 &&
-      e.robust_mode == SensorEvent::RobustMode::None;
+  const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6;
   Eigen::MatrixXd map_projection;
   Eigen::VectorXd map_raw;
   Eigen::MatrixXd map_R;
   double map_f=1., map_nis=0., map_gate_limit=0.;
   const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
-      o.source == "LIDAR" && o.R.rows() == 6 && e.robust_mode == SensorEvent::RobustMode::None &&
+      o.source == "LIDAR" && o.R.rows() == 6 &&
       s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
   const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) : 1.;
   const bool ndt_scale = repeated_view;
   const Eigen::MatrixXd unscaled_R = ndt_scale ? o.R : Eigen::MatrixXd{};
   const double unscaled_nis_limit = ndt_scale ? o.nis_limit : 0.;
-  Eigen::VectorXd raw;
-  double robust_distance = 0.;
   double raw_nis = 0.;
-  if (e.robust_mode != SensorEvent::RobustMode::None) {
-    raw = o.residual;
-    if (e.robust_bound_diagonal.size() != static_cast<size_t>(o.residual.size()) ||
-        !std::all_of(e.robust_bound_diagonal.begin(), e.robust_bound_diagonal.end(), [](double x) {
-          return std::isfinite(x) && x > 0.;
-        })) {
-      reason = "INVALID_ROBUST_BOUNDS";
-      return true;
-    }
-    // FAR's 3D specialization rotates *position* innovation into the vehicle
-    // frame before computing the directional Mahalanobis distance. Its SO(3)
-    // orientation residual already lives in a body tangent; Kistler velocity
-    // lives in sensor axes and Wheel is longitudinal scalar.
-    if (o.source == "LIDAR") {
-      Eigen::Vector3d body_position = s.estimate.x.R.transpose() * o.residual.head<3>();
-      std::vector<double> pos_bounds(e.robust_bound_diagonal.begin(),
-                                     e.robust_bound_diagonal.begin() + 3);
-      const double d_pos = directionalDistance(body_position, pos_bounds);
-      const double d_rot = directionalDistance(
-          o.residual.tail<3>(),
-          std::vector<double>(e.robust_bound_diagonal.begin() + 3, e.robust_bound_diagonal.end()));
-      robust_distance = std::max(d_pos, d_rot);
-      if (d_pos > 1.) {
-        o.residual.head<3>() = s.estimate.x.R * (body_position / d_pos);
-      }
-      if (d_rot > 1.) {
-        o.residual.tail<3>() /= d_rot;
-      }
-    } else {
-      robust_distance = directionalDistance(o.residual, e.robust_bound_diagonal);
-      if (robust_distance > 1.) {
-        o.residual /= robust_distance;
-      }
-    }
-  }
-  if (e.robust_mode == SensorEvent::RobustMode::RawGateConservative) {
-    // Gate with the unmodified innovation before robustification so an outlier
-    // cannot become apparently valid by clipping. A copied estimate is used
-    // only for this candidate path and cannot mutate the committed state.
-    Estimate probe = s.estimate;
-    LinearizedObservation raw_observation = o;
-    raw_observation.residual = raw;
-    raw_observation.R = gate_R;
-    auto raw_result = josephUpdate(probe, raw_observation);
-    raw_nis = raw_result.nis;
-    if (!raw_result.accepted) {
-      raw_result.raw_innovation = raw;
-      raw_result.raw_nis = raw_nis;
-      raw_result.robust_distance = robust_distance;
-      raw_result.gate_measurement_covariance = gate_R;
-      raw_result.measurement_covariance = o.R;
-      if (update) {
-        *update = raw_result;
-      }
-      reason = o.source + ":" + raw_result.reason;
-      return true;
-    }
-    // Reduced residual with unchanged R would contract P as if the full
-    // physical innovation had been trusted. Inflate R when clipping occurs.
-    if (robust_distance > 1.) {
-      o.R *= robust_distance * robust_distance;
-    }
-    o.nis_limit = 0.; // the original innovation already passed its NIS gate
-  } else if (e.robust_mode == SensorEvent::RobustMode::FarReference) {
-    // Reference-style clipping still uses the existing ESKF update gate, but
-    // retain raw NIS for a direct comparison with the controlled candidate.
-    Estimate probe = s.estimate;
-    LinearizedObservation raw_observation = o;
-    raw_observation.residual = raw;
-    raw_observation.R = gate_R;
-    raw_nis = josephUpdate(probe, raw_observation).nis;
-  }
   if (ndt_scale) {
     // Check the unchanged physical innovation against the original NIS gate.
     // The probe is disposable; a rejected observation cannot alter the state.
@@ -532,15 +396,12 @@ bool DelayedReplay::step(Snapshot& s,
     }
     o.nis_limit=0.;
   }
-  const Estimate update_before = s.estimate;
+  if (update_trace) update_trace->before = s.estimate;
   auto r = josephUpdate(s.estimate, o);
   if (r.accepted) {
     r.fused_velocity_axes = velocity_axes;
     if (velocity_axes & 1) s.velocity_x_owner_ns = e.stamp_ns;
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
-    if (k) {
-      s.ownership.wheel_radar_only_until_ns = 0;
-    }
     if (k && (velocity_axes & 1)) {
       s.radar_last_kistler_x_ns = e.stamp_ns;
     }
@@ -558,15 +419,8 @@ bool DelayedReplay::step(Snapshot& s,
   }
   if (update_trace) {
     update_trace->available = true;
-    update_trace->before = update_before;
     update_trace->after = s.estimate;
     update_trace->observation = o;
-  }
-  if (e.robust_mode != SensorEvent::RobustMode::None) {
-    r.raw_innovation = raw;
-    r.raw_nis = raw_nis;
-    r.robust_distance = robust_distance;
-    r.gate_measurement_covariance = gate_R;
   }
   if (rear_model_ != RearModel::Inertial && r.accepted) {
     if (auto z = std::get_if<LidarPoseMeasurement>(&e.data)) {
@@ -606,16 +460,14 @@ bool DelayedReplay::step(Snapshot& s,
   if (o.source == "LIDAR") {
     const auto& z = std::get<LidarPoseMeasurement>(e.data);
     r.observation_dimension = 6;
-    r.base_measurement_covariance = lidar_.linearize(update_before.x, z).R;
+    r.base_measurement_covariance = ndt_scale ? unscaled_R : o.R;
     r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
     if (z.input_covariance) {
       r.input_measurement_covariance = *z.input_covariance;
     }
-    if (e.robust_mode == SensorEvent::RobustMode::None) {
-      r.raw_innovation = o.residual;
-      r.raw_nis = ndt_scale ? raw_nis : r.nis;
-      r.gate_measurement_covariance = ndt_scale ? unscaled_R : o.R;
-    }
+    r.raw_innovation = o.residual;
+    r.raw_nis = ndt_scale ? raw_nis : r.nis;
+    r.gate_measurement_covariance = ndt_scale ? unscaled_R : o.R;
     r.stationary_ndt_horizontal_variance_scale = lateral_scale;
     r.stationary_ndt_scale_mode = repeated_view ? "rolling_lateral" : "none";
     if (ndt_scale) {

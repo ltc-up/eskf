@@ -41,15 +41,10 @@ struct RadarOwnership
 {
   VyOwner vy_owner = VyOwner::None;
   int64_t vy_valid_until_ns = 0;
-  int64_t wheel_radar_only_until_ns = 0;
 
   bool radarOwnsVy(int64_t t) const
   {
     return vy_owner == VyOwner::Radar && vy_valid_until_ns > 0 && t <= vy_valid_until_ns;
-  }
-  bool wheelRadarOnly(int64_t t) const
-  {
-    return wheel_radar_only_until_ns > 0 && t <= wheel_radar_only_until_ns;
   }
 };
 

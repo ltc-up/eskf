@@ -153,7 +153,6 @@ public:
     Eigen::Vector3d p_before = Eigen::Vector3d::Zero();
     Eigen::Vector3d v_before = Eigen::Vector3d::Zero();
     Eigen::Quaterniond q_before = Eigen::Quaterniond::Identity();
-    std::optional<ObservationUpdateTrace> header_update{};
   };
 
   struct Submission
@@ -462,8 +461,7 @@ private:
                 const SensorEvent& event,
                 const std::string& source,
                 const ReplayResult& result,
-                const FrontierSnapshot* frontier_before = nullptr,
-                const ObservationUpdateTrace* header_update = nullptr);
+                const FrontierSnapshot* frontier_before = nullptr);
   FrontierSnapshot captureTraceBefore() const;
   bool event_trace_enabled_ = false;
 };
