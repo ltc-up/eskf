@@ -41,11 +41,8 @@ struct UpdateResult
   double forward_information = 1., lateral_information = 1.;
   double stationary_ndt_horizontal_variance_scale = 1.0;
   std::string stationary_ndt_scale_mode = "none";
-  std::string stationary_state_at_observation;
   /// NIS under configured base R before any bounded robust inflation.
   double raw_model_nis = 0.;
-  /// Bounded covariance multiplier applied to the map-XY covariance block.
-  double inflation_multiplier = 1.;
   bool robust_applied = false;
   double robust_distance = 0.;
   Eigen::MatrixXd projected_state_covariance;
@@ -57,23 +54,13 @@ struct UpdateResult
   Eigen::MatrixXd innovation_covariance;
   Eigen::MatrixXd kalman_gain;
   Eigen::Vector3d position_correction = Eigen::Vector3d::Zero();
-  // I8-P2 lidar diagnostics at original Header state, never frontier deltas.
-  std::string quality, quality_reason, fusion_state;
-  bool recovery_requested = false;
-  double full_reference_nis = std::numeric_limits<double>::quiet_NaN();
-  bool full_physical_gate_pass = false;
+  /// Effective observation dimension after native directional map projection.
   int observation_dimension = 0;
   /// Actual fused Wheel/Kistler velocity rows (X=1, Y=2), zero for rejected/non-velocity events.
   uint8_t fused_velocity_axes = 0;
   Eigen::MatrixXd base_measurement_covariance, input_measurement_covariance;
   Eigen::MatrixXd reliable_projection;
   Eigen::Vector3d body_position_correction = Eigen::Vector3d::Zero();
-  /// Multi-frame innovation monitor diagnostics (NaN/0 when disabled).
-  double monitor_statistic = std::numeric_limits<double>::quiet_NaN();
-  bool monitor_faulted = false;
-  /// SIM-8: full 6D NIS under the configured base R, before monitor scaling,
-  /// isolation or bounded inflation. NaN when not evaluated.
-  double base_nis = std::numeric_limits<double>::quiet_NaN();
 };
 
 /**

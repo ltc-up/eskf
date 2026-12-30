@@ -204,9 +204,6 @@ bool DelayedReplay::step(Snapshot& s,
       if (update) {
         UpdateResult raw;
         raw.reason = "PHYSICAL_GATE";
-        raw.quality = "UNASSESSED_LEGACY";
-        raw.quality_reason = "LEGACY_FIXED";
-        raw.fusion_state = "LEGACY";
         raw.raw_innovation = raw.innovation = o.residual;
         raw.measurement_covariance = o.R;
         raw.base_measurement_covariance = o.R;
@@ -608,9 +605,6 @@ bool DelayedReplay::step(Snapshot& s,
   }
   if (o.source == "LIDAR") {
     const auto& z = std::get<LidarPoseMeasurement>(e.data);
-    r.quality = "UNASSESSED_LEGACY";
-    r.quality_reason = "LEGACY_FIXED";
-    r.fusion_state = "LEGACY";
     r.observation_dimension = 6;
     r.base_measurement_covariance = lidar_.linearize(update_before.x, z).R;
     r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();

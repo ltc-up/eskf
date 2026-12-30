@@ -268,9 +268,6 @@ TEST(LidarPose, NativeSixAxisReplayDeterministicOutOfOrderAndNis)
   EXPECT_TRUE(u.reliable_projection.isApprox(
       Eigen::Matrix<double, 6, 6>::Identity(), 0.));
   EXPECT_NEAR(u.nis_limit, 22.457744, 1e-12);
-  EXPECT_EQ(u.quality, "UNASSESSED_LEGACY");
-  EXPECT_EQ(u.quality_reason, "LEGACY_FIXED");
-  EXPECT_EQ(u.fusion_state, "LEGACY");
   EXPECT_EQ(u.raw_innovation.size(), 6);
 
   auto nis_replay = make();
