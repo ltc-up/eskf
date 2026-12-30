@@ -46,7 +46,6 @@ add_library(eskf_core STATIC
   src/estimation/radar_handoff.cpp
   src/measurements/lidar_pose.cpp
   src/measurements/radar_velocity.cpp
-  src/manager/lidar_observation_manager.cpp
   src/manager/imu_input_manager.cpp
   src/manager/velocity_input_manager.cpp
   src/manager/initialization_manager.cpp
@@ -85,8 +84,8 @@ foreach(target eskf_core eskf_ros eskf_node)
 endforeach()
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_lidar_manager test/test_lidar_manager.cpp)
-  target_link_libraries(test_lidar_manager eskf_core Eigen3::Eigen)
+  ament_add_gtest(test_lidar test/test_lidar.cpp)
+  target_link_libraries(test_lidar eskf_core Eigen3::Eigen)
   ament_add_gtest(test_fa75 test/test_fa75.cpp)
   target_link_libraries(test_fa75 eskf_core Eigen3::Eigen)
   ament_add_gtest(test_fa74 test/test_fa74.cpp)

@@ -43,7 +43,7 @@
 | 策略 | InitializationManager、SensorModeManager | 前者持有初值和 IMU 对齐依据，后者管理模式与 GNSS AUTO 区域 |
 | 输入 | ImuInputManager、VelocityInputManager | 双 IMU FIR 与切换、速度观测选择和等待。传感器接收、选中与最终融合是三个不同事件 |
 | 健康 | StateMachine、Diagnostics | 前者按最终接受记录、激活和时钟计算状态，后者发布快照。只发布健康快照及可选轻量标量，不在定位进程内写研究文件 |
-| 历史 | DelayedReplay、LidarObservationManager | 保留按时间排序的事件和检查点，随重放重新判断观测 |
+| 历史 | DelayedReplay、DirectionalMapGate | 保留按时间排序的事件和检查点，随重放重新判断观测 |
 | 数学 | ImuPropagation、Covariance、EskfFilter、各观测模型 | 在候选状态中传播、线性化、门控及校正。核心不调用 Node、文件系统或 CSV |
 
 锁顺序为节点状态锁再到队列锁。弹出后释放队列锁再执行。1 ms 墙钟定时器每批最多 16 项，每项后检查 3 ms 预算，无法中断单次矩阵重放。2048 项 FIFO 为初值和扫描保留两个位置，不保证过载时的传感器公平性。队列满时看丢弃计数和 `INITIALIZATION_QUEUE_FULL`，排除积压后重新搜索。重定位服务不入 FIFO。
