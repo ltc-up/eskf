@@ -80,6 +80,40 @@ void OutputAdapter::publishD(const Estimate& state, const ImuSample& held)
 }
 
 
+geometry_msgs::msg::PoseWithCovariance OutputAdapter::basePose(const Estimate& e,
+                                                               bool covariance_available) const
+{
+  geometry_msgs::msg::PoseWithCovariance m;
+  // Shift the IMU-origin nominal position to base_link.
+  const Eigen::Vector3d pb = e.x.p - e.x.R * lever_;
+  const Eigen::Quaterniond q(e.x.R);
+  m.pose.position.x = pb.x();
+  m.pose.position.y = pb.y();
+  m.pose.position.z = pb.z();
+  m.pose.orientation.x = q.x();
+  m.pose.orientation.y = q.y();
+  m.pose.orientation.z = q.z();
+  m.pose.orientation.w = q.w();
+  if (covariance_available) {
+    Eigen::Matrix<double, 6, 15> J = Eigen::Matrix<double, 6, 15>::Zero();
+    // Map position and attitude error into base_link pose covariance, including
+    // the rotational contribution caused by the IMU-to-base lever arm.
+    J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
+    J.block<3, 3>(0, 6) = e.x.R * skew(lever_);
+    J.block<3, 3>(3, 6) = e.x.R;
+    const Eigen::Matrix<double, 6, 6> pose_cov = J * e.P * J.transpose();
+    for (int i = 0; i < 6; ++i) {
+      for (int j = 0; j < 6; ++j) {
+        m.covariance[i * 6 + j] = pose_cov(i, j);
+      }
+    }
+
+  } else {
+    m.covariance.fill(std::numeric_limits<double>::quiet_NaN());
+  }
+  return m;
+}
+
 void OutputAdapter::publishOdometry(
     const Estimate& e,
     const ImuSample& imu,
@@ -90,18 +124,9 @@ void OutputAdapter::publishOdometry(
   m.header.frame_id = frame;
   m.child_frame_id = "base_link";
 
-  // Shift the nominal position and velocity from the IMU origin to base_link.
-  const Eigen::Vector3d pb = e.x.p - e.x.R * lever_;
+  m.pose = basePose(e, covariance_available);
   const Eigen::Vector3d w = imu.omega - e.x.bg;
   const Eigen::Vector3d vb = e.x.R.transpose() * e.x.v - w.cross(lever_);
-  const Eigen::Quaterniond q(e.x.R);
-  m.pose.pose.position.x = pb.x();
-  m.pose.pose.position.y = pb.y();
-  m.pose.pose.position.z = pb.z();
-  m.pose.pose.orientation.x = q.x();
-  m.pose.pose.orientation.y = q.y();
-  m.pose.pose.orientation.z = q.z();
-  m.pose.pose.orientation.w = q.w();
   geometry_msgs::msg::PoseStamped prediction;
   prediction.header = m.header;
   prediction.pose = m.pose.pose;
@@ -114,19 +139,6 @@ void OutputAdapter::publishOdometry(
   m.twist.twist.angular.y = w.y();
   m.twist.twist.angular.z = w.z();
   if (covariance_available) {
-    Eigen::Matrix<double, 6, 15> J = Eigen::Matrix<double, 6, 15>::Zero();
-    // Map position and attitude error into base_link pose covariance, including
-    // the rotational contribution caused by the IMU-to-base lever arm.
-    J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-    J.block<3, 3>(0, 6) = e.x.R * skew(lever_);
-    J.block<3, 3>(3, 6) = e.x.R;
-    const Eigen::Matrix<double, 6, 6> pose_cov = J * e.P * J.transpose();
-    for (int i = 0; i < 6; ++i) {
-      for (int j = 0; j < 6; ++j) {
-        m.pose.covariance[i * 6 + j] = pose_cov(i, j);
-      }
-    }
-
     // V maps the 15D state error to base-frame twist. N adds the fixed angular
     // measurement noise contribution at the displaced base reference point.
     Eigen::Matrix<double, 6, 15> V = Eigen::Matrix<double, 6, 15>::Zero();
@@ -145,7 +157,6 @@ void OutputAdapter::publishOdometry(
       }
     }
   } else {
-    m.pose.covariance.fill(std::numeric_limits<double>::quiet_NaN());
     m.twist.covariance.fill(std::numeric_limits<double>::quiet_NaN());
   }
   if (target) {

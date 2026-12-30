@@ -30,6 +30,10 @@ public:
    *  @param imu_in_base IMU origin in base_link coordinates, metres. */
   OutputAdapter(rclcpp::Node& node, const Eigen::Vector3d& imu_in_base);
 
+  /** Base pose and covariance used by formal publication and history queries. */
+  geometry_msgs::msg::PoseWithCovariance basePose(const Estimate& estimate,
+                                                  bool covariance_available = true) const;
+
   /** @brief Publish map/base_link Odometry at the estimate Header time. */
   void publishEstimate(const Estimate& e, const ImuSample& imu);
   /** @brief Gate formal localization and compatibility output independently of filtering. */

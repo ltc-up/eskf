@@ -2,12 +2,14 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <functional>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
 
 #include "eskf_localizer/ros/eskf_node.hpp"
 
 namespace eskf_localizer {
+using std::placeholders::_1;
 
 /** @brief Declare configurable topics, modes, timing and transform fallbacks. */
 void EskfNode::declareParameters()
@@ -278,6 +280,99 @@ void EskfNode::registerParameterCallback()
     std::string reason;
     estimator_->setModes(m, reason);
   });
+}
+
+// All ordinary observations enter the same epoch-tagged queue. Keep the
+// subscription declarations focused on topic, QoS and handler.
+template<class Msg, class Handler>
+typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(
+    const std::string& topic, const rclcpp::QoS& qos, Handler handler,
+    const char* source, bool critical)
+{
+  return create_subscription<Msg>(topic, qos,
+      [this, handler, source, critical](typename Msg::SharedPtr msg) {
+        const auto epoch = input_epoch_.load(std::memory_order_acquire);
+        enqueueInput(epoch, [this, handler, msg] { std::invoke(handler, this, msg); },
+                     false, source, critical);
+      });
+}
+
+void EskfNode::createSubscriptions()
+{
+  for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS",
+                             "KISTLER", "KISTLER_STATUS", "WHEEL",
+                             "LEGACY_WHEEL_TWIST", "LEGACY_WHEEL_RAW"}) {
+    estimator_->expectSource(source);
+  }
+  const auto topic = [this](const char* key) { return get_parameter(key).as_string(); };
+  const auto sensor = rclcpp::SensorDataQoS();
+  const auto reliable = rclcpp::QoS(10);
+  const auto latched = rclcpp::QoS(1).reliable().transient_local();
+
+  // Dedicated ordered IMU reception; depth covers scheduler bursts at 200 Hz.
+  imu_receive_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  rclcpp::SubscriptionOptions imu_options;
+  imu_options.callback_group = imu_receive_group_;
+  bosch_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+      topic("topics.bosch_imu"), rclcpp::SensorDataQoS().keep_last(200),
+      std::bind(&EskfNode::receiveBosch, this, _1), imu_options);
+  vn_imu_sub_ = create_subscription<vectornav_msgs::msg::ImuGroup>(
+      topic("topics.vectornav_imu"), rclcpp::SensorDataQoS().keep_last(100),
+      std::bind(&EskfNode::receiveVectorNav, this, _1), imu_options);
+
+  // Ordinary queued inputs share the default mutually-exclusive ROS group.
+  lidar_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      topic("topics.lidar_pose"), reliable, &EskfNode::onLidar, "LIDAR");
+  const auto own_pose = get_node_topics_interface()->resolve_topic_name(topic("topics.pose_with_covariance"));
+  if (own_pose == lidar_sub_->get_topic_name())
+    throw std::invalid_argument("Map input cannot consume this node's posterior");
+  gnss_sub_ = subscribeQueued<vectornav_msgs::msg::GpsGroup>(
+      topic("topics.gnss"), reliable, &EskfNode::onGnss, "GNSS");
+  kistler_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Kistler>(
+      topic("topics.kistler"), sensor, &EskfNode::onKistler, "KISTLER");
+  kistler_status_sub_ = subscribeQueued<eav25_bsu_msgs::msg::KistlerStatus>(
+      topic("topics.kistler_status"), sensor, &EskfNode::onKistlerStatus, "KISTLER_STATUS");
+  if (radar_enabled_) {
+    estimator_->expectSource("RADAR");
+    radar_tf_sub_ = subscribeQueued<tf2_msgs::msg::TFMessage>(
+        "/tf_static", rclcpp::QoS(100).transient_local().reliable(), &EskfNode::onRadarTransforms, nullptr);
+    for (size_t i = 0; i < RadarAdapter::frames.size(); ++i) {
+      radar_subs_[i] = create_subscription<sensor_msgs::msg::PointCloud2>(
+          std::string("/sensor/") + RadarAdapter::frames[i] + "/points",
+          rclcpp::SensorDataQoS().keep_last(10),
+          [this, i](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) { receiveRadar(i, msg); });
+    }
+  }
+  wheel_sub_ = subscribeQueued<eav26_bsu_msgs::msg::WheelSpeed>(
+      topic("topics.wheel"), reliable, &EskfNode::onWheel, "WHEEL");
+  legacy_wheel_sub_ = subscribeQueued<geometry_msgs::msg::TwistWithCovarianceStamped>(
+      topic("topics.legacy_wheel_twist"), reliable, &EskfNode::onLegacyWheelTwist, "LEGACY_WHEEL_TWIST");
+  legacy_wheel_source_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Wheels_Speed_01>(
+      topic("topics.legacy_wheel_source"), sensor, &EskfNode::onLegacyWheelSource, "LEGACY_WHEEL_RAW");
+  steering_sub_ = subscribeQueued<eav26_bsu_msgs::msg::PsaStatus>(
+      topic("topics.steering"), reliable, &EskfNode::onSteering, "STEERING");
+  planner_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(
+      topic("topics.planner_s"), reliable, std::bind(&EskfNode::receivePlanner, this, _1));
+
+  // Global-init inputs are latched and must not be evicted by ordinary inputs.
+  init_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      topic("topics.initial_pose"), latched, &EskfNode::onInitialPose, nullptr, true);
+  global_init_final_pose_sub_ = subscribeQueued<geometry_msgs::msg::PoseStamped>(
+      "/global_init/debug/final_pose", latched, &EskfNode::onGlobalInitFinalPose, nullptr, true);
+
+}
+
+void EskfNode::createServices()
+{
+  trigger_ = create_service<std_srvs::srv::SetBool>(
+      "trigger_node", std::bind(&EskfNode::onTrigger, this, _1, std::placeholders::_2));
+  mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
+      "set_sensor_modes", std::bind(&EskfNode::onSensorModes, this, _1, std::placeholders::_2));
+  history_service_ = create_service<eskf_localizer::srv::GetHistoricalPose>(
+      "get_historical_pose", std::bind(&EskfNode::onHistoricalPose, this, _1, std::placeholders::_2));
+  relocalize_service_ = create_service<eskf_localizer::srv::Relocalize>(
+      "relocalize", std::bind(&EskfNode::onRelocalize, this, _1, std::placeholders::_2),
+      rclcpp::ServicesQoS(), compute_group_);
 }
 
 } // namespace eskf_localizer

@@ -91,6 +91,12 @@ private:
   void onRadarTransforms(tf2_msgs::msg::TFMessage::SharedPtr msg);
   void receiveRadar(size_t index, sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
 
+  void onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
+                 std::shared_ptr<std_srvs::srv::SetBool::Response> res);
+  void onSensorModes(const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
+                 std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res);
+  void onHistoricalPose(const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
+                 std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res);
   void createServices();
   void createPublishers();
 

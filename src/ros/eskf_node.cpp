@@ -46,86 +46,6 @@ EskfNode::EskfNode(const rclcpp::NodeOptions& options)
                                      compute_group_);
 }
 
-// All ordinary observations enter the same epoch-tagged queue. Keep the
-// subscription declarations focused on topic, QoS and handler.
-template<class Msg, class Handler>
-typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(
-    const std::string& topic, const rclcpp::QoS& qos, Handler handler,
-    const char* source, bool critical)
-{
-  return create_subscription<Msg>(topic, qos,
-      [this, handler, source, critical](typename Msg::SharedPtr msg) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, handler, msg] { std::invoke(handler, this, msg); },
-                     false, source, critical);
-      });
-}
-
-void EskfNode::createSubscriptions()
-{
-  for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS",
-                             "KISTLER", "KISTLER_STATUS", "WHEEL",
-                             "LEGACY_WHEEL_TWIST", "LEGACY_WHEEL_RAW"}) {
-    estimator_->expectSource(source);
-  }
-  const auto topic = [this](const char* key) { return get_parameter(key).as_string(); };
-  const auto sensor = rclcpp::SensorDataQoS();
-  const auto reliable = rclcpp::QoS(10);
-  const auto latched = rclcpp::QoS(1).reliable().transient_local();
-
-  // Dedicated ordered IMU reception; depth covers scheduler bursts at 200 Hz.
-  imu_receive_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  rclcpp::SubscriptionOptions imu_options;
-  imu_options.callback_group = imu_receive_group_;
-  bosch_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-      topic("topics.bosch_imu"), rclcpp::SensorDataQoS().keep_last(200),
-      std::bind(&EskfNode::receiveBosch, this, _1), imu_options);
-  vn_imu_sub_ = create_subscription<vectornav_msgs::msg::ImuGroup>(
-      topic("topics.vectornav_imu"), rclcpp::SensorDataQoS().keep_last(100),
-      std::bind(&EskfNode::receiveVectorNav, this, _1), imu_options);
-
-  // Ordinary queued inputs share the default mutually-exclusive ROS group.
-  lidar_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      topic("topics.lidar_pose"), reliable, &EskfNode::onLidar, "LIDAR");
-  const auto own_pose = get_node_topics_interface()->resolve_topic_name(topic("topics.pose_with_covariance"));
-  if (own_pose == lidar_sub_->get_topic_name())
-    throw std::invalid_argument("Map input cannot consume this node's posterior");
-  gnss_sub_ = subscribeQueued<vectornav_msgs::msg::GpsGroup>(
-      topic("topics.gnss"), reliable, &EskfNode::onGnss, "GNSS");
-  kistler_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Kistler>(
-      topic("topics.kistler"), sensor, &EskfNode::onKistler, "KISTLER");
-  kistler_status_sub_ = subscribeQueued<eav25_bsu_msgs::msg::KistlerStatus>(
-      topic("topics.kistler_status"), sensor, &EskfNode::onKistlerStatus, "KISTLER_STATUS");
-  if (radar_enabled_) {
-    estimator_->expectSource("RADAR");
-    radar_tf_sub_ = subscribeQueued<tf2_msgs::msg::TFMessage>(
-        "/tf_static", rclcpp::QoS(100).transient_local().reliable(), &EskfNode::onRadarTransforms, nullptr);
-    for (size_t i = 0; i < RadarAdapter::frames.size(); ++i) {
-      radar_subs_[i] = create_subscription<sensor_msgs::msg::PointCloud2>(
-          std::string("/sensor/") + RadarAdapter::frames[i] + "/points",
-          rclcpp::SensorDataQoS().keep_last(10),
-          [this, i](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) { receiveRadar(i, msg); });
-    }
-  }
-  wheel_sub_ = subscribeQueued<eav26_bsu_msgs::msg::WheelSpeed>(
-      topic("topics.wheel"), reliable, &EskfNode::onWheel, "WHEEL");
-  legacy_wheel_sub_ = subscribeQueued<geometry_msgs::msg::TwistWithCovarianceStamped>(
-      topic("topics.legacy_wheel_twist"), reliable, &EskfNode::onLegacyWheelTwist, "LEGACY_WHEEL_TWIST");
-  legacy_wheel_source_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Wheels_Speed_01>(
-      topic("topics.legacy_wheel_source"), sensor, &EskfNode::onLegacyWheelSource, "LEGACY_WHEEL_RAW");
-  steering_sub_ = subscribeQueued<eav26_bsu_msgs::msg::PsaStatus>(
-      topic("topics.steering"), reliable, &EskfNode::onSteering, "STEERING");
-  planner_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(
-      topic("topics.planner_s"), reliable, std::bind(&EskfNode::receivePlanner, this, _1));
-
-  // Global-init inputs are latched and must not be evicted by ordinary inputs.
-  init_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      topic("topics.initial_pose"), latched, &EskfNode::onInitialPose, nullptr, true);
-  global_init_final_pose_sub_ = subscribeQueued<geometry_msgs::msg::PoseStamped>(
-      "/global_init/debug/final_pose", latched, &EskfNode::onGlobalInitFinalPose, nullptr, true);
-
-}
-
 // Reception-time IMU checks are shared; only the message adapter differs.
 template<class Msg, class Convert>
 void EskfNode::receiveImu(const Msg& msg, bool bosch, Convert convert)
@@ -196,129 +116,99 @@ void EskfNode::receiveRadar(size_t i, sensor_msgs::msg::PointCloud2::ConstShared
   enqueueInput(epoch, [this, i, msg] { onRadar(i, msg); }, false, "RADAR");
 }
 
-/** @brief Create activation, sensor-mode and historical-state services. */
-void EskfNode::createServices()
+void EskfNode::onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
+                       std::shared_ptr<std_srvs::srv::SetBool::Response> res)
 {
-  // Services share the node mutex for state snapshots, while mode validation
-  // is owned by SensorModeManager.
-  trigger_ = create_service<std_srvs::srv::SetBool>(
-      "trigger_node",
-      [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
-             std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
-        std::lock_guard<std::mutex> l(mutex_);
-        if (!req->data) {
-          if (active_ || activation_requested_) {
-            RCLCPP_INFO(get_logger(), "ESKF publication disabled; filtering continues");
-          }
-          activation_requested_ = false;
-          activation_wait_reason_.clear();
-          active_ = false;
-          if (d_status_) reportD(now().nanoseconds(), RearTracker::Inactive);
-          output_->setPublishingEnabled(false);
-          res->success = true;
-          res->message = "publication disabled; filtering continues";
-          return;
-        }
-        if (restart_reason_) {
-          res->success = false;
-          res->message = restart_reason_;
-          return;
-        }
-        // SetBool is an idempotent command. A repeated activation must not
-        // disable an already publishing estimator when a later health sample
-        // has become stale.
-        if (active_) {
-          activation_requested_ = true;
-          output_->setPublishingEnabled(true);
-          res->success = true;
-          res->message = "publication already enabled";
-          return;
-        }
-        // The request persists: a not-yet-healthy filter activates itself later
-        // without the operator repeating the trigger.
-        activation_requested_ = true;
-        if (tryActivate()) {
-          res->success = true;
-          res->message = "publication enabled";
-          return;
-        }
-        const bool initialized = estimator_->initialized();
-        res->success = initialized;
-        res->message = (initialized ? "activation requested; waiting: "
-                                    : "activation requested; filter not initialized; waiting: ") +
-                       activation_wait_reason_;
-      });
-  mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
-      "set_sensor_modes",
-      [this](const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
-             std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res) {
-        const auto old_modes = [this] {
-          std::lock_guard<std::mutex> lock(mutex_);
-          return estimator_->modes();
-        }();
-        auto m = old_modes;
-        m.use_lidar_pose = req->use_lidar_pose;
-        m.use_gnss = req->use_gnss;
-        // Use the same transaction as parameter clients. Never acquire the
-        // ROS parameter lock while holding the estimator lock.
-        const auto result =
-            set_parameters_atomically({rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
-                                       rclcpp::Parameter("use_gnss", m.use_gnss)});
-        res->success = result.successful;
-        res->message = result.successful ? "ACCEPT" : result.reason;
-        {
-          std::lock_guard<std::mutex> l(mutex_);
-          res->current_state = trackingStateName(trackingState(now().nanoseconds()));
-        }
-        if (res->success) {
-          if (old_modes.use_lidar_pose != m.use_lidar_pose || old_modes.use_gnss != m.use_gnss) {
-            RCLCPP_INFO(get_logger(),
-                        "ESKF fusion mode LiDAR=%s GNSS=%d",
-                        m.use_lidar_pose ? "ON" : "OFF",
-                        m.use_gnss);
-          }
-        }
-      });
-  history_service_ = create_service<eskf_localizer::srv::GetHistoricalPose>(
-      "get_historical_pose",
-      [this](const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
-             std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res) {
-        std::lock_guard<std::mutex> l(mutex_);
-        Estimate e;
-        const int64_t stamp = stampNs(req->stamp);
-        if (!estimator_->initialized() || !estimator_->at(stamp, e)) {
-          res->reason = "OUTSIDE_HISTORY_OR_IMU_GAP";
-          return;
-        }
-        const Eigen::Vector3d p = e.x.p - e.x.R * imu_in_base_;
-        const Eigen::Quaterniond q(e.x.R);
-        res->pose.header.stamp = req->stamp;
-        res->pose.header.frame_id = "map";
-        res->pose.pose.pose.position.x = p.x();
-        res->pose.pose.pose.position.y = p.y();
-        res->pose.pose.pose.position.z = p.z();
-        res->pose.pose.pose.orientation.x = q.x();
-        res->pose.pose.pose.orientation.y = q.y();
-        res->pose.pose.pose.orientation.z = q.z();
-        res->pose.pose.pose.orientation.w = q.w();
-        Eigen::Matrix<double, 6, 15> J = Eigen::Matrix<double, 6, 15>::Zero();
-        J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-        J.block<3, 3>(0, 6) = e.x.R * skew(imu_in_base_);
-        J.block<3, 3>(3, 6) = e.x.R;
-        const auto P = (J * e.P * J.transpose()).eval();
-        for (int i = 0; i < 6; ++i) {
-          for (int j = 0; j < 6; ++j) {
-            res->pose.pose.covariance[i * 6 + j] = P(i, j);
-          }
-        }
-        res->success = true;
-        res->reason = "ACCEPT";
-      });
-  relocalize_service_ = create_service<eskf_localizer::srv::Relocalize>(
-      "relocalize",
-      std::bind(&EskfNode::onRelocalize, this, _1, std::placeholders::_2),
-      rclcpp::ServicesQoS(),
-      compute_group_);
+  std::lock_guard<std::mutex> l(mutex_);
+  if (!req->data) {
+    if (active_ || activation_requested_) {
+      RCLCPP_INFO(get_logger(), "ESKF publication disabled; filtering continues");
+    }
+    activation_requested_ = false;
+    activation_wait_reason_.clear();
+    active_ = false;
+    if (d_status_) reportD(now().nanoseconds(), RearTracker::Inactive);
+    output_->setPublishingEnabled(false);
+    res->success = true;
+    res->message = "publication disabled; filtering continues";
+    return;
+  }
+  if (restart_reason_) {
+    res->success = false;
+    res->message = restart_reason_;
+    return;
+  }
+  // SetBool is an idempotent command. A repeated activation must not
+  // disable an already publishing estimator when a later health sample
+  // has become stale.
+  if (active_) {
+    activation_requested_ = true;
+    output_->setPublishingEnabled(true);
+    res->success = true;
+    res->message = "publication already enabled";
+    return;
+  }
+  // The request persists: a not-yet-healthy filter activates itself later
+  // without the operator repeating the trigger.
+  activation_requested_ = true;
+  if (tryActivate()) {
+    res->success = true;
+    res->message = "publication enabled";
+    return;
+  }
+  const bool initialized = estimator_->initialized();
+  res->success = initialized;
+  res->message = (initialized ? "activation requested; waiting: "
+                              : "activation requested; filter not initialized; waiting: ") +
+                 activation_wait_reason_;
+}
+
+void EskfNode::onSensorModes(const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
+                       std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res)
+{
+  const auto old_modes = [this] {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return estimator_->modes();
+  }();
+  auto m = old_modes;
+  m.use_lidar_pose = req->use_lidar_pose;
+  m.use_gnss = req->use_gnss;
+  // Use the same transaction as parameter clients. Never acquire the
+  // ROS parameter lock while holding the estimator lock.
+  const auto result =
+      set_parameters_atomically({rclcpp::Parameter("use_lidar_pose", m.use_lidar_pose),
+                                 rclcpp::Parameter("use_gnss", m.use_gnss)});
+  res->success = result.successful;
+  res->message = result.successful ? "ACCEPT" : result.reason;
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    res->current_state = trackingStateName(trackingState(now().nanoseconds()));
+  }
+  if (res->success) {
+    if (old_modes.use_lidar_pose != m.use_lidar_pose || old_modes.use_gnss != m.use_gnss) {
+      RCLCPP_INFO(get_logger(),
+                  "ESKF fusion mode LiDAR=%s GNSS=%d",
+                  m.use_lidar_pose ? "ON" : "OFF",
+                  m.use_gnss);
+    }
+  }
+}
+
+void EskfNode::onHistoricalPose(const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
+                       std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res)
+{
+  std::lock_guard<std::mutex> l(mutex_);
+  Estimate e;
+  const int64_t stamp = stampNs(req->stamp);
+  if (!estimator_->initialized() || !estimator_->at(stamp, e)) {
+    res->reason = "OUTSIDE_HISTORY_OR_IMU_GAP";
+    return;
+  }
+  res->pose.header.stamp = req->stamp;
+  res->pose.header.frame_id = "map";
+  res->pose.pose = output_->basePose(e);
+  res->success = true;
+  res->reason = "ACCEPT";
 }
 
 /**

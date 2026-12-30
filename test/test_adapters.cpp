@@ -760,6 +760,7 @@ TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
   EXPECT_EQ(twist->header.frame_id, odom->child_frame_id);
   EXPECT_EQ(pose->pose, odom->pose.pose);
   EXPECT_EQ(cov->pose, odom->pose);
+  EXPECT_EQ(output.basePose(estimate), odom->pose);
   EXPECT_EQ(twist->twist, odom->twist.twist);
   EXPECT_EQ(twist_cov->twist, odom->twist);
   EXPECT_DOUBLE_EQ(cov->pose.pose.position.x, 3.);
