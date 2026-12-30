@@ -310,6 +310,8 @@ TEST(OutputTrust, HeaderBoundaryAndRevocation)
   EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 999999999));
   EXPECT_TRUE(health.acceptedBy("KISTLER_VY", 1100000000));
   EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000001));
+  health.record("KISTLER_VY", true, 1100000001, "OK");
+  EXPECT_TRUE(health.acceptedBy("KISTLER_VY", 1100000000));
   health.revise("KISTLER_VY", true, false, 1000000000, "REPLAY");
   EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000000));
 }

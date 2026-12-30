@@ -37,8 +37,14 @@ class StateMachine
 public:
   bool acceptedBy(const char* axis, int64_t stamp) const
   {
-    const auto last = lastAccepted(axis);
-    return last > 0 && last <= stamp && stamp - last <= 100000000LL;
+    // An observation can arrive before an older IMU callback. Query the
+    // accepted prefix after replay revisions, never the future frontier.
+    const auto it = accepted_stamps_.find(axis);
+    if (it == accepted_stamps_.end()) return false;
+    auto end = it->second.upper_bound(stamp);
+    if (end == it->second.begin()) return false;
+    const auto last = *--end;
+    return last > 0 && stamp - last <= 100000000LL;
   }
   struct ActivationInputs
   {

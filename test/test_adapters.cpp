@@ -538,10 +538,7 @@ protected:
     std::string reason;
     ASSERT_TRUE(node.lidar_adapter_.convert(m, z, reason)) << reason;
     EXPECT_EQ(z.horizontal_yaw_only, xyz_yaw);
-    node.processLidarLocked(
-        std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(m),
-        std::nullopt,
-        "gate_disabled");
+    node.onLidar(std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(m));
     if (xyz_yaw) {
       EXPECT_EQ(filter.fusion().lidar_stamp_ns, stamp);
       EXPECT_TRUE(std::isfinite(filter.fusion().lidar_nis));
