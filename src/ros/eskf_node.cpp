@@ -885,7 +885,6 @@ void EskfNode::onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::Shar
                z.p_base.x(),
                z.p_base.y(),
                z.p_base.z());
-  z.observation_id = static_cast<uint64_t>(z.stamp_ns);
   addEvent({z.stamp_ns, input_id, z}, "LIDAR");
 }
 

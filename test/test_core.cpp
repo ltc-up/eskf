@@ -226,10 +226,6 @@ LidarPoseMeasurement poseAt(int64_t stamp_ns, double x)
   z.stamp_ns = stamp_ns;
   z.p_base = Eigen::Vector3d(x, 0.0, 0.0);
   z.R_base = Eigen::Matrix3d::Identity();
-  z.matcher_valid = true;
-  z.converged = true;
-  z.fitness = 1.0;
-  z.backend = "cpu_ndt_omp";
   return z;
 }
 } // namespace

@@ -10,10 +10,6 @@ LidarPoseMeasurement good(int64_t t = 1000000000)
 {
   LidarPoseMeasurement z;
   z.stamp_ns = t;
-  z.backend = "cpu_ndt_omp";
-  z.matcher_valid = true;
-  z.converged = true;
-  z.fitness = 1.;
   return z;
 }
 
@@ -384,4 +380,19 @@ TEST(LidarPose, OptionalPriorJacobianAndInnovationCovarianceCaptureIsExact)
   ASSERT_TRUE(default_u.accepted);
   EXPECT_EQ(default_u.prior_state_covariance.size(), 0);
   EXPECT_EQ(default_u.observation_jacobian.size(), 0);
+}
+
+TEST(LidarPose, FullPhysicalGateBounds)
+{
+  const auto e = estimate();
+  LidarPoseObservation model(Eigen::Vector3d::Zero());
+  auto z = good();
+  z.p_base.x() = 4.99;
+  z.R_base = so3Exp(Eigen::Vector3d(4.9 * M_PI / 180., 0., 0.));
+  EXPECT_TRUE(model.physicalGate(e.x, z));
+  z.p_base.x() = 5.01;
+  EXPECT_FALSE(model.physicalGate(e.x, z));
+  z.p_base.x() = 0.;
+  z.R_base = so3Exp(Eigen::Vector3d(5.1 * M_PI / 180., 0., 0.));
+  EXPECT_FALSE(model.physicalGate(e.x, z));
 }

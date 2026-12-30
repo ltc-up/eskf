@@ -51,8 +51,6 @@ bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamp
   try {
     z = LidarPoseMeasurement{};
     z.stamp_ns = stampNs(m.header.stamp);
-    z.frame_id = m.header.frame_id;
-    z.horizontal_yaw_only = horizontal_yaw_only_;
     Eigen::Matrix<double, 6, 6> raw;
     for (int r = 0; r < 6; ++r) {
       for (int c = 0; c < 6; ++c) {
