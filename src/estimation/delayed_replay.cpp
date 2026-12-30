@@ -197,62 +197,10 @@ bool DelayedReplay::step(Snapshot& s,
   LinearizedObservation o;
   uint8_t velocity_axes = 0;
   const auto& lidar_config = lidar_manager_.config();
-  const bool lidar_reduced_pose =
-      lidar_config.mode == LidarObservationManager::Mode::LegacyFixed &&
-      lidar_config.reduced();
-  Eigen::MatrixXd lidar_projection = Eigen::Matrix<double, 6, 6>::Identity();
-  Eigen::MatrixXd lidar_base_R;
-  double lidar_full_reference_nis = std::numeric_limits<double>::quiet_NaN();
-  bool lidar_full_physical_gate_pass = false;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
-    if (lidar_reduced_pose &&
-        (e.robust_mode != SensorEvent::RobustMode::None ||
-         e.covariance_scale != 1.0 || e.gate_covariance_scale != 1.0 ||
-         !e.covariance_diagonal.empty() || !e.gate_covariance_diagonal.empty() ||
-         !e.robust_bound_diagonal.empty())) {
-      reason = "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED";
-      if (update) {
-        UpdateResult rejected;
-        rejected.reason = "XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED";
-        rejected.quality = "UNASSESSED_LEGACY";
-        rejected.quality_reason = "LEGACY_FIXED";
-        rejected.fusion_state = "LEGACY";
-        rejected.observation_dimension = 0;
-        if (p->input_covariance) {
-          rejected.input_measurement_covariance = *p->input_covariance;
-        }
-        *update = std::move(rejected);
-      }
-      return true;
-    }
-    LidarPoseMeasurement effective = *p;
-    if (lidar_reduced_pose) {
-      lidar_config.selectChart(effective);
-      lidar_projection = lidar_config.reducedProjection();
-      const auto full = lidar_.linearize(s.estimate.x, effective);
-      lidar_base_R = full.R;
-      o.source = "LIDAR";
-      o.residual = lidar_projection * full.residual;
-      o.H = lidar_projection * full.H;
-      o.R = lidar_projection * full.R * lidar_projection.transpose();
-      o.nis_limit = LidarObservationManager::nisGate(lidar_projection.rows());
-      o.capture_update_matrices = lidar_config.capture_update_matrices;
-      LidarPoseMeasurement full_z = *p;
-      full_z.horizontal_yaw_only = full_z.euler_zyx = false;
-      const auto full6 = lidar_.linearize(s.estimate.x, full_z);
-      const Eigen::MatrixXd fullS = full6.H * s.estimate.P * full6.H.transpose() + full6.R;
-      Eigen::LDLT<Eigen::MatrixXd> full_ldlt(fullS);
-      if (full_ldlt.info() == Eigen::Success && (full_ldlt.vectorD().array() > 0.).all()) {
-        lidar_full_reference_nis = full6.residual.dot(full_ldlt.solve(full6.residual));
-      }
-      lidar_full_physical_gate_pass = lidar_.physicalGate(s.estimate.x, full_z);
-    } else {
-      o = lidar_.linearize(s.estimate.x, effective);
-      o.capture_update_matrices = lidar_config.capture_update_matrices;
-    }
-    const bool physical_gate_pass = lidar_reduced_pose
-        ? lidar_.physicalGate(s.estimate.x, effective, lidar_projection)
-        : lidar_.physicalGate(s.estimate.x, effective);
+    o = lidar_.linearize(s.estimate.x, *p);
+    o.capture_update_matrices = lidar_config.capture_update_matrices;
+    const bool physical_gate_pass = lidar_.physicalGate(s.estimate.x, *p);
     if (!physical_gate_pass) {
       if (directional_map_) s.map_gate.rejectScan();
       if (update) {
@@ -263,7 +211,7 @@ bool DelayedReplay::step(Snapshot& s,
         raw.fusion_state = "LEGACY";
         raw.raw_innovation = raw.innovation = o.residual;
         raw.measurement_covariance = o.R;
-        raw.base_measurement_covariance = lidar_reduced_pose ? lidar_base_R : Eigen::MatrixXd(o.R);
+        raw.base_measurement_covariance = o.R;
         raw.gate_measurement_covariance = o.R;
         raw.nis_limit = o.nis_limit;
         raw.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
@@ -273,16 +221,8 @@ bool DelayedReplay::step(Snapshot& s,
           raw.observation_jacobian = o.H;
         }
         raw.nis = raw.raw_nis = o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
-        if (lidar_reduced_pose) {
-          raw.raw_model_nis = raw.nis;
-          raw.full_reference_nis = lidar_full_reference_nis;
-          raw.full_physical_gate_pass = lidar_full_physical_gate_pass;
-          raw.reliable_projection = lidar_projection;
-          raw.observation_dimension = lidar_projection.rows();
-        } else {
-          raw.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
-          raw.observation_dimension = 6;
-        }
+        raw.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
+        raw.observation_dimension = 6;
         if (p->input_covariance) {
           raw.input_measurement_covariance = *p->input_covariance;
         }
@@ -677,25 +617,15 @@ bool DelayedReplay::step(Snapshot& s,
     r.quality = "UNASSESSED_LEGACY";
     r.quality_reason = "LEGACY_FIXED";
     r.fusion_state = "LEGACY";
-    r.observation_dimension = lidar_reduced_pose ? lidar_projection.rows() : 6;
-    if (lidar_reduced_pose) {
-      r.base_measurement_covariance = lidar_base_R;
-      r.reliable_projection = lidar_projection;
-    } else {
-      r.base_measurement_covariance = lidar_.linearize(update_before.x, z).R;
-      r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
-    }
+    r.observation_dimension = 6;
+    r.base_measurement_covariance = lidar_.linearize(update_before.x, z).R;
+    r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
     if (z.input_covariance) {
       r.input_measurement_covariance = *z.input_covariance;
     }
     if (e.robust_mode == SensorEvent::RobustMode::None) {
       r.raw_innovation = o.residual;
       r.raw_nis = ndt_scale ? raw_nis : r.nis;
-      if (lidar_reduced_pose) {
-        r.raw_model_nis = r.nis;
-        r.full_reference_nis = lidar_full_reference_nis;
-        r.full_physical_gate_pass = lidar_full_physical_gate_pass;
-      }
       r.gate_measurement_covariance = ndt_scale ? unscaled_R : o.R;
     }
     r.stationary_ndt_horizontal_variance_scale = lateral_scale;
@@ -737,15 +667,6 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   if (const auto* imu = std::get_if<ImuSample>(&e.data)) {
     if (!imu->omega.allFinite() || !imu->force.allFinite()) {
       return {false, "IMU_NONFINITE", 0, {}};
-    }
-  }
-  if (const auto* z = std::get_if<LidarPoseMeasurement>(&e.data)) {
-    const auto& lidar_config = lidar_manager_.config();
-    const bool managed_pose =
-        lidar_config.mode != LidarObservationManager::Mode::LegacyFixed ||
-        lidar_config.reduced();
-    if (managed_pose && z->stamp_ns != e.stamp_ns) {
-      return {false, "LIDAR_HEADER_MISMATCH", 0, {}};
     }
   }
   if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
