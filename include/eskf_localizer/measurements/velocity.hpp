@@ -432,7 +432,6 @@ struct RadarHandoffState
   int64_t last_consistent_ns = 0;
   int64_t last_good_ns = 0;
   int consecutive = 0;
-  int ramp_index = 0;
   bool strong_ready = false;
   bool conflict = false;
   bool qualification_invalidated = false;
@@ -440,10 +439,6 @@ struct RadarHandoffState
   double wheel_median_mps = std::numeric_limits<double>::quiet_NaN();
   double wheel_max_mps = std::numeric_limits<double>::quiet_NaN();
   bool wheel_present = false;
-  int64_t kistler_stamp_ns = 0;
-  bool kistler_valid = false;
-  bool kistler_use_y = false;
-  bool kistler_seen = false;
   std::deque<RadarHandoffMotionPoint> motion;
 };
 

@@ -213,7 +213,6 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
   const auto selected = velocity_input_.ingestOptical(sample);
   updateStationaryEvidence();
   dispatchVelocity(selected, reports);
-  reports.should_drain = true;
   return reports;
 }
 
@@ -236,7 +235,6 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
     return reports;
   }
   dispatchVelocity(selected, reports);
-  reports.should_drain = true;
   return reports;
 }
 
@@ -573,7 +571,7 @@ StateEstimator::status(int64_t now_ns,
   input.kistler_enabled = sensor_modes.use_kistler;
   input.radar_enabled = radar_enabled_;
   if (radar_enabled_ && replay_.ownershipState().radarOwnsVy(now_ns)) {
-    input.radar_y_ns = replay_.radarStamps().second;
+    input.radar_y_ns = replay_.radarLateralStamp();
   }
   input.wheel_enabled = sensor_modes.use_wheel_fallback;
   input.gnss_enabled = gnss_enabled;

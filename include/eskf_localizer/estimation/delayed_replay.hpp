@@ -141,10 +141,10 @@ public:
     return {latest.estimate, latest.held};
   }
 
-  std::pair<int64_t, int64_t> radarStamps() const
+  int64_t radarLateralStamp() const
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
-    return {s.radar_x_ns, s.radar_y_ns};
+    return s.radar_y_ns;
   }
 
   /** Final decision for an event still inside the rollback horizon. */
@@ -271,7 +271,7 @@ private:
     MapHealth map_health{};
     int64_t velocity_x_owner_ns = 0; // actual accepted Wheel or Kistler X, exact Header only
     int64_t radar_last_kistler_y_ns = 0;
-    int64_t radar_last_kistler_x_ns = 0, radar_x_ns = 0, radar_y_ns = 0;
+    int64_t radar_y_ns = 0;
     RadarOwnership ownership{};
     RadarHandoffState handoff{};
   };

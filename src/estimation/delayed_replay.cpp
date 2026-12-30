@@ -125,7 +125,6 @@ bool DelayedReplay::prepareRadar(Snapshot& s,
     s.handoff.continuity_until_ns = 0;
     s.handoff.strong_ready = false;
     s.handoff.consecutive = 0;
-    s.handoff.ramp_index = 0;
     s.handoff.qualification_invalidated = true;
     s.ownership.vy_owner = VyOwner::None;
     s.ownership.vy_valid_until_ns = 0;
@@ -180,7 +179,6 @@ bool DelayedReplay::prepareRadar(Snapshot& s,
     s.handoff.continuity_until_ns = 0;
     s.handoff.strong_ready = false;
     s.handoff.consecutive = 0;
-    s.handoff.ramp_index = 0;
     s.handoff.qualification_invalidated = true;
     s.ownership.vy_owner = VyOwner::None;
     s.ownership.vy_valid_until_ns = 0;
@@ -207,13 +205,11 @@ bool DelayedReplay::prepareRadar(Snapshot& s,
     s.ownership.vy_owner = VyOwner::Radar;
     s.ownership.vy_valid_until_ns = s.handoff.continuity_until_ns;
     variance = s.handoff.strong_ready ? cfg.strong_variance : cfg.conservative_variance;
-    s.handoff.ramp_index = s.handoff.consecutive;
   } else {
     const bool can_hold = s.handoff.continuity_until_ns > 0 && t <= s.handoff.continuity_until_ns &&
                           s.handoff.last_consistent_ns > 0 && t > s.handoff.last_consistent_ns;
     s.handoff.consecutive = 0;
     s.handoff.strong_ready = false;
-    s.handoff.ramp_index = 0;
     s.handoff.qualification_invalidated = true;
     s.handoff.conflict = true;
     if (can_hold) {
@@ -357,12 +353,6 @@ bool DelayedReplay::step(Snapshot& s,
     o = gnss_.linearize(s.estimate.x, *gnss_measurement, s.held.omega);
   } else if (auto optical_measurement = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
     const bool optical_valid = optical_.valid(*optical_measurement);
-    if (handoff_config_.mode != RadarHandoffMode::Off) {
-      s.handoff.kistler_seen = true;
-      s.handoff.kistler_stamp_ns = e.stamp_ns;
-      s.handoff.kistler_valid = optical_valid;
-      s.handoff.kistler_use_y = optical_valid && optical_measurement->use_y;
-    }
     if (!optical_valid) {
       reason = "KISTLER_INVALID";
       return true;
@@ -533,9 +523,6 @@ bool DelayedReplay::step(Snapshot& s,
       s.velocity_x_owner_ns = e.stamp_ns;
     }
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
-    if (k && (velocity_axes & 1)) {
-      s.radar_last_kistler_x_ns = e.stamp_ns;
-    }
     if (std::holds_alternative<RadarLateralMeasurement>(e.data)) {
       s.radar_y_ns = e.stamp_ns;
     }

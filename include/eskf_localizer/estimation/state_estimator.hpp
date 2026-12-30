@@ -241,7 +241,6 @@ public:
   {
     std::vector<Submission> reports;
     bool wheel_suppressed_by_kistler = false;
-    bool should_drain = false;
   };
 
   double wheelSpeedAt(int64_t stamp_ns) const
