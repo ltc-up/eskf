@@ -8,8 +8,7 @@
 #include <eav26_bsu_msgs/msg/wheel_speed.hpp>
 #include <eav26_bsu_msgs/msg/psa_status.hpp>
 
-#include "eskf_localizer/measurements/optical_velocity.hpp"
-#include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/measurements/velocity.hpp"
 
 namespace eskf_localizer {
 inline constexpr double kWheelRadiusM = 0.30672;

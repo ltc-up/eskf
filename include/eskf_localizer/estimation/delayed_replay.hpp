@@ -12,13 +12,10 @@
 
 #include "eskf_localizer/kalman_filter/eskf_filter.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
-#include "eskf_localizer/measurements/gnss_position.hpp"
-#include "eskf_localizer/measurements/lidar_pose.hpp"
-#include "eskf_localizer/measurements/optical_velocity.hpp"
-#include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/measurements/position.hpp"
+#include "eskf_localizer/measurements/velocity.hpp"
 #include "eskf_localizer/measurements/low_speed.hpp"
 #include "eskf_localizer/measurements/directional_map.hpp"
-#include "eskf_localizer/measurements/radar_velocity.hpp"
 
 namespace eskf_localizer {
 /** @brief Payload alternatives accepted by the ROS-independent replay core. */

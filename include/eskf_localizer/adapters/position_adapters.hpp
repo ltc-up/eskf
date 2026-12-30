@@ -2,8 +2,7 @@
 #include <string>
 #include <vectornav_msgs/msg/gps_group.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
-#include "eskf_localizer/measurements/gnss_position.hpp"
-#include "eskf_localizer/measurements/lidar_pose.hpp"
+#include "eskf_localizer/measurements/position.hpp"
 
 namespace eskf_localizer {
 /**

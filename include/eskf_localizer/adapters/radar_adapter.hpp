@@ -1,5 +1,5 @@
 #pragma once
-#include "eskf_localizer/measurements/radar_velocity.hpp"
+#include "eskf_localizer/measurements/velocity.hpp"
 #include <array>
 #include <map>
 #include <geometry_msgs/msg/transform_stamped.hpp>

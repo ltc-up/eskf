@@ -7,8 +7,7 @@
 #include <chrono>
 #include <optional>
 #include "eskf_localizer/manager/state_machine.hpp"
-#include "eskf_localizer/measurements/optical_velocity.hpp"
-#include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/measurements/velocity.hpp"
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"

@@ -8,8 +8,7 @@
 #include <variant>
 #include <vector>
 
-#include "eskf_localizer/measurements/optical_velocity.hpp"
-#include "eskf_localizer/measurements/wheel_velocity.hpp"
+#include "eskf_localizer/measurements/velocity.hpp"
 
 namespace eskf_localizer {
 

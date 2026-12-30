@@ -43,7 +43,6 @@ add_library(eskf_core STATIC
   src/kalman_filter/eskf_filter.cpp
   src/estimation/delayed_replay.cpp
   src/estimation/radar_handoff.cpp
-  src/measurements/lidar_pose.cpp
   src/manager/imu_input_manager.cpp
   src/manager/velocity_input_manager.cpp
   src/manager/initialization_manager.cpp
