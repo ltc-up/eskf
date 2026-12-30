@@ -8,22 +8,33 @@ namespace eskf_localizer {
 
 // D owns its own numerical/lifecycle state. The node supplies aligned posteriors
 // and publishes its result; it never feeds the result back to the filter.
-void EskfNode::publishRearOutput(const ImuSample& imu, bool source_switched,
-                                 const Estimate* formal, TrackingState state)
+void EskfNode::publishRearOutput(const ImuSample& imu,
+                                 bool source_switched,
+                                 const Estimate* formal,
+                                 TrackingState state)
 {
   const auto pose_epoch = estimator_->lastRelocalizedPose();
   Estimate posterior;
   const bool aligned = estimator_->outputAt(imu.stamp_ns, posterior);
-  const auto result = rear_output_->advance(imu, aligned ? &posterior : nullptr, formal,
-                                            pose_epoch, source_switched,
+  const auto result = rear_output_->advance(imu,
+                                            aligned ? &posterior : nullptr,
+                                            formal,
+                                            pose_epoch,
+                                            source_switched,
                                             active_ && state != TrackingState::LOST);
-  if (result.track_attempt) rear_output_->noteTrackAttempt(now().nanoseconds());
-  if (result.status && d_status_)
+  if (result.track_attempt) {
+    rear_output_->noteTrackAttempt(now().nanoseconds());
+  }
+  if (result.status && d_status_) {
     reportD(result.stamp_ns, *result.status, result.residual, false, state);
-  if (result.estimate) output_->publishD(*result.estimate, result.held);
+  }
+  if (result.estimate) {
+    output_->publishD(*result.estimate, result.held);
+  }
 }
 
-void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual, bool stale, TrackingState state)
+void EskfNode::reportD(
+    int64_t stamp, RearTracker::Status status, double residual, bool stale, TrackingState state)
 {
   rear_output_->recordStatus(status, stale);
   diagnostic_msgs::msg::DiagnosticArray msg;
@@ -32,11 +43,13 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
   s.name = "rear_tracker";
   s.hardware_id = "research";
   static constexpr const char* names[] = {"VALID", "BAD_INPUT", "GAP", "EXCESS", "INACTIVE"};
-  const auto block = trust_.reason() ? trust_.reason() :
-                     state == TrackingState::TRACKING ? nullptr : "TRACKING_UNAVAILABLE";
+  const auto block = trust_.reason()                    ? trust_.reason()
+                     : state == TrackingState::TRACKING ? nullptr
+                                                        : "TRACKING_UNAVAILABLE";
   const bool valid = !stale && status == RearTracker::Valid && !block;
-  s.message = stale ? "DELIVERY_TIMEOUT" :
-              status == RearTracker::Valid && block ? block : names[status];
+  s.message = stale                                   ? "DELIVERY_TIMEOUT"
+              : status == RearTracker::Valid && block ? block
+                                                      : names[status];
   s.level = valid ? s.OK : s.ERROR;
   auto field = [&](const char* name, double value) {
     auto& kv = s.values.emplace_back();
@@ -55,11 +68,16 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
 // Receive-time timeout is distinct from a physical propagation gap.
 void EskfNode::checkDDelivery(int64_t t)
 {
-  if (!d_status_) return;
+  if (!d_status_) {
+    return;
+  }
   const auto delivery = rear_output_->delivery(t);
   using Delivery = ContinuousRearOutput::Delivery;
-  if (delivery == Delivery::Rewind) reportD(t, RearTracker::Gap);
-  else if (delivery == Delivery::Timeout) reportD(t, RearTracker::Gap, -1., true);
+  if (delivery == Delivery::Rewind) {
+    reportD(t, RearTracker::Gap);
+  } else if (delivery == Delivery::Timeout) {
+    reportD(t, RearTracker::Gap, -1., true);
+  }
 }
 
 /** @brief Create diagnostics publishers and the periodic status timer. */
@@ -114,16 +132,22 @@ void EskfNode::runStatusTick()
     report.gnss_mode = modes.use_gnss;
     report.odometry_ns = output_->lastOdometryStamp();
     // Independent wall timer also supervises Raw-only deployments without IMU callbacks.
-    if (active_ && !sim_paused && report.health.state == TrackingState::LOST)
+    if (active_ && !sim_paused && report.health.state == TrackingState::LOST) {
       trust_.markLost(now_ns);
+    }
     const bool fresh = report.odometry_ns > 0 && report.odometry_ns <= now_ns &&
                        now_ns - report.odometry_ns <= 50000000LL;
-    if (restart_reason_) report.output_block = restart_reason_;
-    else if (trust_.reason()) report.output_block = trust_.reason();
-    else if (!active_) report.output_block = "DISABLED";
-    else if (!fresh || sim_paused) report.output_block = "DELIVERY_UNAVAILABLE";
-    else if (report.health.state != TrackingState::TRACKING)
+    if (restart_reason_) {
+      report.output_block = restart_reason_;
+    } else if (trust_.reason()) {
+      report.output_block = trust_.reason();
+    } else if (!active_) {
+      report.output_block = "DISABLED";
+    } else if (!fresh || sim_paused) {
+      report.output_block = "DELIVERY_UNAVAILABLE";
+    } else if (report.health.state != TrackingState::TRACKING) {
       report.output_block = "TRACKING_UNAVAILABLE";
+    }
     report.rewinds = clock_rewinds_;
     {
       std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -141,8 +165,10 @@ void EskfNode::runStatusTick()
       last_diagnostics_summary_ = steady_now;
       const auto rear = estimator_->rearStatus();
       if (rear.imu) {
-        RCLCPP_INFO(get_logger(), "Rear NHC applied=%llu reason=%d last_ns=%lld",
-                    static_cast<unsigned long long>(rear.applied), int(rear.reason),
+        RCLCPP_INFO(get_logger(),
+                    "Rear NHC applied=%llu reason=%d last_ns=%lld",
+                    static_cast<unsigned long long>(rear.applied),
+                    int(rear.reason),
                     static_cast<long long>(rear.last));
       }
       report.lidar_fused = std::exchange(lidar_fused_window_, 0);
@@ -210,8 +236,11 @@ void EskfNode::recordEventResult(const StateEstimator::CompletedEvent& completed
   if (source == "GNSS") {
     RCLCPP_INFO(get_logger(),
                 "GNSS target_ns=%ld fused=%d reason=%s nis=%.6f limit=%.6f",
-                event.stamp_ns, completed.fused, result.reason.c_str(),
-                result.update.nis, result.update.nis_limit);
+                event.stamp_ns,
+                completed.fused,
+                result.reason.c_str(),
+                result.update.nis,
+                result.update.nis_limit);
   }
   if (source == "LIDAR") {
     logLidarEvent(completed.fused, result.reason);

@@ -72,7 +72,9 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   value(lidar_policy, "heading_rad", std::to_string(input.map_heading));
   array.status.push_back(std::move(lidar_policy));
   for (const auto& item : h.sources) {
-    if (!item.second.has_event_record) continue;
+    if (!item.second.has_event_record) {
+      continue;
+    }
     const auto& events = item.second.events;
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "eskf_localizer/" + item.first;
@@ -88,9 +90,8 @@ void Diagnostics::publish(const DiagnosticsInput& input)
               : "unreceived");
     value(status,
           "last_good_age_s",
-          events.last_good_ns > 0
-              ? std::to_string((input.now_ns - events.last_good_ns) * 1e-9)
-              : "unreceived");
+          events.last_good_ns > 0 ? std::to_string((input.now_ns - events.last_good_ns) * 1e-9)
+                                  : "unreceived");
     value(status,
           "event_header_age_s",
           events.last_event_header_ns > 0
@@ -113,7 +114,8 @@ void Diagnostics::publish(const DiagnosticsInput& input)
           "receive_age_s",
           item.second.packets.received > 0
               ? std::to_string(
-                    std::chrono::duration<double>(h.steady_now - item.second.packets.last_receive).count())
+                    std::chrono::duration<double>(h.steady_now - item.second.packets.last_receive)
+                        .count())
               : "unreceived");
     value(status, "timeout_s", std::to_string(item.second.timeout_s));
     array.status.push_back(std::move(status));
@@ -162,11 +164,15 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   value(sensor,
         "vx_source",
         h.vx_source == "Wheel"     ? "wheel"
-        : h.vx_source == "Radar" ? "radar"
+        : h.vx_source == "Radar"   ? "radar"
         : h.vx_source == "Kistler" ? "kistler"
                                    : "none");
   value(sensor, "vy_valid", h.vy_fresh ? "true" : "false");
-  value(sensor,"vy_source",h.vy_source=="Radar"?"radar":h.vy_source=="Kistler"?"kistler":"none");
+  value(sensor,
+        "vy_source",
+        h.vy_source == "Radar"     ? "radar"
+        : h.vy_source == "Kistler" ? "kistler"
+                                   : "none");
   value(sensor, "imu_valid", h.imu_fresh ? "true" : "false");
   value(sensor, "lidar_position_valid", h.lidar_fresh ? "true" : "false");
   value(sensor,

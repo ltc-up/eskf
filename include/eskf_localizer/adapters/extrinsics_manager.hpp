@@ -90,7 +90,8 @@ inline const Extrinsic& ExtrinsicsManager::get(const std::string& frame)
     throw std::runtime_error("Missing explicit 7D fallback for " + frame);
   }
   Eigen::Quaterniond q(yaml[6], yaml[3], yaml[4], yaml[5]);
-  if (!q.coeffs().allFinite() || std::abs(q.norm() - 1.) > extrinsics_detail::kQuaternionNormTolerance) {
+  if (!q.coeffs().allFinite() ||
+      std::abs(q.norm() - 1.) > extrinsics_detail::kQuaternionNormTolerance) {
     throw std::runtime_error("Invalid YAML quaternion for " + frame);
   }
   Eigen::Isometry3d fallback = Eigen::Isometry3d::Identity();
@@ -103,8 +104,8 @@ inline const Extrinsic& ExtrinsicsManager::get(const std::string& frame)
   e.source = "YAML";
   // A ROS-time timeout never expires before /clock starts. Poll with a wall
   // deadline so sim-time launches can finish node construction before replay.
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::duration<double>(extrinsics_detail::kTfLookupTimeoutSeconds);
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::duration<double>(extrinsics_detail::kTfLookupTimeoutSeconds);
   while (std::chrono::steady_clock::now() < deadline) {
     try {
       const auto tf = buffer_.lookupTransform("base_link", frame, tf2::TimePointZero);
@@ -122,7 +123,8 @@ inline const Extrinsic& ExtrinsicsManager::get(const std::string& frame)
       const double shift = (found.translation() - fallback.translation()).norm();
       const double turn =
           Eigen::AngleAxisd(found.rotation().transpose() * fallback.rotation()).angle();
-      if (shift > extrinsics_detail::kTranslationConflictToleranceM || turn > extrinsics_detail::kRotationConflictToleranceRad) {
+      if (shift > extrinsics_detail::kTranslationConflictToleranceM ||
+          turn > extrinsics_detail::kRotationConflictToleranceRad) {
         RCLCPP_ERROR(node_.get_logger(),
                      "TF/YAML conflict for %s: %.3f m %.3f rad; using TF",
                      frame.c_str(),

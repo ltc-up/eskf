@@ -27,7 +27,9 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
   VelocitySelection selected;
   last_kistler_ns_ = z.stamp_ns;
   if (!z.use_x) {
-    if (z.use_y) selected.events.emplace_back(z);
+    if (z.use_y) {
+      selected.events.emplace_back(z);
+    }
     return selected;
   }
   if (z.xy.x() >= kKistlerLowSpeedMps) {
@@ -36,7 +38,9 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
   } else {
     auto y = z;
     y.use_x = false;
-    if (y.use_y) selected.events.emplace_back(y);
+    if (y.use_y) {
+      selected.events.emplace_back(y);
+    }
     if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       selected.events.emplace_back(*pending_wheel_);
       pending_wheel_.reset();
@@ -61,13 +65,13 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
   // priority policy, not a fused X measurement. Do not let the previous
   // high-speed optical owner mask braking wheels for the full freshness window.
   // A future/older candidate cannot release a historical wheel event.
-  const bool low_speed_transition = prior_optical_stamp > 0 && std::any_of(pending_optical_x_.begin(),
-          pending_optical_x_.end(), [&](const auto& x) {
-            return x.stamp_ns > prior_optical_stamp && x.stamp_ns <= z.stamp_ns &&
-                   z.stamp_ns - x.stamp_ns <= kWindowNs;
-          });
-  if (prior_optical_vx && !low_speed_transition &&
-      (*prior_optical_vx >= kKistlerLowSpeedMps)) {
+  const bool low_speed_transition =
+      prior_optical_stamp > 0 &&
+      std::any_of(pending_optical_x_.begin(), pending_optical_x_.end(), [&](const auto& x) {
+        return x.stamp_ns > prior_optical_stamp && x.stamp_ns <= z.stamp_ns &&
+               z.stamp_ns - x.stamp_ns <= kWindowNs;
+      });
+  if (prior_optical_vx && !low_speed_transition && (*prior_optical_vx >= kKistlerLowSpeedMps)) {
     selected.wheel_suppressed_by_kistler = true;
     return selected;
   }
@@ -93,14 +97,19 @@ void VelocityInputManager::confirmWheelX(int64_t stamp_ns)
 
 void VelocityInputManager::reviseWheelX(int64_t stamp_ns, bool fused)
 {
-  if (stamp_ns <= 0) return;
-  if (fused) fused_wheel_stamps_.insert(stamp_ns);
-  else fused_wheel_stamps_.erase(stamp_ns);
+  if (stamp_ns <= 0) {
+    return;
+  }
+  if (fused) {
+    fused_wheel_stamps_.insert(stamp_ns);
+  } else {
+    fused_wheel_stamps_.erase(stamp_ns);
+  }
   if (!fused_wheel_stamps_.empty()) {
     // Candidates expire after one window; retain at least the two adjacent
     // windows for delayed candidates, bounded independently of replay history.
     const auto cutoff = *fused_wheel_stamps_.rbegin() - 3 * kWindowNs;
-    fused_wheel_stamps_.erase(fused_wheel_stamps_.begin(),fused_wheel_stamps_.lower_bound(cutoff));
+    fused_wheel_stamps_.erase(fused_wheel_stamps_.begin(), fused_wheel_stamps_.lower_bound(cutoff));
   }
 }
 

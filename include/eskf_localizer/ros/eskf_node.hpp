@@ -76,12 +76,13 @@ private:
   void configureCore();
   void registerParameterCallback();
   void createSubscriptions();
-  template<class Msg, class Handler>
-  typename rclcpp::Subscription<Msg>::SharedPtr subscribeQueued(
-      const std::string& topic, const rclcpp::QoS& qos, Handler handler,
-      const char* source, bool critical = false);
-  template<class Msg, class Convert>
-  void receiveImu(const Msg& msg, bool bosch, Convert convert);
+  template <class Msg, class Handler>
+  typename rclcpp::Subscription<Msg>::SharedPtr subscribeQueued(const std::string& topic,
+                                                                const rclcpp::QoS& qos,
+                                                                Handler handler,
+                                                                const char* source,
+                                                                bool critical = false);
+  template <class Msg, class Convert> void receiveImu(const Msg& msg, bool bosch, Convert convert);
   void receiveBosch(sensor_msgs::msg::Imu::SharedPtr msg);
   void receiveVectorNav(vectornav_msgs::msg::ImuGroup::SharedPtr msg);
   void onKistlerStatus(eav25_bsu_msgs::msg::KistlerStatus::SharedPtr msg);
@@ -93,9 +94,9 @@ private:
   void onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
                  std::shared_ptr<std_srvs::srv::SetBool::Response> res);
   void onSensorModes(const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
-                 std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res);
+                     std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res);
   void onHistoricalPose(const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
-                 std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res);
+                        std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res);
   void createServices();
   void createPublishers();
 
@@ -137,7 +138,10 @@ private:
   bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void runStatusTick();
   // Independent continuous rear output (D). No filter/Seed feedback.
-  void publishRearOutput(const ImuSample& imu, bool source_switched, const Estimate* formal, TrackingState state);
+  void publishRearOutput(const ImuSample& imu,
+                         bool source_switched,
+                         const Estimate* formal,
+                         TrackingState state);
   bool handover_history_ = false;
   OutputTrust trust_;
   const char* restart_reason_ = nullptr;
@@ -145,7 +149,10 @@ private:
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr d_status_;
   rclcpp::TimerBase::SharedPtr d_watchdog_;
   void checkDDelivery(int64_t now_ns);
-  void reportD(int64_t stamp, RearTracker::Status status, double residual = -1., bool stale = false,
+  void reportD(int64_t stamp,
+               RearTracker::Status status,
+               double residual = -1.,
+               bool stale = false,
                TrackingState state = TrackingState::UNINITIALIZED);
   std::unique_ptr<ContinuousRearOutput> rear_output_;
 
@@ -226,9 +233,9 @@ private:
   double radar_lateral_stddev_ = .1;
   int64_t radar_sync_ns_ = RadarAdapter::kSyncNs;
   std::unique_ptr<RadarAdapter> radar_adapter_;
-  std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
+  std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr, 4> radar_subs_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;
-  void onRadar(size_t index,const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud);
+  void onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstSharedPtr& cloud);
   using PendingRadar = CausalObservationQueue<RadarAdapter::Bundle>;
   PendingRadar pending_radar_;
   void drainRadar();

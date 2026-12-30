@@ -33,34 +33,29 @@ public:
   }
 
   using RearModel = DelayedReplay::RearModel;
+
   void configureRearModel(RearModel model)
   {
-    if (model == RearModel::DirectionalContact && radar_enabled_ && !replay_.directionalMapEnabled())
+    if (model == RearModel::DirectionalContact && radar_enabled_ &&
+        !replay_.directionalMapEnabled()) {
       throw std::invalid_argument("directional contact excludes Radar");
+    }
     replay_.configureRearModel(model);
   }
 
-  LowSpeedGate rearStatus() const { return replay_.rearStatus(); }
+  LowSpeedGate rearStatus() const
+  {
+    return replay_.rearStatus();
+  }
+
   void configureHandoff(const RadarHandoffConfig& config)
   {
     replay_.configureHandoff(config);
   }
-  RadarHandoffState handoffState() const { return replay_.handoffState(); }
-  RadarOwnership ownershipState() const { return replay_.ownershipState(); }
 
   Estimate current() const
   {
     return replay_.current();
-  }
-
-  uint64_t currentEventId() const
-  {
-    return replay_.currentEventId();
-  }
-
-  ImuSample currentImu() const
-  {
-    return replay_.currentImu();
   }
 
   DelayedReplay::OutputSnapshot outputSnapshot() const
@@ -78,14 +73,20 @@ public:
     return replay_.atAfterEvents(stamp_ns, out, held);
   }
 
-  void configureDirectionalMap(bool enabled, bool sim_zero_bin) { replay_.configureDirectionalMap(enabled, sim_zero_bin); }
-  bool directionalMapEnabled() const { return replay_.directionalMapEnabled(); }
+  void configureDirectionalMap(bool enabled, bool sim_zero_bin)
+  {
+    replay_.configureDirectionalMap(enabled, sim_zero_bin);
+  }
+
   void configureRadar(bool enabled)
   {
-    if (enabled && replay_.rearModel() == RearModel::DirectionalContact && !replay_.directionalMapEnabled())
+    if (enabled && replay_.rearModel() == RearModel::DirectionalContact &&
+        !replay_.directionalMapEnabled()) {
       throw std::invalid_argument("directional contact excludes Radar");
+    }
     radar_enabled_ = enabled;
   }
+
   bool initialized() const
   {
     return replay_.current().x.stamp_ns > 0;
@@ -97,11 +98,6 @@ public:
   }
 
   bool setModes(const SensorModes& modes, std::string& reason);
-
-  ImuSource imuSource() const
-  {
-    return imu_input_.source();
-  }
 
   int imuCalibrationPairs() const
   {
@@ -153,35 +149,44 @@ public:
   };
 
   using FusionCache = StateMachine::FusionCache;
-  const FusionCache& fusion() const { return health_.fusion(); }
+
+  const FusionCache& fusion() const
+  {
+    return health_.fusion();
+  }
 
   const ImuSample& selectedImu() const
   {
     return last_imu_;
   }
 
-  bool haveImu() const
-  {
-    return have_imu_;
-  }
-
-  std::chrono::steady_clock::time_point selectedImuReceive() const
-  {
-    return last_selected_imu_steady_;
-  }
-
   void updateStationaryEvidence();
   void clearStationaryEvidence();
-  void observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
+  void observeGlobalInitScan(int64_t stamp_ns,
+                             const Eigen::Vector3d& position,
                              const Eigen::Matrix3d& rotation);
 
-  auto mapHealth() const { return replay_.mapHealth(); }
+  auto mapHealth() const
+  {
+    return replay_.mapHealth();
+  }
+
   int64_t recoveryPositionStamp(int64_t stamp, int64_t after) const;
-  bool bridgeLost() const { return imu_input_.bridgeLost(); }
-  bool imuDisagreement() const { return imu_input_.disagreement(); }
+
+  bool bridgeLost() const
+  {
+    return imu_input_.bridgeLost();
+  }
+
+  bool imuDisagreement() const
+  {
+    return imu_input_.disagreement();
+  }
+
   bool opticalFresh(bool lateral, int64_t t) const
   {
-    return modes_.get().use_kistler && health_.recentAxisStamp(lateral ? "KISTLER_VY" : "KISTLER_VX", t) != 0;
+    return modes_.get().use_kistler &&
+           health_.recentAxisStamp(lateral ? "KISTLER_VY" : "KISTLER_VX", t) != 0;
   }
 
   int64_t lastRelocalizedPose() const
@@ -273,7 +278,11 @@ public:
 
   /** Last initialization decision, including accepted seed and rejection details. */
   using InitializationReport = InitializationManager::InitializationReport;
-  const InitializationReport& initializationReport() const { return init_.report(); }
+
+  const InitializationReport& initializationReport() const
+  {
+    return init_.report();
+  }
 
 private:
   DelayedReplay replay_;
@@ -290,8 +299,6 @@ private:
   bool have_imu_ = false;
   std::chrono::steady_clock::time_point last_selected_imu_steady_{};
 
-
-
   struct PendingObservation
   {
     SensorEvent event;
@@ -301,7 +308,7 @@ private:
 
   std::deque<PendingObservation> pending_observations_;
 
-  /** @brief Recent committed decisions, retained for late-replay revision repair. */
+  // Startup hardware capability; replay owns historical Radar qualification.
   bool radar_enabled_ = false;
   void retryPending(Submission& result);
   void resetFusionCache();

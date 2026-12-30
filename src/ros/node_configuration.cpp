@@ -17,8 +17,8 @@ void EskfNode::declareParameters()
   // Old research launch files must not silently start a different experiment.
   for (const auto& entry : get_node_parameters_interface()->get_parameter_overrides()) {
     const auto& name = entry.first;
-    if (name.rfind("research.", 0) == 0 ||
-        name.rfind("topics.output_candidate", 0) == 0 || name == "output.mode") {
+    if (name.rfind("research.", 0) == 0 || name.rfind("topics.output_candidate", 0) == 0 ||
+        name == "output.mode") {
       throw std::invalid_argument("research-only parameter is not supported: " + name);
     }
   }
@@ -50,7 +50,7 @@ void EskfNode::declareParameters()
   declare_startup("topics.filtered_twist", std::string("twist"));
   declare_startup("topics.filtered_twist_with_covariance", std::string("twist_with_covariance"));
   declare_startup("topics.odom",
-                    std::string("localization/pose_twist_fusion_filter/kinematic_state"));
+                  std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_startup("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
   declare_startup("output.formal_100hz", true);
   // Canonical output switch. Archived launch files may still supply the
@@ -58,15 +58,18 @@ void EskfNode::declareParameters()
   const auto& overrides = get_node_parameters_interface()->get_parameter_overrides();
   const auto legacy_d = overrides.find("shadow.d_enabled");
   const bool legacy_enabled = legacy_d != overrides.end() && legacy_d->second.get<bool>();
-  if (legacy_d != overrides.end()) declare_startup("shadow.d_enabled", legacy_enabled);
+  if (legacy_d != overrides.end()) {
+    declare_startup("shadow.d_enabled", legacy_enabled);
+  }
   declare_startup("output.continuous_enabled", legacy_enabled);
   if (legacy_d != overrides.end() &&
-      get_parameter("output.continuous_enabled").as_bool() != legacy_enabled)
+      get_parameter("output.continuous_enabled").as_bool() != legacy_enabled) {
     throw std::invalid_argument("conflicting output.continuous_enabled and shadow.d_enabled");
+  }
   declare_startup("output.handover_history", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
-                    std::string("localization/twist_estimator/twist_from_ins"));
+                  std::string("localization/twist_estimator/twist_from_ins"));
   declare_startup("topics.acc_compat", std::string("localization/acc_lowpass"));
   declare_parameter("use_lidar_pose", true);
   declare_parameter("use_gnss", 0);
@@ -97,10 +100,10 @@ void EskfNode::declareParameters()
   declare_startup("imu.vectornav_fir", std::vector<double>{1.0});
   // Explicit fallbacks from a2rl_race.urdf.xacro, ordered x y z qx qy qz qw.
   declare_startup("extrinsics.imu_bosch",
-                    std::vector<double>{1.465, 0.172, 0.0403, 0., 0., 1., 0.});
+                  std::vector<double>{1.465, 0.172, 0.0403, 0., 0., 1., 0.});
   declare_startup("extrinsics.kistler", std::vector<double>{3.066, 0., 0.189, 0., 0., 0., 1.});
   declare_startup("extrinsics.vectornav_ant1",
-                    std::vector<double>{3.247, 0., 0.583, 0., 0., 0., 1.});
+                  std::vector<double>{3.247, 0., 0.583, 0., 0., 0., 1.});
   declare_startup("extrinsics.vectornav", std::vector<double>{1.677, 0., 0.056, 1., 0., 0., 0.});
   for (const auto& [key, value] : get_node_parameters_interface()->get_parameter_overrides()) {
     // Older parameter dumps include front-end transforms. Accept the keys
@@ -115,32 +118,37 @@ void EskfNode::declareParameters()
     if (key == "lidar.mode" || key == "lidar.pose_observation") {
       const std::string expected = key == "lidar.mode" ? "legacy_fixed" : "xyz_rpy";
       if (value.get_type() != rclcpp::ParameterType::PARAMETER_STRING ||
-          value.get<std::string>() != expected)
+          value.get<std::string>() != expected) {
         throw std::invalid_argument("retired LiDAR research parameter: " + key);
+      }
       declare_startup(key.c_str(), expected);
       continue;
     }
     if (key == "kistler.reliability_first_low_speed") {
-      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>())
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>()) {
         throw std::invalid_argument("retired low-speed Kistler research mode");
+      }
       declare_startup(key.c_str(), false);
       continue;
     }
     if (key == "use_legacy_wheel_twist") {
-      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>())
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>()) {
         throw std::invalid_argument("EAV25 wheel input retired; use EAV26 native wheel input");
+      }
       declare_startup(key.c_str(), false);
       continue;
     }
     if (key == "topics.legacy_wheel_twist" || key == "topics.legacy_wheel_source") {
-      if (value.get_type() != rclcpp::ParameterType::PARAMETER_STRING)
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_STRING) {
         throw std::invalid_argument("invalid retired wheel topic setting");
+      }
       // Respect old archived YAML schema without creating a subscription.
       declare_startup(key.c_str(), value.get<std::string>());
       continue;
     }
-    if (!has_parameter(key) && key != "use_sim_time")
+    if (!has_parameter(key) && key != "use_sim_time") {
       throw std::invalid_argument("Unknown ESKF parameter: " + key);
+    }
   }
 }
 
@@ -180,7 +188,8 @@ void EskfNode::configureCore()
   output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_, d_enabled);
   handover_history_ = get_parameter("output.handover_history").as_bool();
   if ((d_enabled || handover_history_) && !get_parameter("output.formal_100hz").as_bool()) {
-    throw std::invalid_argument("Continuous output and handover history require output.formal_100hz");
+    throw std::invalid_argument(
+        "Continuous output and handover history require output.formal_100hz");
   }
   if (d_enabled) {
     rear_output_ = std::make_unique<ContinuousRearOutput>(imu_in_base_);
@@ -197,7 +206,8 @@ void EskfNode::configureCore()
       radar_lateral_stddev_ > 1.) {
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
-  estimator_->configureDirectionalMap(true, get_parameter("nhc.directional_sim_zero_bin").as_bool());
+  estimator_->configureDirectionalMap(true,
+                                      get_parameter("nhc.directional_sim_zero_bin").as_bool());
   RadarHandoffConfig handoff_config;
   handoff_config.mode = radar_enabled_ ? RadarHandoffMode::Decoupled : RadarHandoffMode::Off;
   handoff_config.conservative_variance = radar_lateral_stddev_ * radar_lateral_stddev_;
@@ -272,13 +282,15 @@ void EskfNode::registerParameterCallback()
       if (x.get_name() == "use_lidar_pose") {
         m.use_lidar_pose = x.as_bool();
       } else if (x.get_name() == "use_gnss") {
-        m.use_gnss = static_cast<int>(x.as_int());  // validated in the pre-set callback
+        m.use_gnss = static_cast<int>(x.as_int()); // validated in the pre-set callback
       } else if (x.get_name() == "use_kistler") {
         m.use_kistler = x.as_bool();
       } else if (x.get_name() == "use_wheel_fallback") {
         m.use_wheel_fallback = x.as_bool();
       } else if (x.get_name() == "use_sim_time") {
-        if (simulation_time_ != x.as_bool()) requireRestart("CLOCK_DOMAIN_RESTART_REQUIRED");
+        if (simulation_time_ != x.as_bool()) {
+          requireRestart("CLOCK_DOMAIN_RESTART_REQUIRED");
+        }
         simulation_time_ = x.as_bool();
       }
     }
@@ -286,8 +298,7 @@ void EskfNode::registerParameterCallback()
     for (const auto& x : p) {
       const auto name = x.get_name();
       if (name == "use_lidar_pose" || name == "use_gnss" || name == "use_kistler" ||
-          name == "use_wheel_fallback" ||
-          name == "use_sim_time") {
+          name == "use_wheel_fallback" || name == "use_sim_time") {
         pending_radar_.clear();
         break;
       }
@@ -299,23 +310,29 @@ void EskfNode::registerParameterCallback()
 
 // All ordinary observations enter the same epoch-tagged queue. Keep the
 // subscription declarations focused on topic, QoS and handler.
-template<class Msg, class Handler>
-typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(
-    const std::string& topic, const rclcpp::QoS& qos, Handler handler,
-    const char* source, bool critical)
+template <class Msg, class Handler>
+typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(const std::string& topic,
+                                                                        const rclcpp::QoS& qos,
+                                                                        Handler handler,
+                                                                        const char* source,
+                                                                        bool critical)
 {
-  return create_subscription<Msg>(topic, qos,
-      [this, handler, source, critical](typename Msg::SharedPtr msg) {
+  return create_subscription<Msg>(
+      topic, qos, [this, handler, source, critical](typename Msg::SharedPtr msg) {
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, handler, msg] { std::invoke(handler, this, msg); },
-                     false, source, critical);
+        enqueueInput(
+            epoch,
+            [this, handler, msg] { std::invoke(handler, this, msg); },
+            false,
+            source,
+            critical);
       });
 }
 
 void EskfNode::createSubscriptions()
 {
-  for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS",
-                             "KISTLER", "KISTLER_STATUS", "WHEEL"}) {
+  for (const char* source :
+       {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS", "KISTLER", "KISTLER_STATUS", "WHEEL"}) {
     estimator_->expectSource(source);
   }
   const auto topic = [this](const char* key) { return get_parameter(key).as_string(); };
@@ -327,19 +344,25 @@ void EskfNode::createSubscriptions()
   imu_receive_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   rclcpp::SubscriptionOptions imu_options;
   imu_options.callback_group = imu_receive_group_;
-  bosch_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-      topic("topics.bosch_imu"), rclcpp::SensorDataQoS().keep_last(200),
-      std::bind(&EskfNode::receiveBosch, this, _1), imu_options);
+  bosch_sub_ =
+      create_subscription<sensor_msgs::msg::Imu>(topic("topics.bosch_imu"),
+                                                 rclcpp::SensorDataQoS().keep_last(200),
+                                                 std::bind(&EskfNode::receiveBosch, this, _1),
+                                                 imu_options);
   vn_imu_sub_ = create_subscription<vectornav_msgs::msg::ImuGroup>(
-      topic("topics.vectornav_imu"), rclcpp::SensorDataQoS().keep_last(100),
-      std::bind(&EskfNode::receiveVectorNav, this, _1), imu_options);
+      topic("topics.vectornav_imu"),
+      rclcpp::SensorDataQoS().keep_last(100),
+      std::bind(&EskfNode::receiveVectorNav, this, _1),
+      imu_options);
 
   // Ordinary queued inputs share the default mutually-exclusive ROS group.
   lidar_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
       topic("topics.lidar_pose"), reliable, &EskfNode::onLidar, "LIDAR");
-  const auto own_pose = get_node_topics_interface()->resolve_topic_name(topic("topics.pose_with_covariance"));
-  if (own_pose == lidar_sub_->get_topic_name())
+  const auto own_pose =
+      get_node_topics_interface()->resolve_topic_name(topic("topics.pose_with_covariance"));
+  if (own_pose == lidar_sub_->get_topic_name()) {
     throw std::invalid_argument("Map input cannot consume this node's posterior");
+  }
   gnss_sub_ = subscribeQueued<vectornav_msgs::msg::GpsGroup>(
       topic("topics.gnss"), reliable, &EskfNode::onGnss, "GNSS");
   kistler_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Kistler>(
@@ -348,8 +371,11 @@ void EskfNode::createSubscriptions()
       topic("topics.kistler_status"), sensor, &EskfNode::onKistlerStatus, "KISTLER_STATUS");
   if (radar_enabled_) {
     estimator_->expectSource("RADAR");
-    radar_tf_sub_ = subscribeQueued<tf2_msgs::msg::TFMessage>(
-        "/tf_static", rclcpp::QoS(100).transient_local().reliable(), &EskfNode::onRadarTransforms, nullptr);
+    radar_tf_sub_ =
+        subscribeQueued<tf2_msgs::msg::TFMessage>("/tf_static",
+                                                  rclcpp::QoS(100).transient_local().reliable(),
+                                                  &EskfNode::onRadarTransforms,
+                                                  nullptr);
     for (size_t i = 0; i < RadarAdapter::frames.size(); ++i) {
       radar_subs_[i] = create_subscription<sensor_msgs::msg::PointCloud2>(
           std::string("/sensor/") + RadarAdapter::frames[i] + "/points",
@@ -369,7 +395,6 @@ void EskfNode::createSubscriptions()
       topic("topics.initial_pose"), latched, &EskfNode::onInitialPose, nullptr, true);
   global_init_final_pose_sub_ = subscribeQueued<geometry_msgs::msg::PoseStamped>(
       "/global_init/debug/final_pose", latched, &EskfNode::onGlobalInitFinalPose, nullptr, true);
-
 }
 
 void EskfNode::createServices()
@@ -379,10 +404,13 @@ void EskfNode::createServices()
   mode_service_ = create_service<eskf_localizer::srv::SetSensorModes>(
       "set_sensor_modes", std::bind(&EskfNode::onSensorModes, this, _1, std::placeholders::_2));
   history_service_ = create_service<eskf_localizer::srv::GetHistoricalPose>(
-      "get_historical_pose", std::bind(&EskfNode::onHistoricalPose, this, _1, std::placeholders::_2));
+      "get_historical_pose",
+      std::bind(&EskfNode::onHistoricalPose, this, _1, std::placeholders::_2));
   relocalize_service_ = create_service<eskf_localizer::srv::Relocalize>(
-      "relocalize", std::bind(&EskfNode::onRelocalize, this, _1, std::placeholders::_2),
-      rclcpp::ServicesQoS(), compute_group_);
+      "relocalize",
+      std::bind(&EskfNode::onRelocalize, this, _1, std::placeholders::_2),
+      rclcpp::ServicesQoS(),
+      compute_group_);
 }
 
 } // namespace eskf_localizer

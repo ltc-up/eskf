@@ -59,8 +59,8 @@ inline bool GnssPositionObservation::valid(const GnssMeasurement& z) const
  * @return Two-dimensional residual and lever-arm Jacobian in 15D error order.
  */
 inline LinearizedObservation GnssPositionObservation::linearize(const EskfState& x,
-                                                         const GnssMeasurement& z,
-                                                         const Eigen::Vector3d& omega) const
+                                                                const GnssMeasurement& z,
+                                                                const Eigen::Vector3d& omega) const
 {
   LinearizedObservation o;
   o.source = "GNSS";
@@ -125,7 +125,9 @@ inline constexpr double kOrientationStdDevRad = M_PI / 180.0;
 /** @brief Reject a full LiDAR pose outside the fixed translation and rotation bounds. */
 inline bool LidarPoseObservation::physicalGate(const Eigen::VectorXd& r)
 {
-  if (r.size() != 6) return false;
+  if (r.size() != 6) {
+    return false;
+  }
   double dp2 = 0., da2 = 0.;
   for (Eigen::Index i = 0; i < 3; ++i) {
     dp2 += r[i] * r[i];
@@ -142,7 +144,7 @@ inline bool LidarPoseObservation::physicalGate(const Eigen::VectorXd& r)
  * @return Residual, 6-by-15 Jacobian and fixed 6-by-6 observation covariance.
  */
 inline LinearizedObservation LidarPoseObservation::linearize(const EskfState& x,
-                                                      const LidarPoseMeasurement& z) const
+                                                             const LidarPoseMeasurement& z) const
 {
   LinearizedObservation o;
   o.source = "LIDAR";
@@ -151,7 +153,8 @@ inline LinearizedObservation LidarPoseObservation::linearize(const EskfState& x,
   o.R = Eigen::MatrixXd::Zero(6, 6);
   // Fixed G2 base-observation covariance; deliberately independent of matcher Hessians.
   o.R.topLeftCorner<3, 3>() = lidar_pose_detail::kPositionVarianceM2 * Eigen::Matrix3d::Identity();
-  o.R.bottomRightCorner<3, 3>() = std::pow(lidar_pose_detail::kOrientationStdDevRad, 2) * Eigen::Matrix3d::Identity();
+  o.R.bottomRightCorner<3, 3>() =
+      std::pow(lidar_pose_detail::kOrientationStdDevRad, 2) * Eigen::Matrix3d::Identity();
   o.residual.head<3>() = z.p_base - (x.p - x.R * lever_);
   o.residual.tail<3>() = so3Log(x.R.transpose() * z.R_base);
   o.H.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();

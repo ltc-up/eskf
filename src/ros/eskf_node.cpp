@@ -47,7 +47,7 @@ EskfNode::EskfNode(const rclcpp::NodeOptions& options)
 }
 
 // Reception-time IMU checks are shared; only the message adapter differs.
-template<class Msg, class Convert>
+template <class Msg, class Convert>
 void EskfNode::receiveImu(const Msg& msg, bool bosch, Convert convert)
 {
   const auto epoch = input_epoch_.load(std::memory_order_acquire);
@@ -59,10 +59,14 @@ void EskfNode::receiveImu(const Msg& msg, bool bosch, Convert convert)
     return;
   }
   const auto stamp = stampNs(msg.header.stamp);
-  enqueueInput(epoch, [this, source, stamp] {
-    std::lock_guard<std::mutex> lock(mutex_);
-    estimator_->record(source, false, stamp, "FRAME_INVALID");
-  }, false, nullptr);
+  enqueueInput(
+      epoch,
+      [this, source, stamp] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        estimator_->record(source, false, stamp, "FRAME_INVALID");
+      },
+      false,
+      nullptr);
 }
 
 void EskfNode::receiveBosch(sensor_msgs::msg::Imu::SharedPtr msg)
@@ -91,16 +95,20 @@ void EskfNode::receivePlanner(std_msgs::msg::Float32MultiArray::SharedPtr msg)
 {
   const auto epoch = input_epoch_.load(std::memory_order_acquire);
   const auto received_ns = now().nanoseconds();
-  enqueueInput(epoch, [this, msg, received_ns] {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (msg->data.size() < 4) {
-      planner_received_ns_ = 0;
-      return;
-    }
-    planner_received_ns_ = received_ns;
-    planner_traj_ = msg->data[1];
-    planner_s_ = msg->data[3];
-  }, false, "PLANNER");
+  enqueueInput(
+      epoch,
+      [this, msg, received_ns] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (msg->data.size() < 4) {
+          planner_received_ns_ = 0;
+          return;
+        }
+        planner_received_ns_ = received_ns;
+        planner_traj_ = msg->data[1];
+        planner_s_ = msg->data[3];
+      },
+      false,
+      "PLANNER");
 }
 
 void EskfNode::onRadarTransforms(tf2_msgs::msg::TFMessage::SharedPtr msg)
@@ -117,7 +125,7 @@ void EskfNode::receiveRadar(size_t i, sensor_msgs::msg::PointCloud2::ConstShared
 }
 
 void EskfNode::onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
-                       std::shared_ptr<std_srvs::srv::SetBool::Response> res)
+                         std::shared_ptr<std_srvs::srv::SetBool::Response> res)
 {
   std::lock_guard<std::mutex> l(mutex_);
   if (!req->data) {
@@ -127,7 +135,9 @@ void EskfNode::onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> 
     activation_requested_ = false;
     activation_wait_reason_.clear();
     active_ = false;
-    if (d_status_) reportD(now().nanoseconds(), RearTracker::Inactive);
+    if (d_status_) {
+      reportD(now().nanoseconds(), RearTracker::Inactive);
+    }
     output_->setPublishingEnabled(false);
     res->success = true;
     res->message = "publication disabled; filtering continues";
@@ -163,8 +173,9 @@ void EskfNode::onTrigger(const std::shared_ptr<std_srvs::srv::SetBool::Request> 
                  activation_wait_reason_;
 }
 
-void EskfNode::onSensorModes(const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
-                       std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res)
+void EskfNode::onSensorModes(
+    const std::shared_ptr<eskf_localizer::srv::SetSensorModes::Request> req,
+    std::shared_ptr<eskf_localizer::srv::SetSensorModes::Response> res)
 {
   const auto old_modes = [this] {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -194,8 +205,9 @@ void EskfNode::onSensorModes(const std::shared_ptr<eskf_localizer::srv::SetSenso
   }
 }
 
-void EskfNode::onHistoricalPose(const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
-                       std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res)
+void EskfNode::onHistoricalPose(
+    const std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Request> req,
+    std::shared_ptr<eskf_localizer::srv::GetHistoricalPose::Response> res)
 {
   std::lock_guard<std::mutex> l(mutex_);
   Estimate e;
@@ -309,7 +321,9 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   }
   const auto snapshot = estimator_->outputSnapshot();
   velocity_adapter_ = {};
-  if(radar_adapter_) radar_adapter_->resetFrames();
+  if (radar_adapter_) {
+    radar_adapter_->resetFrames();
+  }
   pending_radar_.clear();
   trust_ = {};
   // Drop queued callbacks from the old epoch only after a successful reset.
@@ -466,7 +480,9 @@ void EskfNode::enqueueInput(
 /** @brief Process bounded input batches in one mutually exclusive callback group. */
 void EskfNode::requireRestart(const char* reason)
 {
-  if (restart_reason_) return;
+  if (restart_reason_) {
+    return;
+  }
   restart_reason_ = reason;
   active_ = activation_requested_ = false;
   output_->setPublishingEnabled(false);
@@ -484,7 +500,9 @@ void EskfNode::processQueuedInputs()
   last_compute_ros_ns_ = ros_ns;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (restart_reason_) return;
+    if (restart_reason_) {
+      return;
+    }
     if (rewind) {
       ++clock_rewinds_;
       requireRestart("CLOCK_REWIND_RESTART_REQUIRED");
@@ -493,7 +511,9 @@ void EskfNode::processQueuedInputs()
     if (estimator_->expireInitialPose(started, rewind)) {
       logInitializationReport();
     }
-    if (!rewind && pending_radar_.size()) drainRadar();
+    if (!rewind && pending_radar_.size()) {
+      drainRadar();
+    }
   }
   for (size_t processed = 0; processed < kMaxInputsPerTick; ++processed) {
     QueuedInput queued;
@@ -568,7 +588,9 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
     }
     const auto primary_drain = estimator_->drainVelocity(selected.stamp_ns);
     publishVelocityReports(primary_drain);
-    if (pending_radar_.size()) drainRadar();
+    if (pending_radar_.size()) {
+      drainRadar();
+    }
     const auto motion = estimator_->rawMotion(selected.stamp_ns);
     if (motion.velocity_valid) {
       output_->publishRawMotion(step.selected, &motion.velocity, motion.variance);
@@ -596,8 +618,9 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
           handover_history_, selection.switched, selected.stamp_ns, current.x.stamp_ns);
       const bool available = !historical || estimator_->outputAt(selected.stamp_ns, aligned, &held);
       const auto& slot = historical ? aligned : current;
-      if (formal_100hz_ && available && (last_formal_output_ns_ == 0 ||
-          slot.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
+      if (formal_100hz_ && available &&
+          (last_formal_output_ns_ == 0 ||
+           slot.x.stamp_ns / period_ns > last_formal_output_ns_ / period_ns)) {
         output_->publishEstimate(slot, historical ? held : snapshot.held);
         last_formal_output_ns_ = slot.x.stamp_ns;
         formal = &slot;
@@ -606,14 +629,23 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
       const auto state = trackingState(t);
       if (active_) {
         const auto evidence = state == TrackingState::TRACKING && trust_.recoveryAfter() > 0
-            ? estimator_->recoveryPositionStamp(t, trust_.recoveryAfter()) : 0;
-        trust_.observe(slot.x.v.head<2>().norm(), estimator_->opticalFresh(false, t),
-                       estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
-                       state == TrackingState::LOST, t, evidence);
+                                  ? estimator_->recoveryPositionStamp(t, trust_.recoveryAfter())
+                                  : 0;
+        trust_.observe(slot.x.v.head<2>().norm(),
+                       estimator_->opticalFresh(false, t),
+                       estimator_->opticalFresh(true, t),
+                       estimator_->imuDisagreement(),
+                       state == TrackingState::LOST,
+                       t,
+                       evidence);
       }
-      if (rear_output_) publishRearOutput(step.selected, switch_pending, formal, state);
+      if (rear_output_) {
+        publishRearOutput(step.selected, switch_pending, formal, state);
+      }
       switch_pending = false;
-      if (!available && d_status_) reportD(selected.stamp_ns, RearTracker::BadInput);
+      if (!available && d_status_) {
+        reportD(selected.stamp_ns, RearTracker::BadInput);
+      }
     }
   }
   if (activation_requested_) {
@@ -660,7 +692,9 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
       RCLCPP_WARN(get_logger(), "INITIAL_POSE_IGNORED reason=ALREADY_INITIALIZED_USE_RELOCALIZE");
       return;
     }
-    if (!manual_current && pose_stamp_ns <= estimator_->lastRelocalizedPose()) return;
+    if (!manual_current && pose_stamp_ns <= estimator_->lastRelocalizedPose()) {
+      return;
+    }
     const auto serial = estimator_->initializationReport().serial;
     estimator_->acceptInitialPose(
         Eigen::Vector3d(m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
@@ -771,12 +805,14 @@ void EskfNode::onGlobalInitFinalPose(const geometry_msgs::msg::PoseStamped::Shar
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (scan_stamp_ns > now().nanoseconds()) return;
+  if (scan_stamp_ns > now().nanoseconds()) {
+    return;
+  }
   const auto& p = message->pose.position;
   const auto& q = message->pose.orientation;
   try {
-    estimator_->observeGlobalInitScan(scan_stamp_ns, {p.x, p.y, p.z},
-                                      checkedQuaternion(q.x, q.y, q.z, q.w).toRotationMatrix());
+    estimator_->observeGlobalInitScan(
+        scan_stamp_ns, {p.x, p.y, p.z}, checkedQuaternion(q.x, q.y, q.z, q.w).toRotationMatrix());
   } catch (const std::invalid_argument&) {
     RCLCPP_WARN(get_logger(), "Invalid global initialization orientation");
   }
@@ -820,8 +856,8 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
   const auto t = b->stamp_ns;
   const auto ros_ns = now().nanoseconds();
   const auto frontier = estimator_->selectedImu().stamp_ns;
-  const auto decision = pending_radar_.push(t, event_received_, std::move(*b),
-      ros_ns, frontier, std::chrono::steady_clock::now());
+  const auto decision = pending_radar_.push(
+      t, event_received_, std::move(*b), ros_ns, frontier, std::chrono::steady_clock::now());
   if (decision != PendingRadar::Decision::Ready && decision != PendingRadar::Decision::Wait) {
     rejectPendingRadar(decision, t);
     return;
@@ -834,11 +870,20 @@ void EskfNode::rejectPendingRadar(PendingRadar::Decision decision, int64_t stamp
   using D = PendingRadar::Decision;
   const char* reason = "RADAR_PENDING_INVALID_CLOCK";
   switch (decision) {
-    case D::Expired: reason = "RADAR_PENDING_EXPIRED"; break;
-    case D::Future: reason = "RADAR_PENDING_FUTURE_LIMIT"; break;
-    case D::Duplicate: reason = "RADAR_PENDING_DUPLICATE"; break;
-    case D::Capacity: reason = "RADAR_PENDING_CAPACITY"; break;
-    default: break;
+  case D::Expired:
+    reason = "RADAR_PENDING_EXPIRED";
+    break;
+  case D::Future:
+    reason = "RADAR_PENDING_FUTURE_LIMIT";
+    break;
+  case D::Duplicate:
+    reason = "RADAR_PENDING_DUPLICATE";
+    break;
+  case D::Capacity:
+    reason = "RADAR_PENDING_CAPACITY";
+    break;
+  default:
+    break;
   }
   estimator_->record("RADAR", false, stamp_ns, reason);
 }
@@ -851,14 +896,16 @@ void EskfNode::drainRadar()
     pending_radar_.clear();
     return;
   }
-  pending_radar_.drain(now().nanoseconds(), estimator_->selectedImu().stamp_ns,
-      std::chrono::steady_clock::now(), [this](auto d, auto entry) {
-        if (d == PendingRadar::Decision::Ready) {
-          processRadarBundle(entry.payload);
-        } else {
-          rejectPendingRadar(d, entry.stamp_ns);
-        }
-      });
+  pending_radar_.drain(now().nanoseconds(),
+                       estimator_->selectedImu().stamp_ns,
+                       std::chrono::steady_clock::now(),
+                       [this](auto d, auto entry) {
+                         if (d == PendingRadar::Decision::Ready) {
+                           processRadarBundle(entry.payload);
+                         } else {
+                           rejectPendingRadar(d, entry.stamp_ns);
+                         }
+                       });
 }
 
 // Re-evaluate historical sensor eligibility only after a causal prior exists.
@@ -866,9 +913,7 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
 {
   const auto t = b.stamp_ns;
   const auto current = estimator_->current();
-  const auto reject = [&](const char* why) {
-    estimator_->record("RADAR", false, t, why);
-  };
+  const auto reject = [&](const char* why) { estimator_->record("RADAR", false, t, why); };
   const int64_t received_ros_ns = now().nanoseconds();
   const auto ros_age = received_ros_ns - t;
   if (ros_age < 0 || ros_age > 250000000LL || current.x.stamp_ns - t > 200000000LL ||

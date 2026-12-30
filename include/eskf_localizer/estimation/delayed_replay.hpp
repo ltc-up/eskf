@@ -120,12 +120,6 @@ public:
   /** @brief Return the newest state after all committed events. */
   Estimate current() const;
 
-  /** ID of the newest event represented by current(), or zero at the base. */
-  uint64_t currentEventId() const
-  {
-    return events_.empty() ? 0 : events_.back().id;
-  }
-
   /** @brief Return the IMU sample committed with the newest retained snapshot. */
   ImuSample currentImu() const;
 
@@ -147,10 +141,12 @@ public:
     return {latest.estimate, latest.held};
   }
 
-  std::pair<int64_t,int64_t> radarStamps() const {
-    const auto& s=snapshots_.empty()?base_:snapshots_.back();
-    return {s.radar_x_ns,s.radar_y_ns};
+  std::pair<int64_t, int64_t> radarStamps() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    return {s.radar_x_ns, s.radar_y_ns};
   }
+
   /** Final decision for an event still inside the rollback horizon. */
   std::optional<ReplayDecision> finalDecision(uint64_t event_id) const;
 
@@ -168,19 +164,39 @@ public:
   void reset(const Estimate& initial, const ImuSample& held);
 
   // One owner for the entire replay epoch, including historical queries.
-  enum class RearModel { Inertial, DirectionalContact };
-  RearModel rearModel() const { return rear_model_; }
+  enum class RearModel
+  {
+    Inertial,
+    DirectionalContact
+  };
+
+  RearModel rearModel() const
+  {
+    return rear_model_;
+  }
+
   void configureRearModel(RearModel model)
   {
-    if (!events_.empty()) throw std::logic_error("rear model requires empty replay epoch");
+    if (!events_.empty()) {
+      throw std::logic_error("rear model requires empty replay epoch");
+    }
     rear_model_ = model;
   }
-  void configureDirectionalMap(bool enabled, bool sim_zero_bin = true) {
-    if (!events_.empty()) throw std::logic_error("map policy requires empty replay epoch");
+
+  void configureDirectionalMap(bool enabled, bool sim_zero_bin = true)
+  {
+    if (!events_.empty()) {
+      throw std::logic_error("map policy requires empty replay epoch");
+    }
     directional_map_ = enabled;
     directional_sim_zero_bin_ = sim_zero_bin;
   }
-  bool directionalMapEnabled() const { return directional_map_; }
+
+  bool directionalMapEnabled() const
+  {
+    return directional_map_;
+  }
+
   LowSpeedGate rearStatus() const
   {
     return snapshots_.empty() ? base_.rear : snapshots_.back().rear;
@@ -188,11 +204,13 @@ public:
 
   /** @brief Configure replay-owned Radar qualification/handoff for a new epoch. */
   void configureHandoff(const RadarHandoffConfig& config);
+
   RadarHandoffState handoffState() const
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
     return s.handoff;
   }
+
   struct MapHealth
   {
     int64_t full_ns = 0;
@@ -200,10 +218,17 @@ public:
     double forward = 0.;
     double lateral = 0.;
     double heading = 0.;
-    bool horizontalObserved() const { return rows == 6 && forward > 0. && lateral > 0.; }
+
+    bool horizontalObserved() const
+    {
+      return rows == 6 && forward > 0. && lateral > 0.;
+    }
+
     bool limited(double speed, double variance) const
     {
-      if (!rows || (forward >= 1. && lateral >= 1.)) return false;
+      if (!rows || (forward >= 1. && lateral >= 1.)) {
+        return false;
+      }
       return !full_ns || !std::isfinite(variance) || variance > .5 ||
              (!horizontalObserved() && speed >= .1);
     }
@@ -244,9 +269,9 @@ private:
     LowSpeedGate rear{};
     DirectionalMapGate map_gate{};
     MapHealth map_health{};
-    int64_t velocity_x_owner_ns = 0;  // actual accepted Wheel or Kistler X, exact Header only
+    int64_t velocity_x_owner_ns = 0; // actual accepted Wheel or Kistler X, exact Header only
     int64_t radar_last_kistler_y_ns = 0;
-    int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;
+    int64_t radar_last_kistler_x_ns = 0, radar_x_ns = 0, radar_y_ns = 0;
     RadarOwnership ownership{};
     RadarHandoffState handoff{};
   };

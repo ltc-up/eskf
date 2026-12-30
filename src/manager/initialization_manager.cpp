@@ -9,7 +9,7 @@ namespace {
 constexpr int64_t kInitializationHistoryNs = 6000000000LL;
 constexpr size_t kMaxInitializationImuHistory = 4096;
 constexpr int64_t kSeedImuMaxAgeNs = 50000000LL;
-}
+} // namespace
 
 /** @brief Cache a map-to-base pose and preserve the pose message Header time. */
 void InitializationManager::setPose(const Eigen::Vector3d& p, const Eigen::Matrix3d& R, int64_t t)
@@ -118,6 +118,7 @@ Estimate InitializationManager::initial(const Eigen::Vector3d& lever,
   e.P = initialCovariance();
   return e;
 }
+
 void InitializationManager::recordImuHistory(const ImuSample& sample)
 {
   if (sample.stamp_ns > 0 &&
@@ -158,7 +159,9 @@ const ImuSample* InitializationManager::imuNear(int64_t target_ns, const ImuSamp
  * fallback. Seeds use the same lever-arm physics and observation variance as
  * the running filter; no synthetic lateral velocity is introduced.
  */
-InitializationManager::VelocitySeed InitializationManager::velocitySeedAt(int64_t target_ns, const ImuSample* latest,
+InitializationManager::VelocitySeed
+InitializationManager::velocitySeedAt(int64_t target_ns,
+                                      const ImuSample* latest,
                                       const Eigen::Vector3d& imu_in_base,
                                       const Eigen::Vector3d& optical_in_imu,
                                       const Eigen::Matrix3d& R_imu_optical) const
@@ -257,17 +260,20 @@ void InitializationManager::clearHistory()
   wheel_history_.clear();
 }
 
-InitializationManager::Plan InitializationManager::prepare(
-    const ImuSample& latest, const Eigen::Vector3d& imu_in_base,
-    const Eigen::Vector3d& optical_in_imu, const Eigen::Matrix3d& R_imu_optical,
-    int64_t max_future_ns)
+InitializationManager::Plan InitializationManager::prepare(const ImuSample& latest,
+                                                           const Eigen::Vector3d& imu_in_base,
+                                                           const Eigen::Vector3d& optical_in_imu,
+                                                           const Eigen::Matrix3d& R_imu_optical,
+                                                           int64_t max_future_ns)
 {
   Plan plan;
   plan.timing = resolveTiming();
   const auto& timing = plan.timing;
   // Wait for the next physical IMU Header within one bridgeable gap.
   if ((timing.pose_age_ns < -kCurrentPoseToleranceNs && timing.pose_age_ns >= -max_future_ns) ||
-      !timing.decided) return plan;
+      !timing.decided) {
+    return plan;
+  }
   report_ = {};
   report_.serial = ++serial_;
   report_.pose_stamp_ns = poseStamp();
@@ -302,8 +308,9 @@ InitializationManager::Plan InitializationManager::prepare(
     const double sigma_m = 2.0 * age_s;
     plan.estimate.P.block<3, 3>(0, 0).diagonal().array() += sigma_m * sigma_m;
   }
-  if (timing.repropagate) plan.held = imu_history_[timing.first_replay_index - 1];
-  else {
+  if (timing.repropagate) {
+    plan.held = imu_history_[timing.first_replay_index - 1];
+  } else {
     plan.held = latest;
     plan.held.stamp_ns = plan.estimate.x.stamp_ns;
   }
@@ -355,8 +362,9 @@ void InitializationManager::clearStationaryEvidence()
   stationary_evidence_ns_ = 0;
 }
 
-void InitializationManager::updateStationaryEvidence(const ImuSample& imu, bool have_imu,
-                                                        const StateMachine::FusionCache& motion)
+void InitializationManager::updateStationaryEvidence(const ImuSample& imu,
+                                                     bool have_imu,
+                                                     const StateMachine::FusionCache& motion)
 {
   constexpr int64_t freshness_ns = 100000000LL;
   constexpr double max_speed_m_s = 0.2;
@@ -365,9 +373,9 @@ void InitializationManager::updateStationaryEvidence(const ImuSample& imu, bool 
                                     motion.velocity_receive.time_since_epoch().count() > 0 &&
                                     std::chrono::steady_clock::now() - motion.velocity_receive <=
                                         std::chrono::nanoseconds(freshness_ns);
-  const bool lateral_recent =
-      motion.have_lateral && motion.lateral_stamp_ns > 0 && imu.stamp_ns > 0 &&
-      std::abs(imu.stamp_ns - motion.lateral_stamp_ns) <= freshness_ns;
+  const bool lateral_recent = motion.have_lateral && motion.lateral_stamp_ns > 0 &&
+                              imu.stamp_ns > 0 &&
+                              std::abs(imu.stamp_ns - motion.lateral_stamp_ns) <= freshness_ns;
   if (!have_imu || !selected_speed_valid || imu.stamp_ns <= 0 ||
       std::abs(imu.stamp_ns - motion.velocity_stamp_ns) > freshness_ns ||
       std::abs(motion.velocity.x()) > max_speed_m_s ||
@@ -385,8 +393,9 @@ void InitializationManager::updateStationaryEvidence(const ImuSample& imu, bool 
   stationary_evidence_ns_ = evidence_ns;
 }
 
-void InitializationManager::observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
-                                           const Eigen::Matrix3d& rotation)
+void InitializationManager::observeGlobalInitScan(int64_t stamp_ns,
+                                                  const Eigen::Vector3d& position,
+                                                  const Eigen::Matrix3d& rotation)
 {
   if (stamp_ns > last_global_init_scan_ns_ && position.allFinite() && rotation.allFinite()) {
     scan_position_ = position;
@@ -398,7 +407,8 @@ void InitializationManager::observeGlobalInitScan(int64_t stamp_ns, const Eigen:
 bool InitializationManager::acceptPose(const Eigen::Vector3d& p_base,
                                        const Eigen::Matrix3d& R,
                                        int64_t pose_stamp_ns,
-                                       SteadyClock::time_point received, bool have_imu)
+                                       SteadyClock::time_point received,
+                                       bool have_imu)
 {
   if (pose_stamp_ns < 0 || !p_base.allFinite() || !R.allFinite()) {
     return false;
@@ -417,10 +427,14 @@ bool InitializationManager::acceptPose(const Eigen::Vector3d& p_base,
   return true;
 }
 
-std::optional<Estimate> InitializationManager::prepareRelocalization(
-    const RelocalizationRequest& request, const ImuSample& imu, bool have_imu,
-    SteadyClock::time_point imu_receive, const StateMachine::FusionCache& motion,
-    const Eigen::Vector3d& imu_in_base, std::string& reason)
+std::optional<Estimate>
+InitializationManager::prepareRelocalization(const RelocalizationRequest& request,
+                                             const ImuSample& imu,
+                                             bool have_imu,
+                                             SteadyClock::time_point imu_receive,
+                                             const StateMachine::FusionCache& motion,
+                                             const Eigen::Vector3d& imu_in_base,
+                                             std::string& reason)
 {
   constexpr int64_t input_fresh_ns = 100000000LL;
   constexpr int64_t pose_fresh_ns = 5000000000LL;
@@ -444,9 +458,8 @@ std::optional<Estimate> InitializationManager::prepareRelocalization(
     reason = "NO_FRESH_VALID_PLANAR_SPEED";
     return std::nullopt;
   }
-  const bool lateral_recent =
-      motion.have_lateral && motion.lateral_stamp_ns > 0 &&
-      std::abs(motion.lateral_stamp_ns - imu.stamp_ns) <= input_fresh_ns;
+  const bool lateral_recent = motion.have_lateral && motion.lateral_stamp_ns > 0 &&
+                              std::abs(motion.lateral_stamp_ns - imu.stamp_ns) <= input_fresh_ns;
   if (std::abs(motion.velocity.x()) > 0.2 ||
       (lateral_recent && std::abs(motion.velocity.y()) > 0.2) || imu.omega.norm() > 0.05) {
     reason = "MOTION_DETECTED";

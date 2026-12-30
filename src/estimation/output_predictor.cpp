@@ -94,11 +94,7 @@ bool OutputPredictor::advance(const ImuSample& imu, const Estimate& posterior)
     return ready();
   }
   const double dt_s = gap_ns * 1e-9;
-  if (!applyFeedback(output,
-                     posterior,
-                     dt_s,
-                     feedback_tau_s_,
-                     error_)) {
+  if (!applyFeedback(output, posterior, dt_s, feedback_tau_s_, error_)) {
     return false;
   }
   history_.push_back({std::move(output), imu});
@@ -127,16 +123,21 @@ bool OutputPredictor::at(int64_t stamp_ns, Estimate& output, ImuSample& held) co
   return advanceHeld(output, held, stamp_ns, noise_);
 }
 
-ContinuousRearOutput::Update ContinuousRearOutput::advance(
-    const ImuSample& imu, const Estimate* aligned, const Estimate* formal,
-    int64_t pose_epoch, bool switched, bool active)
+ContinuousRearOutput::Update ContinuousRearOutput::advance(const ImuSample& imu,
+                                                           const Estimate* aligned,
+                                                           const Estimate* formal,
+                                                           int64_t pose_epoch,
+                                                           bool switched,
+                                                           bool active)
 {
   const bool gap = last_imu_ns_ > 0 &&
-      (imu.stamp_ns <= last_imu_ns_ || imu.stamp_ns - last_imu_ns_ > 50000000LL);
+                   (imu.stamp_ns <= last_imu_ns_ || imu.stamp_ns - last_imu_ns_ > 50000000LL);
   const bool pose_reset = pose_epoch > 0 && pose_epoch != pose_epoch_ns_;
   last_imu_ns_ = imu.stamp_ns;
   pose_epoch_ns_ = pose_epoch;
-  if (pose_reset) begin_ = true;
+  if (pose_reset) {
+    begin_ = true;
+  }
   Update result;
   result.stamp_ns = imu.stamp_ns;
   if (!aligned) {
@@ -152,16 +153,22 @@ ContinuousRearOutput::Update ContinuousRearOutput::advance(
     return result;
   }
   if (!active) {
-    if (tracker_.status != RearTracker::Inactive) result.status = RearTracker::Inactive;
+    if (tracker_.status != RearTracker::Inactive) {
+      result.status = RearTracker::Inactive;
+    }
     predictor_.reset(*aligned, imu);
     return result;
   }
-  if (formal) return track(imu, *formal, *aligned, switched);
+  if (formal) {
+    return track(imu, *formal, *aligned, switched);
+  }
   return result;
 }
 
-ContinuousRearOutput::Update ContinuousRearOutput::track(
-    const ImuSample& imu, const Estimate& formal, const Estimate& aligned, bool switched)
+ContinuousRearOutput::Update ContinuousRearOutput::track(const ImuSample& imu,
+                                                         const Estimate& formal,
+                                                         const Estimate& aligned,
+                                                         bool switched)
 {
   const auto t = imu.stamp_ns;
   const auto slot = formal.x.stamp_ns;
@@ -179,12 +186,12 @@ ContinuousRearOutput::Update ContinuousRearOutput::track(
   auto update = [&](const Estimate& e, bool begin) {
     const auto& x = shadow.x;
     const Eigen::Vector3d v = x.v - x.R * ((u.omega - x.bg).cross(imu_in_base_));
-    return tracker_.update(e.x.stamp_ns, begin, true, rear(e), v.head<2>(),
-                           std::atan2(x.R(1, 0), x.R(0, 0)));
+    return tracker_.update(
+        e.x.stamp_ns, begin, true, rear(e), v.head<2>(), std::atan2(x.R(1, 0), x.R(0, 0)));
   };
-  if (!begin_ && switched && slot - tracker_.last > 50000000LL &&
-      t > tracker_.last && t < slot)
+  if (!begin_ && switched && slot - tracker_.last > 50000000LL && t > tracker_.last && t < slot) {
     update(aligned, false);
+  }
   const int count = static_cast<int>(std::ceil((slot - t) * 1e-9 / .025));
   for (int i = 0; i < count; ++i) {
     if (!propagate(shadow, u, (slot - t) * 1e-9 / count, ImuNoise{})) {
@@ -208,9 +215,15 @@ ContinuousRearOutput::Update ContinuousRearOutput::track(
 
 ContinuousRearOutput::Delivery ContinuousRearOutput::delivery(int64_t t) const
 {
-  if (tracker_.status != RearTracker::Valid) return Delivery::Ok;
-  if (t < input_ns_) return Delivery::Rewind;
-  if (t - input_ns_ > 50000000LL) return Delivery::Timeout;
+  if (tracker_.status != RearTracker::Valid) {
+    return Delivery::Ok;
+  }
+  if (t < input_ns_) {
+    return Delivery::Rewind;
+  }
+  if (t - input_ns_ > 50000000LL) {
+    return Delivery::Timeout;
+  }
   return Delivery::Ok;
 }
 

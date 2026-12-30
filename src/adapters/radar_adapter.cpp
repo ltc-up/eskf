@@ -52,15 +52,16 @@ void RadarAdapter::resetFrames()
   last_stamp_ = {};
 }
 
-std::optional<RadarAdapter::Bundle>
-RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& reason, int64_t sync_ns)
+std::optional<RadarAdapter::Bundle> RadarAdapter::ingest(size_t i,
+                                                         const Cloud::ConstSharedPtr& cloud,
+                                                         std::string& reason,
+                                                         int64_t sync_ns)
 {
   if (sync_ns < kSyncNs || sync_ns > 10000000) {
     reason = "SYNC_CONFIG";
     return {};
   }
-  if (i >= 4 || !cloud ||
-      cloud->header.frame_id != frames[i]) {
+  if (i >= 4 || !cloud || cloud->header.frame_id != frames[i]) {
     reason = "FRAME_INVALID";
     return {};
   }
@@ -186,8 +187,8 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
   return result;
 }
 
-RadarLateralMeasurement RadarAdapter::measurement(const Bundle& b, double lateral_stddev_mps,
-                                                     int64_t evidence_available_ns)
+RadarLateralMeasurement
+RadarAdapter::measurement(const Bundle& b, double lateral_stddev_mps, int64_t evidence_available_ns)
 {
   const auto t = b.stamp_ns;
   const auto fit = fitRadarFa24R0(b.points);
@@ -202,7 +203,8 @@ RadarLateralMeasurement RadarAdapter::measurement(const Bundle& b, double latera
   z.planar_evidence_valid = true;
   z.planar_evidence_mps = fit.motion.head<2>();
   z.evidence_available_ns = evidence_available_ns;
-  z.quality_points = std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
+  z.quality_points =
+      std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
   return z;
 }
 

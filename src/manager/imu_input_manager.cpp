@@ -114,8 +114,9 @@ ImuSelection ImuInputManager::ingestBosch(const ImuSample& raw)
     if (last_vectornav_->stamp_ns <= t) {
       // Acceleration also includes lever-arm and asynchronous vibration terms.
       if (gyro_difference.norm() >= kMaximumPairedGyroDifferenceRadS) {
-        if (!conflict_start_ || t - conflict_last_ > config_.bosch_timeout_ns)
+        if (!conflict_start_ || t - conflict_last_ > config_.bosch_timeout_ns) {
           conflict_start_ = t;
+        }
         conflict_last_ = t;
         disagreement_ = t - conflict_start_ >= 100000000LL;
       } else {
@@ -239,20 +240,27 @@ void ImuInputManager::confirmCommitted(int64_t stamp_ns)
 
 bool ImuInputManager::bridgeLost() const
 {
-  if (!bosch_unusable_ || last_output_ns_ <= 0) return false;
-  if (!config_.vectornav_fallback) return true;
+  if (!bosch_unusable_ || last_output_ns_ <= 0) {
+    return false;
+  }
+  if (!config_.vectornav_fallback) {
+    return true;
+  }
   // Both streams are strictly increasing. Only a buffered or still outstanding
   // backup sample can bridge the first missing interval.
   for (const auto& sample : vectornav_history_) {
-    if (sample.stamp_ns > last_output_ns_)
+    if (sample.stamp_ns > last_output_ns_) {
       return sample.stamp_ns - last_output_ns_ > kMaximumImuGapNs;
+    }
   }
   return false;
 }
 
 bool ImuInputManager::bothUnavailable(int64_t now_ns) const
 {
-  if (bridgeLost()) return true;
+  if (bridgeLost()) {
+    return true;
+  }
   // Freshness is compared with ROS time; an uncalibrated backup is not usable.
   const auto fresh = [&](const std::optional<ImuSample>& candidate) {
     return candidate && candidate->stamp_ns <= now_ns &&
@@ -260,7 +268,8 @@ bool ImuInputManager::bothUnavailable(int64_t now_ns) const
   };
   const bool bosch_fresh = !bosch_unusable_ && fresh(last_bosch_);
   const bool vectornav_fresh = config_.vectornav_fallback &&
-      calibration_pairs_ >= config_.calibration_min_pairs && fresh(last_vectornav_);
+                               calibration_pairs_ >= config_.calibration_min_pairs &&
+                               fresh(last_vectornav_);
   return !bosch_fresh && !vectornav_fresh;
 }
 

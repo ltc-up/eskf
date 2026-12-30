@@ -14,7 +14,6 @@
 
 namespace eskf_localizer {
 
-
 /**
  * @brief Build the initial IMU-origin state from map/base pose and first IMU.
  *
@@ -97,17 +96,34 @@ public:
    * @param imu_history Chronological valid IMU samples retained before init.
    */
   InitTiming resolveTiming(const std::vector<ImuSample>& imu_history) const;
-  InitTiming resolveTiming() const { return resolveTiming(imu_history_); }
+
+  InitTiming resolveTiming() const
+  {
+    return resolveTiming(imu_history_);
+  }
 
   // Candidate histories exist only for initialization; running replay owns
   // all committed observations. The coordinator may read the replay suffix.
   void recordImuHistory(const ImuSample& sample);
   void recordSeedCandidate(const OpticalVelocityMeasurement& sample);
   void recordSeedCandidate(const WheelVelocityMeasurement& sample);
-  const std::vector<ImuSample>& imuHistory() const { return imu_history_; }
+
+  const std::vector<ImuSample>& imuHistory() const
+  {
+    return imu_history_;
+  }
+
   void clearHistory();
-  void clearOpticalHistory() { optical_history_.clear(); }
-  void clearWheelHistory() { wheel_history_.clear(); }
+
+  void clearOpticalHistory()
+  {
+    optical_history_.clear();
+  }
+
+  void clearWheelHistory()
+  {
+    wheel_history_.clear();
+  }
 
   struct VelocitySeed
   {
@@ -116,11 +132,12 @@ public:
     std::string source = "none";
     double vx = 0.;
   };
-  VelocitySeed velocitySeedAt(int64_t target_ns, const ImuSample* latest,
+
+  VelocitySeed velocitySeedAt(int64_t target_ns,
+                              const ImuSample* latest,
                               const Eigen::Vector3d& imu_in_base,
                               const Eigen::Vector3d& optical_in_imu,
                               const Eigen::Matrix3d& R_imu_optical) const;
-
 
   /** @brief Construct initial state and frozen initial covariance.
    *  @param lever IMU origin expressed in base_link coordinates, metres.
@@ -157,14 +174,27 @@ public:
   };
 
   using SteadyClock = std::chrono::steady_clock;
-  const InitializationReport& report() const { return report_; }
-  int64_t lastPoseStamp() const { return last_relocalized_pose_ns_; }
-  bool acceptPose(const Eigen::Vector3d& position, const Eigen::Matrix3d& rotation,
-                  int64_t stamp_ns, SteadyClock::time_point received, bool have_imu);
+
+  const InitializationReport& report() const
+  {
+    return report_;
+  }
+
+  int64_t lastPoseStamp() const
+  {
+    return last_relocalized_pose_ns_;
+  }
+
+  bool acceptPose(const Eigen::Vector3d& position,
+                  const Eigen::Matrix3d& rotation,
+                  int64_t stamp_ns,
+                  SteadyClock::time_point received,
+                  bool have_imu);
   bool expirePose(SteadyClock::time_point now, bool rewind);
   void resetEpoch();
 
-  struct Plan {
+  struct Plan
+  {
     bool ready = false;
     InitTiming timing;
     Estimate estimate;
@@ -172,21 +202,29 @@ public:
     VelocitySeed seed;
     std::string health_rejection;
   };
-  Plan prepare(const ImuSample& latest, const Eigen::Vector3d& imu_in_base,
-               const Eigen::Vector3d& optical_in_imu, const Eigen::Matrix3d& R_imu_optical,
+
+  Plan prepare(const ImuSample& latest,
+               const Eigen::Vector3d& imu_in_base,
+               const Eigen::Vector3d& optical_in_imu,
+               const Eigen::Matrix3d& R_imu_optical,
                int64_t max_future_ns);
   void rejectAttempt(const std::string& reason);
   void finish(const Plan& plan, int64_t frontier_ns);
 
   void clearStationaryEvidence();
-  void updateStationaryEvidence(const ImuSample& imu, bool have_imu,
+  void updateStationaryEvidence(const ImuSample& imu,
+                                bool have_imu,
                                 const StateMachine::FusionCache& motion);
-  void observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
+  void observeGlobalInitScan(int64_t stamp_ns,
+                             const Eigen::Vector3d& position,
                              const Eigen::Matrix3d& rotation);
   std::optional<Estimate> prepareRelocalization(const RelocalizationRequest& request,
-      const ImuSample& imu, bool have_imu, SteadyClock::time_point imu_receive,
-      const StateMachine::FusionCache& motion, const Eigen::Vector3d& imu_in_base,
-      std::string& reason);
+                                                const ImuSample& imu,
+                                                bool have_imu,
+                                                SteadyClock::time_point imu_receive,
+                                                const StateMachine::FusionCache& motion,
+                                                const Eigen::Vector3d& imu_in_base,
+                                                std::string& reason);
   void commitRelocalization(int64_t pose_stamp_ns);
 
 private:

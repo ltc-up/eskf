@@ -25,8 +25,15 @@ public:
   {
   }
 
-  static bool validFrame(const sensor_msgs::msg::Imu& msg) { return msg.header.frame_id == "imu_bosch"; }
-  static bool validFrame(const vectornav_msgs::msg::ImuGroup& msg) { return msg.header.frame_id == "vectornav"; }
+  static bool validFrame(const sensor_msgs::msg::Imu& msg)
+  {
+    return msg.header.frame_id == "imu_bosch";
+  }
+
+  static bool validFrame(const vectornav_msgs::msg::ImuGroup& msg)
+  {
+    return msg.header.frame_id == "vectornav";
+  }
 
   /** @brief Convert Bosch raw values while preserving the Header timestamp. */
   ImuSample bosch(const sensor_msgs::msg::Imu& msg) const;
@@ -38,7 +45,6 @@ private:
   /// Fixed sensor-to-base rotation; translation does not affect vector quantities.
   Eigen::Matrix3d R_;
 };
-
 
 /** @brief Rotate Bosch angular rate and specific force into the ESKF body axes. */
 inline ImuSample ImuAdapter::bosch(const sensor_msgs::msg::Imu& m) const

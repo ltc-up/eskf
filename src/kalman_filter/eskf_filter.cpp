@@ -19,8 +19,7 @@ constexpr double kMaximumAccelBiasCorrectionMps2 = 0.3;
  * @param o Measurement residual, Jacobian, covariance and optional NIS limit.
  * @return Acceptance and a stable reason code; NIS is populated after a valid solve.
  */
-UpdateResult
-josephUpdate(Estimate& e, const LinearizedObservation& o)
+UpdateResult josephUpdate(Estimate& e, const LinearizedObservation& o)
 {
   UpdateResult out;
   const auto n = o.residual.size();
@@ -45,7 +44,9 @@ josephUpdate(Estimate& e, const LinearizedObservation& o)
   out.measurement_covariance = o.R;
   const Eigen::MatrixXd projected_state_covariance = o.H * e.P * o.H.transpose();
   const Eigen::MatrixXd S = projected_state_covariance + o.R;
-  if (o.capture_update_matrices) out.innovation_covariance = S;
+  if (o.capture_update_matrices) {
+    out.innovation_covariance = S;
+  }
   if (!S.allFinite()) {
     out.reason = "INVALID_S";
     return out;
@@ -65,7 +66,9 @@ josephUpdate(Estimate& e, const LinearizedObservation& o)
     return out;
   }
   const Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
-  if (o.capture_update_matrices) out.kalman_gain = kalman_gain;
+  if (o.capture_update_matrices) {
+    out.kalman_gain = kalman_gain;
+  }
   const Vector15 error_correction = kalman_gain * o.residual;
   // Keep the established correction-domain guard: attitude rad, gyro bias
   // rad/s and accelerometer bias m/s^2 are bounded before any state mutation.

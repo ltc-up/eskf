@@ -26,8 +26,8 @@ static builtin_interfaces::msg::Time toStamp(int64_t ns)
  * @param n Node owning publishers and output topic parameters.
  * @param lever IMU origin in base_link coordinates, metres.
  */
-OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever,
-                             bool continuous_enabled) : lever_(lever)
+OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever, bool continuous_enabled)
+    : lever_(lever)
 {
   odom_ =
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
@@ -52,7 +52,6 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever,
       n.get_parameter("topics.acc_compat").as_string(), 10);
 }
 
-
 /**
  * @brief Publish map/base_link Odometry shifted from the IMU state reference point.
  * @param e Current IMU-origin estimate and 15-by-15 covariance.
@@ -73,13 +72,13 @@ void OutputAdapter::publishSeed(const Estimate& e, const ImuSample& imu)
   publishOdometry(e, imu, seed_);
 }
 
-
 void OutputAdapter::publishD(const Estimate& state, const ImuSample& held)
 {
   // Tracking a posterior does not provide a calibrated output covariance.
-  if (publishing_enabled_.load() && shadow_d_) publishOdometry(state, held, shadow_d_, false);
+  if (publishing_enabled_.load() && shadow_d_) {
+    publishOdometry(state, held, shadow_d_, false);
+  }
 }
-
 
 geometry_msgs::msg::PoseWithCovariance OutputAdapter::basePose(const Estimate& e,
                                                                bool covariance_available) const
@@ -118,7 +117,9 @@ geometry_msgs::msg::PoseWithCovariance OutputAdapter::basePose(const Estimate& e
 void OutputAdapter::publishOdometry(
     const Estimate& e,
     const ImuSample& imu,
-    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target, bool covariance_available, const char* frame)
+    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target,
+    bool covariance_available,
+    const char* frame)
 {
   nav_msgs::msg::Odometry m;
   m.header.stamp = toStamp(e.x.stamp_ns);

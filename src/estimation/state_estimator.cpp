@@ -40,20 +40,28 @@ constexpr auto kPendingRetryBudget = std::chrono::milliseconds(3);
  */
 bool StateEstimator::initializeIfReady(std::string* rejection)
 {
-  if (rejection) rejection->clear();
+  if (rejection) {
+    rejection->clear();
+  }
   const auto now = SteadyClock::now();
   if (expireInitialPose(now)) {
-    if (rejection) *rejection = init_.report().rejection;
+    if (rejection) {
+      *rejection = init_.report().rejection;
+    }
     return false;
   }
   if (!init_.ready() || initialized() ||
-      now - last_selected_imu_steady_ > std::chrono::milliseconds(100)) return false;
-  const auto plan = init_.prepare(last_imu_, imu_in_base_, optical_in_imu_, R_imu_optical_,
-                                  ImuInputManager::kMaximumImuGapNs);
+      now - last_selected_imu_steady_ > std::chrono::milliseconds(100)) {
+    return false;
+  }
+  const auto plan = init_.prepare(
+      last_imu_, imu_in_base_, optical_in_imu_, R_imu_optical_, ImuInputManager::kMaximumImuGapNs);
   if (!plan.ready) {
     if (!plan.health_rejection.empty()) {
       health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns, plan.health_rejection);
-      if (rejection) *rejection = init_.report().rejection;
+      if (rejection) {
+        *rejection = init_.report().rejection;
+      }
     }
     return false;
   }
@@ -61,15 +69,21 @@ bool StateEstimator::initializeIfReady(std::string* rejection)
     std::string reason;
     if (!repropagateFromPose(plan.timing, plan.estimate, plan.held, reason)) {
       init_.rejectAttempt(reason);
-      health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns,
+      health_.record("INITIALIZATION",
+                     false,
+                     init_.report().pose_stamp_ns,
                      "INITIALIZATION_REJECTED:" + reason);
-      if (rejection) *rejection = reason;
+      if (rejection) {
+        *rejection = reason;
+      }
       return false;
     }
   } else {
     replay_.reset(plan.estimate, plan.held);
   }
-  health_.record("INITIALIZATION", true, plan.estimate.x.stamp_ns,
+  health_.record("INITIALIZATION",
+                 true,
+                 plan.estimate.x.stamp_ns,
                  plan.timing.repropagate ? "REPROPAGATED" : "INITIALIZED");
   init_.finish(plan, replay_.current().x.stamp_ns);
   return true;
@@ -83,7 +97,8 @@ bool StateEstimator::repropagateFromPose(const InitializationManager::InitTiming
 {
   replay_.reset(initial, held);
   for (size_t i = timing.first_replay_index; i < init_.imuHistory().size(); ++i) {
-    const auto result = submit({init_.imuHistory()[i].stamp_ns, nextEventId(), init_.imuHistory()[i]}, "IMU");
+    const auto result =
+        submit({init_.imuHistory()[i].stamp_ns, nextEventId(), init_.imuHistory()[i]}, "IMU");
     if (!result.accepted) {
       reason = "INITIALIZATION_IMU_HISTORY_GAP";
       replay_.reset(Estimate{}, ImuSample{});
@@ -123,20 +138,15 @@ StateEstimator::Submission StateEstimator::submit(const SensorEvent& event,
       if (pending_observations_.size() > kMaxPendingObservations) {
         auto expired = pending_observations_.front();
         pending_observations_.pop_front();
-        complete(report,
-                 expired.event,
-                 expired.source,
-                 {false, "PENDING_CAPACITY_EXCEEDED", 0, {}});
+        complete(
+            report, expired.event, expired.source, {false, "PENDING_CAPACITY_EXCEEDED", 0, {}});
       }
     }
     report.pending_count = pending_observations_.size();
     return report;
   }
   report.accepted = result.accepted;
-  complete(report,
-           event,
-           source,
-           result);
+  complete(report, event, source, result);
   report.pending_count = pending_observations_.size();
   return report;
 }
@@ -173,8 +183,9 @@ void StateEstimator::dispatchVelocity(const VelocitySelection& selection, Veloci
 StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 {
   VelocityReports reports;
-  const auto modes = modes_.get();
-  const auto selected = velocity_input_.drain(now_ns, modes.use_kistler, modes.use_wheel_fallback);
+  const auto sensor_modes = modes_.get();
+  const auto selected =
+      velocity_input_.drain(now_ns, sensor_modes.use_kistler, sensor_modes.use_wheel_fallback);
   if (!velocity_input_.lastKistlerStamp() ||
       now_ns - velocity_input_.lastKistlerStamp() > VelocityInputManager::kWindowNs) {
     for (const auto& event : selected.events) {
@@ -190,7 +201,9 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 StateEstimator::VelocityReports
 StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
 {
-  if (!modes_.get().use_kistler) return {};
+  if (!modes_.get().use_kistler) {
+    return {};
+  }
   if (replay_.current().x.stamp_ns == 0) {
     init_.recordSeedCandidate(sample);
   }
@@ -206,7 +219,9 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
 
 StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocityMeasurement& sample)
 {
-  if (!modes_.get().use_wheel_fallback) return {};
+  if (!modes_.get().use_wheel_fallback) {
+    return {};
+  }
   if (replay_.current().x.stamp_ns == 0) {
     init_.recordSeedCandidate(sample);
   }
@@ -283,16 +298,13 @@ void StateEstimator::retryPending(Submission& report)
   const int64_t initial_frontier_ns = replay_.current().x.stamp_ns;
   size_t retry_count = 0;
   for (auto it = pending_observations_.begin(); it != pending_observations_.end();) {
-    const auto modes = modes_.get();
-    const bool disabled = (it->source == "LIDAR" && !modes.use_lidar_pose) ||
-                          (it->source == "KISTLER" && !modes.use_kistler) ||
-                          (it->source == "WHEEL" && !modes.use_wheel_fallback) ||
-                          (it->source == "GNSS" && modes.use_gnss == 0);
+    const auto sensor_modes = modes_.get();
+    const bool disabled = (it->source == "LIDAR" && !sensor_modes.use_lidar_pose) ||
+                          (it->source == "KISTLER" && !sensor_modes.use_kistler) ||
+                          (it->source == "WHEEL" && !sensor_modes.use_wheel_fallback) ||
+                          (it->source == "GNSS" && sensor_modes.use_gnss == 0);
     if (disabled) {
-      complete(report,
-               it->event,
-               it->source,
-               {false, "MODE_DISABLED", 0, {}});
+      complete(report, it->event, it->source, {false, "MODE_DISABLED", 0, {}});
       it = pending_observations_.erase(it);
       continue;
     }
@@ -319,10 +331,7 @@ void StateEstimator::retryPending(Submission& report)
       ++it;
       continue;
     }
-    complete(report,
-             it->event,
-             it->source,
-             result);
+    complete(report, it->event, it->source, result);
     it = pending_observations_.erase(it);
   }
 }
@@ -330,10 +339,14 @@ void StateEstimator::retryPending(Submission& report)
 bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
 {
   const auto old = modes_.get();
-  if (!modes_.set(modes, reason)) return false;
+  if (!modes_.set(modes, reason)) {
+    return false;
+  }
   const bool optical = old.use_kistler != modes.use_kistler;
   const bool wheel = old.use_wheel_fallback != modes.use_wheel_fallback;
-  if (!optical && !wheel) return true;
+  if (!optical && !wheel) {
+    return true;
+  }
 
   // Keep the posterior and physical replay events. Retire only live eligibility
   // and decision records that could resurrect it on a later replay revision.
@@ -346,7 +359,9 @@ bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
       pending_observations_.end());
   velocity_input_.reset();
   clearStationaryEvidence();
-  if (optical) init_.clearOpticalHistory();
+  if (optical) {
+    init_.clearOpticalHistory();
+  }
   if (wheel) {
     init_.clearWheelHistory();
   }
@@ -367,19 +382,23 @@ void StateEstimator::complete(Submission& report,
                               const ReplayResult& result)
 {
   if (!result.revised_decisions.empty()) {
-    for (const auto& [stamp, accepted] : health_.reconcileReplay(result.revised_decisions))
+    for (const auto& [stamp, accepted] : health_.reconcileReplay(result.revised_decisions)) {
       velocity_input_.reviseWheelX(stamp, accepted);
+    }
   }
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
   completed.fused = health_.recordReplay(event, source, result);
   completed.publish_estimate = result.accepted && have_imu_;
   completed.imu_gap = source == "IMU" && !result.accepted && result.reason == "DEFERRED_IMU_GAP";
-  if (completed.fused && source == "KISTLER" && (result.update.fused_velocity_axes & 1))
+  if (completed.fused && source == "KISTLER" && (result.update.fused_velocity_axes & 1)) {
     velocity_input_.confirmOpticalX(std::get<OpticalVelocityMeasurement>(event.data));
-  else if (completed.fused && source == "WHEEL")
+  } else if (completed.fused && source == "WHEEL") {
     velocity_input_.confirmWheelX(event.stamp_ns);
+  }
   completed.fused_velocity = completed.fused && (source == "KISTLER" || source == "WHEEL");
-  if (completed.fused_velocity) updateStationaryEvidence();
+  if (completed.fused_velocity) {
+    updateStationaryEvidence();
+  }
   report.completed.push_back(std::move(completed));
 }
 
@@ -391,7 +410,9 @@ void StateEstimator::selectImu(const ImuSample& sample,
   last_selected_imu_steady_ = received;
   updateStationaryEvidence();
   init_.setImu(sample);
-  if (replay_.current().x.stamp_ns == 0) init_.recordImuHistory(sample);
+  if (replay_.current().x.stamp_ns == 0) {
+    init_.recordImuHistory(sample);
+  }
 }
 
 void StateEstimator::restoreSelectedImu(const ImuSample& sample, bool had_imu)
@@ -400,22 +421,32 @@ void StateEstimator::restoreSelectedImu(const ImuSample& sample, bool had_imu)
   have_imu_ = had_imu;
 }
 
-void StateEstimator::clearStationaryEvidence() { init_.clearStationaryEvidence(); }
+void StateEstimator::clearStationaryEvidence()
+{
+  init_.clearStationaryEvidence();
+}
+
 void StateEstimator::updateStationaryEvidence()
 {
   init_.updateStationaryEvidence(last_imu_, have_imu_, fusion());
 }
-void StateEstimator::observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
-                                          const Eigen::Matrix3d& rotation)
+
+void StateEstimator::observeGlobalInitScan(int64_t stamp_ns,
+                                           const Eigen::Vector3d& position,
+                                           const Eigen::Matrix3d& rotation)
 {
   init_.observeGlobalInitScan(stamp_ns, position, rotation);
 }
 
 bool StateEstimator::expireInitialPose(SteadyClock::time_point now, bool rewind)
 {
-  if (initialized()) return false;
+  if (initialized()) {
+    return false;
+  }
   const bool expired = init_.expirePose(now, rewind);
-  if (expired) health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns, init_.report().rejection);
+  if (expired) {
+    health_.record("INITIALIZATION", false, init_.report().pose_stamp_ns, init_.report().rejection);
+  }
   if (rewind) {
     init_.resetEpoch();
     imu_input_.resetEpoch();
@@ -429,10 +460,13 @@ bool StateEstimator::expireInitialPose(SteadyClock::time_point now, bool rewind)
 }
 
 bool StateEstimator::acceptInitialPose(const Eigen::Vector3d& p_base,
-                                       const Eigen::Matrix3d& R, int64_t pose_stamp_ns,
+                                       const Eigen::Matrix3d& R,
+                                       int64_t pose_stamp_ns,
                                        SteadyClock::time_point received)
 {
-  if (initialized() || !init_.acceptPose(p_base, R, pose_stamp_ns, received, have_imu_)) return false;
+  if (initialized() || !init_.acceptPose(p_base, R, pose_stamp_ns, received, have_imu_)) {
+    return false;
+  }
   replay_.reset(Estimate{}, ImuSample{});
   pending_observations_.clear();
   return true;
@@ -444,9 +478,11 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
     reason = "FILTER_NOT_INITIALIZED";
     return false;
   }
-  const auto estimate = init_.prepareRelocalization(request, last_imu_, have_imu_,
-      last_selected_imu_steady_, fusion(), imu_in_base_, reason);
-  if (!estimate) return false;
+  const auto estimate = init_.prepareRelocalization(
+      request, last_imu_, have_imu_, last_selected_imu_steady_, fusion(), imu_in_base_, reason);
+  if (!estimate) {
+    return false;
+  }
   replay_.reset(*estimate, last_imu_);
   imu_input_.confirmCommitted(last_imu_.stamp_ns);
   init_.commitRelocalization(request.pose_stamp_ns);
@@ -462,9 +498,9 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
 
 bool StateEstimator::gnssEnabled(double planner_traj, double planner_s) const
 {
-  const auto modes = modes_.get();
-  return modes.use_gnss == 1 ||
-         (modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj, planner_s, true));
+  const auto sensor_modes = modes_.get();
+  return sensor_modes.use_gnss == 1 ||
+         (sensor_modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj, planner_s, true));
 }
 
 StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
@@ -473,10 +509,10 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
                                                             double planner_traj,
                                                             double planner_s) const
 {
-  const auto modes = modes_.get();
+  const auto sensor_modes = modes_.get();
   return {now_ns,
           initialized(),
-          modes.use_lidar_pose,
+          sensor_modes.use_lidar_pose,
           gnssEnabled(planner_traj, planner_s),
           active,
           active_elapsed_ns,
@@ -488,20 +524,26 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
 
 int64_t StateEstimator::recoveryPositionStamp(int64_t t, int64_t after) const
 {
-  if (after <= 0 || !initialized() || bridgeLost() || imuDisagreement()) return 0;
-  const auto modes = modes_.get();
+  if (after <= 0 || !initialized() || bridgeLost() || imuDisagreement()) {
+    return 0;
+  }
+  const auto sensor_modes = modes_.get();
   const auto accepted = [&](const char* source) {
     const auto stamp = health_.lastAccepted(source);
     return stamp > after && stamp <= t && t - stamp <= 100000000LL ? stamp : int64_t{0};
   };
-  const auto lidar = modes.use_lidar_pose && replay_.mapHealth().horizontalObserved()
-      ? accepted("LIDAR") : int64_t{0};
-  const auto gnss = modes.use_gnss ? accepted("GNSS") : int64_t{0};
+  const auto lidar = sensor_modes.use_lidar_pose && replay_.mapHealth().horizontalObserved()
+                         ? accepted("LIDAR")
+                         : int64_t{0};
+  const auto gnss = sensor_modes.use_gnss ? accepted("GNSS") : int64_t{0};
   const auto stamp = std::max(lidar, gnss);
-  if (!stamp) return 0;
+  if (!stamp) {
+    return 0;
+  }
   const auto& e = replay_.current();
-  if (!validNominal(e.x) || !validCovariance(e.P) ||
-      e.P.topLeftCorner<2, 2>().trace() > .5) return 0;
+  if (!validNominal(e.x) || !validCovariance(e.P) || e.P.topLeftCorner<2, 2>().trace() > .5) {
+    return 0;
+  }
   return stamp;
 }
 
@@ -526,7 +568,7 @@ StateEstimator::status(int64_t now_ns,
                        bool activation_requested,
                        const std::string& activation_wait_reason) const
 {
-  const auto modes = modes_.get();
+  const auto sensor_modes = modes_.get();
   const bool gnss_enabled = gnssEnabled(planner_traj, planner_s);
   StateMachine::StatusInputs input;
   input.tracking = trackingInputs(now_ns, active, active_elapsed_ns, planner_traj, planner_s);
@@ -535,13 +577,14 @@ StateEstimator::status(int64_t now_ns,
   input.publication_active = active;
   input.activation_requested = activation_requested;
   input.activation_wait_reason = activation_wait_reason;
-  input.kistler_enabled = modes.use_kistler;
+  input.kistler_enabled = sensor_modes.use_kistler;
   input.radar_enabled = radar_enabled_;
-  if (radar_enabled_ && replay_.ownershipState().radarOwnsVy(now_ns))
+  if (radar_enabled_ && replay_.ownershipState().radarOwnsVy(now_ns)) {
     input.radar_y_ns = replay_.radarStamps().second;
-  input.wheel_enabled = modes.use_wheel_fallback;
+  }
+  input.wheel_enabled = sensor_modes.use_wheel_fallback;
   input.gnss_enabled = gnss_enabled;
-  input.lidar_enabled = modes.use_lidar_pose;
+  input.lidar_enabled = sensor_modes.use_lidar_pose;
   input.bosch_selected = imu_input_.source() == ImuSource::BOSCH;
   input.vectornav_selected = imu_input_.source() == ImuSource::VECTORNAV;
   input.vectornav_calibration_pairs = imu_input_.calibrationPairs();
@@ -557,7 +600,7 @@ StateEstimator::activationDecision(int64_t now_ns,
                                    double planner_traj,
                                    double planner_s) const
 {
-  const auto modes = modes_.get();
+  const auto sensor_modes = modes_.get();
   const auto state = trackingState(now_ns, active, active_elapsed_ns, planner_traj, planner_s);
   const auto estimate = replay_.current();
   const bool time_fresh =
@@ -573,8 +616,8 @@ StateEstimator::activationDecision(int64_t now_ns,
        last_imu_.stamp_ns,
        last_selected_imu_steady_,
        sim_paused,
-       modes.use_kistler,
-       modes.use_wheel_fallback,
+       sensor_modes.use_kistler,
+       sensor_modes.use_wheel_fallback,
        filter_finite},
       steady_now);
 }

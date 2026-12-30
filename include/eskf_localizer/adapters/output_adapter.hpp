@@ -28,7 +28,8 @@ class OutputAdapter
 public:
   /** @param node ROS node owning publishers and output topic parameters.
    *  @param imu_in_base IMU origin in base_link coordinates, metres. */
-  OutputAdapter(rclcpp::Node& node, const Eigen::Vector3d& imu_in_base,
+  OutputAdapter(rclcpp::Node& node,
+                const Eigen::Vector3d& imu_in_base,
                 bool continuous_enabled = false);
 
   /** Base pose and covariance used by formal publication and history queries. */
@@ -37,6 +38,7 @@ public:
 
   /** @brief Publish map/base_link Odometry at the estimate Header time. */
   void publishEstimate(const Estimate& e, const ImuSample& imu);
+
   /** @brief Gate formal localization and compatibility output independently of filtering. */
   void setPublishingEnabled(bool enabled)
   {
@@ -55,7 +57,9 @@ public:
   void publishD(const Estimate& state, const ImuSample& held);
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
-  void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, const Eigen::Vector2d& variance);
+  void publishRawMotion(const ImuSample& imu,
+                        const Eigen::Vector2d* velocity_xy,
+                        const Eigen::Vector2d& variance);
 
 private:
   /// Production-compatible fused state and raw selected-motion publishers.
@@ -76,6 +80,7 @@ private:
   void publishOdometry(const Estimate& e,
                        const ImuSample& imu,
                        const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {},
-                       bool covariance_available = true, const char* frame = "map");
+                       bool covariance_available = true,
+                       const char* frame = "map");
 };
 } // namespace eskf_localizer

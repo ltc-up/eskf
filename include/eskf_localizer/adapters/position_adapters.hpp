@@ -51,19 +51,20 @@ public:
   bool convert(const geometry_msgs::msg::PoseWithCovarianceStamped& msg,
                LidarPoseMeasurement& out,
                std::string& reason) const;
-
 };
 
 namespace position_adapter_detail {
 inline constexpr double kWgs84SemiMajorAxisM = 6378137.0;
 inline constexpr double kWgs84Flattening = 1.0 / 298.257223563;
 inline constexpr double kMaximumEnuEastNorthM = 1000.0;
+
 /** @brief Convert WGS84 geodetic coordinates to Earth-centred Cartesian metres. */
 inline Eigen::Vector3d ecef(double lat, double lon, double alt)
 {
   const double latitude_rad = lat * M_PI / 180.0;
   const double longitude_rad = lon * M_PI / 180.0;
-  const double eccentricity_squared = position_adapter_detail::kWgs84Flattening * (2.0 - position_adapter_detail::kWgs84Flattening);
+  const double eccentricity_squared =
+      position_adapter_detail::kWgs84Flattening * (2.0 - position_adapter_detail::kWgs84Flattening);
   const double prime_vertical_radius_m =
       position_adapter_detail::kWgs84SemiMajorAxisM /
       std::sqrt(1.0 - eccentricity_squared * std::sin(latitude_rad) * std::sin(latitude_rad));
@@ -93,7 +94,8 @@ inline Eigen::Vector3d GnssAdapter::llaToEnu(double lat, double lon, double alt)
       std::cos(reference_latitude_rad) * std::cos(reference_longitude_rad),
       std::cos(reference_latitude_rad) * std::sin(reference_longitude_rad),
       std::sin(reference_latitude_rad);
-  return R * (position_adapter_detail::ecef(lat, lon, alt) - position_adapter_detail::ecef(lat_, lon_, alt_));
+  return R * (position_adapter_detail::ecef(lat, lon, alt) -
+              position_adapter_detail::ecef(lat_, lon_, alt_));
 }
 
 inline GnssMeasurement GnssAdapter::convert(const vectornav_msgs::msg::GpsGroup& m) const
@@ -137,8 +139,8 @@ inline constexpr double kMaximumAngleCovarianceSentinel = 50.0;
  * @return False on invalid frame, stamp, covariance diagonal or quaternion.
  */
 inline bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamped& m,
-                               LidarPoseMeasurement& z,
-                               std::string& reason) const
+                                      LidarPoseMeasurement& z,
+                                      std::string& reason) const
 {
   if (m.header.frame_id != "map") {
     reason = "FRAME_ID_NOT_MAP";
@@ -151,7 +153,8 @@ inline bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarian
   for (int i = 0; i < 6; ++i) {
     const double c = m.pose.covariance[i * 7];
     const double invalid_sentinel =
-        i < 3 ? position_adapter_detail::kMaximumPositionCovarianceSentinel : position_adapter_detail::kMaximumAngleCovarianceSentinel;
+        i < 3 ? position_adapter_detail::kMaximumPositionCovarianceSentinel
+              : position_adapter_detail::kMaximumAngleCovarianceSentinel;
     if (!std::isfinite(c) || c <= 0. || c >= invalid_sentinel) {
       std::ostringstream message;
       message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c

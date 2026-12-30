@@ -162,59 +162,74 @@ std::map<std::string, ReceiveHealth> StateMachine::receiveSnapshot() const
   return received_;
 }
 
-bool StateMachine::recordReplay(const SensorEvent& event, const std::string& source,
+bool StateMachine::recordReplay(const SensorEvent& event,
+                                const std::string& source,
                                 const ReplayResult& result)
 {
   const bool fused = result.accepted && result.update.accepted;
-  DecisionRecord record;
-  record.id = event.id;
-  record.stamp_ns = event.stamp_ns;
-  record.source = source;
-  record.health_accepted = result.accepted && (result.reason == "IN_ORDER" ||
-                                               result.reason == "REPROPAGATED" || fused);
-  record.fused = fused;
-  record.fused_velocity_axes = result.update.fused_velocity_axes;
+  DecisionRecord decision;
+  decision.id = event.id;
+  decision.stamp_ns = event.stamp_ns;
+  decision.source = source;
+  decision.health_accepted =
+      result.accepted && (result.reason == "IN_ORDER" || result.reason == "REPROPAGATED" || fused);
+  decision.fused = fused;
+  decision.fused_velocity_axes = result.update.fused_velocity_axes;
   if (source == "KISTLER") {
     const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
-    record.xy = measurement.xy;
-    record.received = measurement.received;
-    record.variance = measurement.axisVariance(0);
-    record.lateral_variance = measurement.axisVariance(1);
-    record.use_x = measurement.use_x;
-    record.use_y = measurement.use_y;
+    decision.xy = measurement.xy;
+    decision.received = measurement.received;
+    decision.variance = measurement.axisVariance(0);
+    decision.lateral_variance = measurement.axisVariance(1);
+    decision.use_x = measurement.use_x;
+    decision.use_y = measurement.use_y;
   } else if (source == "WHEEL") {
     const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
-    record.speed_m_s = measurement.speed_m_s;
-    record.received = measurement.received;
-    record.variance = measurement.observationVariance();
+    decision.speed_m_s = measurement.speed_m_s;
+    decision.received = measurement.received;
+    decision.variance = measurement.observationVariance();
   } else if (source == "LIDAR") {
-    record.lidar_nis = result.update.nis;
+    decision.lidar_nis = result.update.nis;
     const auto& A = result.update.reliable_projection;
     const bool full_axes =
         A.size() == 0 || (A.rows() == 6 && A.cols() == 6 &&
                           A.isApprox(Eigen::Matrix<double, 6, 6>::Identity(), 1e-12));
     if (full_axes && result.update.measurement_covariance.rows() == 6 &&
         result.update.measurement_covariance.cols() == 6) {
-      record.lidar_covariance << result.update.measurement_covariance(0, 0),
+      decision.lidar_covariance << result.update.measurement_covariance(0, 0),
           result.update.measurement_covariance(1, 1), result.update.measurement_covariance(5, 5);
     }
   }
-  this->record(source, record.health_accepted, event.stamp_ns, result.reason);
+  this->record(source, decision.health_accepted, event.stamp_ns, result.reason);
   if (source == "KISTLER") {
-    if (record.use_x) this->record("KISTLER_VX", (record.fused_velocity_axes & 1) != 0, event.stamp_ns, result.reason);
-    if (record.use_y) this->record("KISTLER_VY", (record.fused_velocity_axes & 2) != 0, event.stamp_ns, result.reason);
+    if (decision.use_x) {
+      this->record(
+          "KISTLER_VX", (decision.fused_velocity_axes & 1) != 0, event.stamp_ns, result.reason);
+    }
+    if (decision.use_y) {
+      this->record(
+          "KISTLER_VY", (decision.fused_velocity_axes & 2) != 0, event.stamp_ns, result.reason);
+    }
   } else if (source == "WHEEL") {
     this->record("WHEEL_VX", fused, event.stamp_ns, result.reason);
   }
   if (fused) {
-    if ((source == "WHEEL" || (source == "KISTLER" && (record.fused_velocity_axes & 1))) &&
-        event.stamp_ns >= fusion_.velocity_stamp_ns) projectX(&record);
-    if (source == "KISTLER" && (record.fused_velocity_axes & 2) &&
-        event.stamp_ns >= fusion_.lateral_stamp_ns) projectY(&record);
-    if (source == "LIDAR" && event.stamp_ns >= fusion_.lidar_stamp_ns) projectLidar(&record);
+    if ((source == "WHEEL" || (source == "KISTLER" && (decision.fused_velocity_axes & 1))) &&
+        event.stamp_ns >= fusion_.velocity_stamp_ns) {
+      projectX(&decision);
+    }
+    if (source == "KISTLER" && (decision.fused_velocity_axes & 2) &&
+        event.stamp_ns >= fusion_.lateral_stamp_ns) {
+      projectY(&decision);
+    }
+    if (source == "LIDAR" && event.stamp_ns >= fusion_.lidar_stamp_ns) {
+      projectLidar(&decision);
+    }
   }
-  decisions_.push_back(std::move(record));
-  if (decisions_.size() > 4096) decisions_.pop_front();
+  decisions_.push_back(std::move(decision));
+  if (decisions_.size() > 4096) {
+    decisions_.pop_front();
+  }
   return fused;
 }
 
@@ -264,24 +279,33 @@ StateMachine::OpticalPrefix StateMachine::opticalPrefix(int64_t t) const
   const auto optical = recentAxisStamp("KISTLER_VX", t);
   OpticalPrefix prefix;
   if (optical > 0 && optical < t && optical > recentAxisStamp("WHEEL_VX", t)) {
-    if (fusion_.have_velocity && !fusion_.velocity_from_wheel && fusion_.velocity_stamp_ns == optical) {
+    if (fusion_.have_velocity && !fusion_.velocity_from_wheel &&
+        fusion_.velocity_stamp_ns == optical) {
       prefix.vx = fusion_.velocity.x();
     } else {
       const auto match = std::find_if(decisions_.rbegin(), decisions_.rend(), [&](const auto& d) {
         return d.stamp_ns == optical && d.source == "KISTLER" && (d.fused_velocity_axes & 1);
       });
-      if (match != decisions_.rend()) prefix.vx = match->xy.x();
+      if (match != decisions_.rend()) {
+        prefix.vx = match->xy.x();
+      }
     }
   }
-  if (prefix.vx) prefix.stamp_ns = optical;
+  if (prefix.vx) {
+    prefix.stamp_ns = optical;
+  }
   return prefix;
 }
 
 void StateMachine::retireVelocity(bool optical, bool wheel)
 {
-  decisions_.erase(std::remove_if(decisions_.begin(), decisions_.end(), [&](const auto& item) {
-    return (optical && item.source == "KISTLER") || (wheel && item.source == "WHEEL");
-  }), decisions_.end());
+  decisions_.erase(std::remove_if(decisions_.begin(),
+                                  decisions_.end(),
+                                  [&](const auto& item) {
+                                    return (optical && item.source == "KISTLER") ||
+                                           (wheel && item.source == "WHEEL");
+                                  }),
+                   decisions_.end());
   if (optical) {
     retireSource("KISTLER");
     retireSource("KISTLER_VX");
@@ -292,7 +316,9 @@ void StateMachine::retireVelocity(bool optical, bool wheel)
     retireSource("WHEEL");
     retireSource("WHEEL_VX");
   }
-  if (fusion_.velocity_from_wheel ? wheel : optical) projectX(nullptr);
+  if (fusion_.velocity_from_wheel ? wheel : optical) {
+    projectX(nullptr);
+  }
 }
 
 void StateMachine::resetObservationCache()
@@ -302,7 +328,8 @@ void StateMachine::resetObservationCache()
 }
 
 /** @brief Repair health counts and fusion cache after late replay flips decisions. */
-std::vector<StateMachine::WheelRevision> StateMachine::reconcileReplay(const std::vector<ReplayDecision>& revised)
+std::vector<StateMachine::WheelRevision>
+StateMachine::reconcileReplay(const std::vector<ReplayDecision>& revised)
 {
   // Replay decisions are authoritative: revise the existing cache/health entry,
   // rather than treating a changed result as a second sensor observation.
@@ -325,12 +352,18 @@ std::vector<StateMachine::WheelRevision> StateMachine::reconcileReplay(const std
     // the axes carried by this event, before replacing its previous decision.
     if (it->source == "KISTLER") {
       if (it->use_x) {
-        revise("KISTLER_VX", (it->fused_velocity_axes & 1) != 0,
-                       (rev.fused_velocity_axes & 1) != 0, rev.stamp_ns, rev.reason);
+        revise("KISTLER_VX",
+               (it->fused_velocity_axes & 1) != 0,
+               (rev.fused_velocity_axes & 1) != 0,
+               rev.stamp_ns,
+               rev.reason);
       }
       if (it->use_y) {
-        revise("KISTLER_VY", (it->fused_velocity_axes & 2) != 0,
-                       (rev.fused_velocity_axes & 2) != 0, rev.stamp_ns, rev.reason);
+        revise("KISTLER_VY",
+               (it->fused_velocity_axes & 2) != 0,
+               (rev.fused_velocity_axes & 2) != 0,
+               rev.stamp_ns,
+               rev.reason);
       }
     } else if (it->source == "WHEEL") {
       revise("WHEEL_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
@@ -381,9 +414,15 @@ std::vector<StateMachine::WheelRevision> StateMachine::reconcileReplay(const std
     }
     return best;
   };
-  if (velocity_touched) projectX(latest([](const auto& r) { return (r.fused_velocity_axes & 1) != 0; }));
-  if (lateral_touched) projectY(latest([](const auto& r) { return (r.fused_velocity_axes & 2) != 0; }));
-  if (lidar_touched) projectLidar(latest([](const auto& r) { return r.source == "LIDAR"; }));
+  if (velocity_touched) {
+    projectX(latest([](const auto& r) { return (r.fused_velocity_axes & 1) != 0; }));
+  }
+  if (lateral_touched) {
+    projectY(latest([](const auto& r) { return (r.fused_velocity_axes & 2) != 0; }));
+  }
+  if (lidar_touched) {
+    projectLidar(latest([](const auto& r) { return r.source == "LIDAR"; }));
+  }
   return wheels;
 }
 
@@ -502,8 +541,7 @@ TrackingState StateMachine::trackingState(const TrackingInputs& input) const
     propagation = TrackingState::DEGRADED;
   }
   auto aggregate = observation;
-  if (aggregate == TrackingState::TRACKING && input.use_lidar_pose &&
-      input.horizontal_limited &&
+  if (aggregate == TrackingState::TRACKING && input.use_lidar_pose && input.horizontal_limited &&
       !(input.use_gnss && acceptedFresh("GNSS", input.now_ns, kObservationDegradedAfterNs))) {
     aggregate = TrackingState::DEGRADED;
   }
@@ -549,7 +587,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   const auto wheel_x = input.wheel_enabled ? recentAxisStamp("WHEEL_VX", now) : 0;
   const bool optical_y = input.kistler_enabled && recentAxisStamp("KISTLER_VY", now) != 0;
   const bool radar_y_fresh = input.radar_enabled && input.radar_y_ns > 0 &&
-      input.radar_y_ns <= now && now - input.radar_y_ns <= 120000000LL;
+                             input.radar_y_ns <= now && now - input.radar_y_ns <= 120000000LL;
   out.vx_source = wheel_x > optical_x ? "Wheel" : optical_x ? "Kistler" : "none";
   out.vy_source = optical_y ? "Kistler" : radar_y_fresh ? "Radar" : "none";
   out.vy_fresh = out.vy_source != "none";
@@ -560,7 +598,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
                            ? (input.lidar_enabled ? "LIDAR_POSITION_STALE" : "GNSS_POSITION_STALE")
                        : out.vx_source == "none"                ? "VELOCITY_UNAVAILABLE"
                        : input.kistler_enabled && !out.vy_fresh ? "LATERAL_VELOCITY_UNAVAILABLE"
-                       : out.state != TrackingState::TRACKING ? "TRACKING_UNAVAILABLE"
+                       : out.state != TrackingState::TRACKING   ? "TRACKING_UNAVAILABLE"
                                                                 : "SENSORS_AVAILABLE";
   const auto timeout = [](const std::string& name) {
     if (name.rfind("IMU_", 0) == 0) {
@@ -581,13 +619,17 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     auto& entry = out.receives[name];
     entry.packets = packets;
     entry.timeout_s = timeout(name);
-    const auto age = packets.received == 0 ? std::numeric_limits<double>::infinity()
-        : std::chrono::duration<double>(input.steady_now - packets.last_receive).count();
+    const auto age =
+        packets.received == 0
+            ? std::numeric_limits<double>::infinity()
+            : std::chrono::duration<double>(input.steady_now - packets.last_receive).count();
     entry.status = input.simulation_clock_paused ? "PAUSED"
-                 : packets.received == 0 ? "NO_RX"
-                 : age > entry.timeout_s ? "STALE" : "RX";
+                   : packets.received == 0       ? "NO_RX"
+                   : age > entry.timeout_s       ? "STALE"
+                                                 : "RX";
     entry.level = entry.status == "PAUSED" || entry.status == "NO_RX" ? 3
-                : entry.status == "STALE" ? 1 : 0;
+                  : entry.status == "STALE"                           ? 1
+                                                                      : 0;
   }
   const auto receive_state = [&out](const std::string& name) {
     const auto it = out.receives.find(name);
@@ -653,15 +695,13 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
                    true,
                    100000000LL);
   out.sources["WHEEL"].status =
-      source_state("WHEEL",
-                   input.wheel_enabled,
-                   out.vx_source == "Wheel",
-                   true,
-                   100000000LL);
+      source_state("WHEEL", input.wheel_enabled, out.vx_source == "Wheel", true, 100000000LL);
   out.sources["LIDAR"].status = source_state(
       "LIDAR", input.lidar_enabled, accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
-  if(input.radar_enabled) out.sources["RADAR"].status = source_state(
-      "RADAR",true,out.vy_source=="Radar",true,250000000LL);
+  if (input.radar_enabled) {
+    out.sources["RADAR"].status =
+        source_state("RADAR", true, out.vy_source == "Radar", true, 250000000LL);
+  }
   out.sources["GNSS"].status = source_state(
       "GNSS", input.gnss_enabled, accepted_fresh("GNSS", 3000000000LL), false, 3000000000LL);
   for (const auto& item : sources_) {
@@ -700,24 +740,28 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     out.sources["INITIALIZATION"].status = accepted ? "ACTIVE" : "REJECTED";
   }
   for (auto& [name, entry] : out.sources) {
-    const auto& status = entry.status;
-    entry.level = status == "INVALID" ? 2
-                : status == "PAUSED" || status == "NO_RX" ? 3
-                : status == "STALE" || status == "WARN" || status == "REJECTED" ? 1 : 0;
+    const auto& source_status = entry.status;
+    entry.level =
+        source_status == "INVALID"                                                           ? 2
+        : source_status == "PAUSED" || source_status == "NO_RX"                              ? 3
+        : source_status == "STALE" || source_status == "WARN" || source_status == "REJECTED" ? 1
+                                                                                             : 0;
     const auto& event = entry.events;
-    const bool rejected = entry.has_event_record && event.last_event_header_ns > 0 &&
-                          event.last_reason != "IN_ORDER" &&
-                          event.last_reason != "REPROPAGATED" &&
-                          event.last_reason != "INITIALIZED" &&
-                          event.last_reason != "RELOCALIZED" &&
-                          event.last_reason.find("ACCEPT") == std::string::npos &&
-                          event.last_reason != "MODE_DISABLED" &&
-                          event.last_reason != "AUTO_REGION_DISABLED" &&
-                          event.last_reason != "KISTLER_VX_SELECTED";
-    entry.ros_level = status == "OFF" || status == "STANDBY" ? 0
-                    : status == "NO_RX" || status == "PAUSED" || status == "STALE" ? 3
-                    : status == "WARN" || status == "INVALID" || status == "REJECTED" || rejected ? 2
-                    : status == "WAIT" ? 1 : 0;
+    const bool rejected =
+        entry.has_event_record && event.last_event_header_ns > 0 &&
+        event.last_reason != "IN_ORDER" && event.last_reason != "REPROPAGATED" &&
+        event.last_reason != "INITIALIZED" && event.last_reason != "RELOCALIZED" &&
+        event.last_reason.find("ACCEPT") == std::string::npos &&
+        event.last_reason != "MODE_DISABLED" && event.last_reason != "AUTO_REGION_DISABLED" &&
+        event.last_reason != "KISTLER_VX_SELECTED";
+    entry.ros_level =
+        source_status == "OFF" || source_status == "STANDBY"                                ? 0
+        : source_status == "NO_RX" || source_status == "PAUSED" || source_status == "STALE" ? 3
+        : source_status == "WARN" || source_status == "INVALID" || source_status == "REJECTED" ||
+                rejected
+            ? 2
+        : source_status == "WAIT" ? 1
+                                  : 0;
   }
   out.overall_level = out.state == TrackingState::TRACKING ? 0
                       : out.state == TrackingState::LOST   ? 2

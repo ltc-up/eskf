@@ -34,6 +34,7 @@ struct OpticalVelocityMeasurement
   int64_t stamp_ns = 0;
   // Wall time for monitoring only. Replay never uses it in the update.
   std::chrono::steady_clock::time_point received = std::chrono::steady_clock::now();
+
   // Equal sensor Headers may be split, but a row must never be consumed twice.
   bool sharesAxis(const OpticalVelocityMeasurement& other) const
   {
@@ -76,7 +77,8 @@ private:
 /** @brief Require a usable status and finite positive variance for Kistler data. */
 inline bool OpticalVelocityObservation::valid(const OpticalVelocityMeasurement& z) const
 {
-  return (z.use_x || z.use_y) && z.status_good && z.xy.allFinite() && z.variance > 0. && std::isfinite(z.variance) &&
+  return (z.use_x || z.use_y) && z.status_good && z.xy.allFinite() && z.variance > 0. &&
+         std::isfinite(z.variance) &&
          (std::isnan(z.variance_x) || (std::isfinite(z.variance_x) && z.variance_x > 0.)) &&
          (std::isnan(z.variance_y) || (std::isfinite(z.variance_y) && z.variance_y > 0.));
 }
@@ -137,6 +139,7 @@ struct WheelVelocityMeasurement
   double raw_max_mps = std::numeric_limits<double>::quiet_NaN();
   // Wall time for monitoring only. Replay never uses it in the update.
   std::chrono::steady_clock::time_point received = std::chrono::steady_clock::now();
+
   double observationVariance() const
   {
     return variance + 0.25; // fixed wheel model variance, (m/s)^2
@@ -170,9 +173,8 @@ private:
  * @param omega Held body angular rate in rad/s.
  * @param z Steering-corrected wheel vx in m/s and its measurement variance.
  */
-inline LinearizedObservation WheelVelocityObservation::linearize(const EskfState& x,
-                                                          const Eigen::Vector3d& omega,
-                                                          const WheelVelocityMeasurement& z) const
+inline LinearizedObservation WheelVelocityObservation::linearize(
+    const EskfState& x, const Eigen::Vector3d& omega, const WheelVelocityMeasurement& z) const
 {
   const Eigen::Vector3d vb = x.R.transpose() * x.v;
   // Convert IMU-origin body velocity to the base reference point before taking vx.
@@ -190,8 +192,8 @@ inline LinearizedObservation WheelVelocityObservation::linearize(const EskfState
 
 /** @brief Reject invalid, non-finite, low-speed inconsistent or physically distant samples. */
 inline bool WheelVelocityObservation::valid(const EskfState& x,
-                                     const Eigen::Vector3d& omega,
-                                     const WheelVelocityMeasurement& z) const
+                                            const Eigen::Vector3d& omega,
+                                            const WheelVelocityMeasurement& z) const
 {
   constexpr double kNearZeroSpeedMps = 0.2;
   constexpr double kMaximumWheelResidualMps = 5.0;
@@ -224,8 +226,6 @@ struct RadarMotion
   std::string reason = "INSUFFICIENT_POINTS";
 };
 
-// Historical FA24 R0 planar Huber fit, with yaw rate estimated jointly.
-
 /** R0 consistency check with held gyro fixed; used for qualification, never fused. */
 struct RadarDirectionalDiagnostic
 {
@@ -234,21 +234,26 @@ struct RadarDirectionalDiagnostic
   double inlier_fraction = 0.;
   bool ok = false;
 };
-RadarDirectionalDiagnostic
-fitRadarFa24R0Gyro(const std::vector<RadarPoint>&, double yaw_rate_rad_s);
 
+// Planar Huber Doppler fit, with yaw rate estimated jointly.
 inline RadarMotion fitRadarFa24R0(const std::vector<RadarPoint>& points)
 {
   using namespace Eigen;
   RadarMotion out;
-  auto fail = [&](const char* why) { out.reason = why; return out; };
-  if (points.size() < 30) return fail("R0_POINTS");
+  auto fail = [&](const char* why) {
+    out.reason = why;
+    return out;
+  };
+  if (points.size() < 30) {
+    return fail("R0_POINTS");
+  }
   MatrixXd A(points.size(), 3);
   VectorXd b(points.size());
   for (size_t i = 0; i < points.size(); ++i) {
     const auto& p = points[i];
-    if (!p.ray.allFinite() || !p.lever_cross_ray.allFinite() || !std::isfinite(p.radial))
+    if (!p.ray.allFinite() || !p.lever_cross_ray.allFinite() || !std::isfinite(p.radial)) {
       return fail("R0_NONFINITE");
+    }
     A.row(i) << p.ray.x(), p.ray.y(), p.lever_cross_ray.z();
     b[i] = p.radial;
   }
@@ -257,75 +262,117 @@ inline RadarMotion fitRadarFa24R0(const std::vector<RadarPoint>& points)
     return M.ldlt().solve(A.transpose() * w.asDiagonal() * b);
   };
   Vector3d x = solve(VectorXd::Ones(b.size()));
-  if (!x.allFinite()) return fail("R0_RANK");
+  if (!x.allFinite()) {
+    return fail("R0_RANK");
+  }
   for (int i = 0; i < 12; ++i) {
     VectorXd e = A * x - b;
     VectorXd w = (0.05 / e.array().abs().max(1e-12)).min(1.0).matrix();
     Vector3d next = solve(w);
-    if (!next.allFinite()) return fail("R0_RANK");
+    if (!next.allFinite()) {
+      return fail("R0_RANK");
+    }
     double delta = (next - x).norm();
     x = next;
-    if (delta < 1e-8) break;
+    if (delta < 1e-8) {
+      break;
+    }
   }
   VectorXd e = A * x - b;
   VectorXd w = (e.array().abs() <= 0.05).cast<double>();
   int n = int(w.sum());
-  if (n < 30 || n < 0.6 * b.size()) return fail("R0_CONSENSUS");
+  if (n < 30 || n < 0.6 * b.size()) {
+    return fail("R0_CONSENSUS");
+  }
   x = solve(w);
   Matrix3d M = A.transpose() * w.asDiagonal() * A;
-  Matrix3d scale = Matrix3d::Identity(); scale(2,2) = 0.5;
+  Matrix3d scale = Matrix3d::Identity();
+  scale(2, 2) = 0.5;
   SelfAdjointEigenSolver<Matrix3d> eig(scale * M * scale, EigenvaluesOnly);
-  if (!x.allFinite() || eig.info() != Success || eig.eigenvalues()[0] <= 0)
+  if (!x.allFinite() || eig.info() != Success || eig.eigenvalues()[0] <= 0) {
     return fail("R0_RANK");
+  }
   out.condition = std::sqrt(eig.eigenvalues()[2] / eig.eigenvalues()[0]);
-  if (!std::isfinite(out.condition) || out.condition >= 10) return fail("R0_GEOMETRY");
+  if (!std::isfinite(out.condition) || out.condition >= 10) {
+    return fail("R0_GEOMETRY");
+  }
   out.motion = x;
   out.inliers = n;
   out.rank = 3;
   out.axes = 3;
-  out.rms = ((A*x-b).array().square() * w.array()).sum() > 0
-      ? std::sqrt(((A*x-b).array().square() * w.array()).sum()/n) : 0.;
+  out.rms = ((A * x - b).array().square() * w.array()).sum() > 0
+                ? std::sqrt(((A * x - b).array().square() * w.array()).sum() / n)
+                : 0.;
   out.reason = "R0_OK";
   return out;
 }
 
-inline RadarDirectionalDiagnostic
-fitRadarFa24R0Gyro(const std::vector<RadarPoint>& points, double yaw_rate_rad_s)
+inline RadarDirectionalDiagnostic fitRadarFa24R0Gyro(const std::vector<RadarPoint>& points,
+                                                     double yaw_rate_rad_s)
 {
   RadarDirectionalDiagnostic out;
-  if (points.size() < 30 || !std::isfinite(yaw_rate_rad_s)) return out;
-  auto solve = [&](const Eigen::Vector2d& prior, int stage, Eigen::Vector2d& x,
-                   Eigen::Matrix2d& M, size_t& n) -> bool {
-    M.setZero(); Eigen::Vector2d rhs = Eigen::Vector2d::Zero(); n = 0;
+  if (points.size() < 30 || !std::isfinite(yaw_rate_rad_s)) {
+    return out;
+  }
+  auto solve = [&](const Eigen::Vector2d& prior,
+                   int stage,
+                   Eigen::Vector2d& x,
+                   Eigen::Matrix2d& M,
+                   size_t& n) -> bool {
+    M.setZero();
+    Eigen::Vector2d rhs = Eigen::Vector2d::Zero();
+    n = 0;
     for (const auto& q : points) {
       const Eigen::Vector2d a = q.ray.head<2>();
       const double b = q.radial - q.lever_cross_ray.z() * yaw_rate_rad_s;
-      if (!a.allFinite() || !std::isfinite(b)) return false;
+      if (!a.allFinite() || !std::isfinite(b)) {
+        return false;
+      }
       double w = 1.;
       if (stage) {
         const double d = std::abs(a.dot(prior) - b);
         w = stage == 2 ? (d <= .05 ? 1. : 0.) : std::min(1., .05 / std::max(1e-12, d));
       }
-      if (w > 0) { M.noalias() += w * a * a.transpose(); rhs.noalias() += w * a * b; ++n; }
+      if (w > 0) {
+        M.noalias() += w * a * a.transpose();
+        rhs.noalias() += w * a * b;
+        ++n;
+      }
     }
-    if (n < 30) return false;
+    if (n < 30) {
+      return false;
+    }
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> e(M, Eigen::EigenvaluesOnly);
-    if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12 ||
-        !e.eigenvalues().allFinite()) return false;
+    if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12 || !e.eigenvalues().allFinite()) {
+      return false;
+    }
     x = M.ldlt().solve(rhs);
     return x.allFinite();
   };
-  Eigen::Vector2d x = Eigen::Vector2d::Zero(), next; Eigen::Matrix2d M; size_t n = 0;
-  if (!solve(x, 0, next, M, n)) return out;
+  Eigen::Vector2d x = Eigen::Vector2d::Zero(), next;
+  Eigen::Matrix2d M;
+  size_t n = 0;
+  if (!solve(x, 0, next, M, n)) {
+    return out;
+  }
   x = next;
   for (int j = 0; j < 12; ++j) {
-    if (!solve(x, 1, next, M, n)) return out;
-    const double delta = (next - x).norm(); x = next;
-    if (delta < 1e-8) break;
+    if (!solve(x, 1, next, M, n)) {
+      return out;
+    }
+    const double delta = (next - x).norm();
+    x = next;
+    if (delta < 1e-8) {
+      break;
+    }
   }
-  if (!solve(x, 2, next, M, n) || n < .6 * points.size()) return out;
+  if (!solve(x, 2, next, M, n) || n < .6 * points.size()) {
+    return out;
+  }
   Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> e(M, Eigen::EigenvaluesOnly);
-  if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12) return out;
+  if (e.info() != Eigen::Success || e.eigenvalues()[0] <= 1e-12) {
+    return out;
+  }
   out.velocity = next;
   out.condition = std::sqrt(e.eigenvalues()[1] / e.eigenvalues()[0]);
   out.inlier_fraction = double(n) / points.size();
@@ -415,7 +462,11 @@ struct RadarLateralMeasurement
   // Immutable R0 cloud for replay-deterministic qualification/diagnostics.
   std::shared_ptr<const std::vector<RadarPoint>> quality_points{};
   bool invalid_fit = false;
-  bool hasReplayEvidence() const { return invalid_fit || planar_evidence_valid; }
+
+  bool hasReplayEvidence() const
+  {
+    return invalid_fit || planar_evidence_valid;
+  }
 };
 
 inline LinearizedObservation radarLateralObservation(const EskfState& x,
@@ -439,18 +490,24 @@ inline LinearizedObservation radarLateralObservation(const EskfState& x,
 inline bool RadarHandoffConfig::valid(std::string* reason) const
 {
   const auto fail = [&](const char* why) {
-    if (reason) *reason = why;
+    if (reason) {
+      *reason = why;
+    }
     return false;
   };
-  if (ready_scans < 1 || ready_scans > 20)
+  if (ready_scans < 1 || ready_scans > 20) {
     return fail("invalid handoff scan window");
+  }
   if (!(std::isfinite(strong_variance) && strong_variance > 0. &&
-        std::isfinite(conservative_variance) && conservative_variance >= strong_variance))
+        std::isfinite(conservative_variance) && conservative_variance >= strong_variance)) {
     return fail("invalid handoff variance floor");
-  if (!(std::isfinite(direction_budget_mps) && direction_budget_mps > 0.))
+  }
+  if (!(std::isfinite(direction_budget_mps) && direction_budget_mps > 0.)) {
     return fail("invalid directional budget");
-  if (!(continuity_ns >= 1000000LL && wheel_freshness_ns >= 1000000LL))
+  }
+  if (!(continuity_ns >= 1000000LL && wheel_freshness_ns >= 1000000LL)) {
     return fail("invalid continuity/freshness window");
+  }
   return true;
 }
 

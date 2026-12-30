@@ -21,8 +21,7 @@ public:
     double correction_attitude_rad = 0.0;
   };
 
-  explicit OutputPredictor(const ImuNoise& noise,
-                           double feedback_tau_s = 0.20)
+  explicit OutputPredictor(const ImuNoise& noise, double feedback_tau_s = 0.20)
       : noise_(noise), feedback_tau_s_(feedback_tau_s)
   {
   }
@@ -30,6 +29,7 @@ public:
   void reset(const Estimate& posterior, const ImuSample& imu);
   bool advance(const ImuSample& imu, const Estimate& aligned_posterior);
   bool at(int64_t stamp_ns, Estimate& output, ImuSample& held) const;
+
   bool ready() const
   {
     return !history_.empty();
@@ -59,8 +59,9 @@ private:
 class ContinuousRearOutput
 {
 public:
-  explicit ContinuousRearOutput(const Eigen::Vector3d& imu_in_base)
-      : imu_in_base_(imu_in_base) {}
+  explicit ContinuousRearOutput(const Eigen::Vector3d& imu_in_base) : imu_in_base_(imu_in_base)
+  {
+  }
 
   struct Update
   {
@@ -71,22 +72,45 @@ public:
     std::optional<Estimate> estimate;
     ImuSample held;
   };
-  enum class Delivery { Ok, Rewind, Timeout };
+  enum class Delivery
+  {
+    Ok,
+    Rewind,
+    Timeout
+  };
 
-  Update advance(const ImuSample& imu, const Estimate* aligned, const Estimate* formal,
-                 int64_t pose_epoch, bool switched, bool active);
+  Update advance(const ImuSample& imu,
+                 const Estimate* aligned,
+                 const Estimate* formal,
+                 int64_t pose_epoch,
+                 bool switched,
+                 bool active);
+
   void recordStatus(RearTracker::Status status, bool stale)
   {
-    if (!stale) tracker_.status = status;
-    if (status == RearTracker::Inactive) begin_ = true;
+    if (!stale) {
+      tracker_.status = status;
+    }
+    if (status == RearTracker::Inactive) {
+      begin_ = true;
+    }
   }
-  const Eigen::Vector2d& correction() const { return tracker_.correction; }
-  void noteTrackAttempt(int64_t receive_ns) { input_ns_ = receive_ns; }
+
+  const Eigen::Vector2d& correction() const
+  {
+    return tracker_.correction;
+  }
+
+  void noteTrackAttempt(int64_t receive_ns)
+  {
+    input_ns_ = receive_ns;
+  }
+
   Delivery delivery(int64_t now_ns) const;
 
 private:
-  Update track(const ImuSample& imu, const Estimate& formal, const Estimate& aligned,
-               bool switched);
+  Update
+  track(const ImuSample& imu, const Estimate& formal, const Estimate& aligned, bool switched);
   Eigen::Vector3d imu_in_base_;
   OutputPredictor predictor_{ImuNoise{}, .02};
   RearTracker tracker_;

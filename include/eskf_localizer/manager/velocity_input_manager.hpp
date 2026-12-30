@@ -35,22 +35,25 @@ public:
   VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
                                 std::optional<double> prior_optical_vx,
                                 int64_t prior_optical_stamp = 0);
+
   void confirmOpticalX(const OpticalVelocityMeasurement& z)
   {
-    if (z.use_x && (z.xy.x() >= kKistlerLowSpeedMps) &&
-        pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
+    if (z.use_x && (z.xy.x() >= kKistlerLowSpeedMps) && pending_wheel_ &&
+        std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       pending_wheel_.reset();
     }
   }
+
   /// A selected or deferred wheel does not own an axis until the replay commits it.
   void confirmWheelX(int64_t stamp_ns);
   void reviseWheelX(int64_t stamp_ns, bool fused);
   bool wheelCovers(int64_t stamp_ns) const;
+
   bool isLowSpeedFallback(const OpticalVelocityMeasurement& sample) const
   {
-    return sample.use_x && !sample.use_y &&
-           sample.xy.x() < kKistlerLowSpeedMps;
+    return sample.use_x && !sample.use_y && sample.xy.x() < kKistlerLowSpeedMps;
   }
+
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
 
   int64_t lastKistlerStamp() const

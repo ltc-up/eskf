@@ -34,13 +34,15 @@ public:
 
   // Construct a sensor-only measurement after the causal queue releases a bundle.
   // The caller supplies the actual evidence availability time, not a restamped Header.
-  static RadarLateralMeasurement measurement(const Bundle& bundle, double lateral_stddev_mps,
-                                              int64_t evidence_available_ns);
+  static RadarLateralMeasurement
+  measurement(const Bundle& bundle, double lateral_stddev_mps, int64_t evidence_available_ns);
 
   void staticTransforms(const tf2_msgs::msg::TFMessage& message);
   void resetFrames();
-  std::optional<Bundle>
-  ingest(size_t index, const Cloud::ConstSharedPtr& cloud, std::string& reason, int64_t sync_ns = kSyncNs);
+  std::optional<Bundle> ingest(size_t index,
+                               const Cloud::ConstSharedPtr& cloud,
+                               std::string& reason,
+                               int64_t sync_ns = kSyncNs);
 
 private:
   tf2::BufferCore static_tf_;

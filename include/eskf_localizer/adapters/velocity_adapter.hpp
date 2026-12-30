@@ -16,6 +16,7 @@
 
 namespace eskf_localizer {
 inline constexpr double kWheelRadiusM = 0.30672;
+
 /**
  * @brief Validate production Kistler/Wheel packets and preserve sensor time.
  *
@@ -57,6 +58,7 @@ public:
 
   // ROS protocol fields are mapped here, never in the estimator.
   void setSteering(const eav26_bsu_msgs::msg::PsaStatus& msg);
+
   WheelVelocityMeasurement wheel(const eav26_bsu_msgs::msg::WheelSpeed& msg) const
   {
     return wheel(msg, steering_input_);
@@ -101,8 +103,10 @@ inline void VelocityAdapter::setStatus(const eav25_bsu_msgs::msg::KistlerStatus&
 inline bool VelocityAdapter::opticalUsableAt(int64_t stamp_ns) const
 {
   return stamp_ns > 0 && status_ == 0 && status_stamp_ns_ > 0 && last_valid_optical_stamp_ns_ > 0 &&
-         std::abs(stamp_ns - status_stamp_ns_) <= velocity_adapter_detail::kKistlerStatusFreshnessNs &&
-         std::abs(stamp_ns - last_valid_optical_stamp_ns_) <= velocity_adapter_detail::kKistlerMeasurementFreshnessNs;
+         std::abs(stamp_ns - status_stamp_ns_) <=
+             velocity_adapter_detail::kKistlerStatusFreshnessNs &&
+         std::abs(stamp_ns - last_valid_optical_stamp_ns_) <=
+             velocity_adapter_detail::kKistlerMeasurementFreshnessNs;
 }
 
 /**
@@ -128,8 +132,8 @@ VelocityAdapter::checkedOptical(const eav25_bsu_msgs::msg::Kistler& msg, double 
     result.reason = "FIELDS_INVALID";
   } else if (z.stamp_ns <= last_optical_stamp_ns_) {
     result.reason = "DUPLICATE_OR_OUT_OF_ORDER";
-  } else if (status_stamp_ns_ <= 0 ||
-             std::abs(z.stamp_ns - status_stamp_ns_) > velocity_adapter_detail::kKistlerStatusFreshnessNs) {
+  } else if (status_stamp_ns_ <= 0 || std::abs(z.stamp_ns - status_stamp_ns_) >
+                                          velocity_adapter_detail::kKistlerStatusFreshnessNs) {
     result.reason = "STATUS_STALE";
   } else if (status_ != 0) {
     result.reason = "STATUS_INVALID";
@@ -150,7 +154,7 @@ VelocityAdapter::checkedOptical(const eav25_bsu_msgs::msg::Kistler& msg, double 
 
 /** @brief Copy raw Kistler vx/vy in m/s without altering its Header timestamp. */
 inline OpticalVelocityMeasurement VelocityAdapter::optical(const eav25_bsu_msgs::msg::Kistler& m,
-                                                    bool good) const
+                                                           bool good) const
 {
   OpticalVelocityMeasurement z;
   z.stamp_ns = stampNs(m.header.stamp);
@@ -161,7 +165,7 @@ inline OpticalVelocityMeasurement VelocityAdapter::optical(const eav25_bsu_msgs:
 
 /** @brief Convert EAV26 wheel angular rates to steering-corrected vx in m/s. */
 inline WheelVelocityMeasurement VelocityAdapter::wheel(const eav26_bsu_msgs::msg::WheelSpeed& m,
-                                                double steering) const
+                                                       double steering) const
 {
   // Rear wheel angular rates are converted to vehicle longitudinal speed at
   // the configured wheel radius, with the existing steering correction.

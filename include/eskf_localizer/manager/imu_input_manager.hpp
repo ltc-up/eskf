@@ -81,7 +81,10 @@ public:
   }
 
   /** @brief Number of plausible paired samples accumulated for source alignment. */
-  bool disagreement() const { return disagreement_; }
+  bool disagreement() const
+  {
+    return disagreement_;
+  }
 
   int calibrationPairs() const
   {
@@ -104,6 +107,7 @@ public:
 private:
   int64_t conflict_start_ = 0, conflict_last_ = 0;
   bool disagreement_ = false;
+
   class Fir
   {
   public:

@@ -7,7 +7,6 @@
 
 #include "eskf_localizer/estimation/delayed_replay.hpp"
 
-
 namespace eskf_localizer {
 
 namespace {
@@ -66,8 +65,8 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
     : base_{e, held}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
-      optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base),
-      imu_offset_(imu_in_base), optical_offset_(imu_in_base + optical_in_imu)
+      optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base), imu_offset_(imu_in_base),
+      optical_offset_(imu_in_base + optical_in_imu)
 {
 }
 
@@ -98,17 +97,27 @@ int DelayedReplay::priority(const EventData& d) const
 {
   // At the same physical instant, evaluate optical rows before wheel.
   // An accepted X row owns the axis. Rejection leaves wheel eligible.
-  if (std::holds_alternative<ImuSample>(d)) return 0;
-  if (std::holds_alternative<OpticalVelocityMeasurement>(d)) return 1;
-  if (std::holds_alternative<WheelVelocityMeasurement>(d)) return 2;
-  if (std::holds_alternative<RadarLateralMeasurement>(d)) return 4;
+  if (std::holds_alternative<ImuSample>(d)) {
+    return 0;
+  }
+  if (std::holds_alternative<OpticalVelocityMeasurement>(d)) {
+    return 1;
+  }
+  if (std::holds_alternative<WheelVelocityMeasurement>(d)) {
+    return 2;
+  }
+  if (std::holds_alternative<RadarLateralMeasurement>(d)) {
+    return 4;
+  }
   return 3;
 }
 
 // All decisions depend on the physical-time prefix. Re-evaluate the gyro
 // constraint and displacement whenever an earlier event is revised.
-bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
-                                 LinearizedObservation& o, std::string& reason) const
+bool DelayedReplay::prepareRadar(Snapshot& s,
+                                 const SensorEvent& e,
+                                 LinearizedObservation& o,
+                                 std::string& reason) const
 {
   const auto* p = &std::get<RadarLateralMeasurement>(e.data);
   const auto cfg = handoff_config_;
@@ -125,27 +134,30 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
   const auto fit = fitRadarFa24R0(pts);
   const auto t = e.stamp_ns;
   const auto v_base = (s.estimate.x.R.transpose() * s.estimate.x.v -
-                       (s.held.omega - s.estimate.x.bg).cross(imu_offset_)).eval();
-  bool structural = fit.axes == 3 && fit.motion.head<2>().allFinite() &&
-                    p->stamp_ns == t && s.held.stamp_ns <= t &&
-                    t - s.held.stamp_ns <= 30000000LL &&
-                    s.handoff.wheel_present && s.handoff.wheel_stamp_ns > 0 &&
-                    s.handoff.wheel_stamp_ns <= t &&
-                    t - s.handoff.wheel_stamp_ns <= cfg.wheel_freshness_ns &&
-                    std::isfinite(s.handoff.wheel_median_mps) &&
-                    std::isfinite(s.handoff.wheel_max_mps) &&
-                    s.handoff.wheel_max_mps <= .8 &&
-                    v_base.head<2>().norm() <= 1. &&
-                    fit.motion.head<2>().norm() <= 1. && std::abs(fit.motion.y()) <= .5;
+                       (s.held.omega - s.estimate.x.bg).cross(imu_offset_))
+                          .eval();
+  bool structural =
+      fit.axes == 3 && fit.motion.head<2>().allFinite() && p->stamp_ns == t &&
+      s.held.stamp_ns <= t && t - s.held.stamp_ns <= 30000000LL && s.handoff.wheel_present &&
+      s.handoff.wheel_stamp_ns > 0 && s.handoff.wheel_stamp_ns <= t &&
+      t - s.handoff.wheel_stamp_ns <= cfg.wheel_freshness_ns &&
+      std::isfinite(s.handoff.wheel_median_mps) && std::isfinite(s.handoff.wheel_max_mps) &&
+      s.handoff.wheel_max_mps <= .8 && v_base.head<2>().norm() <= 1. &&
+      fit.motion.head<2>().norm() <= 1. && std::abs(fit.motion.y()) <= .5;
   double displacement_speed = std::numeric_limits<double>::quiet_NaN();
   if (structural) {
     const auto target = t - 200000000LL;
     const RadarHandoffMotionPoint* nearest = nullptr;
     int64_t best = INT64_MAX;
     for (const auto& m : s.handoff.motion) {
-      if (m.stamp_ns > t) break;
+      if (m.stamp_ns > t) {
+        break;
+      }
       const int64_t d = std::abs(m.stamp_ns - target);
-      if (d < best) { best = d; nearest = &m; }
+      if (d < best) {
+        best = d;
+        nearest = &m;
+      }
     }
     if (!nearest || best > 60000000LL || nearest->stamp_ns >= t) {
       structural = false;
@@ -153,7 +165,9 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
       const auto p_now = (s.estimate.x.p - s.estimate.x.R * imu_offset_).eval();
       const double dt = (t - nearest->stamp_ns) * 1e-9;
       displacement_speed = (p_now - nearest->p_base).head<2>().norm() / dt;
-      if (!(std::isfinite(displacement_speed) && displacement_speed <= 1.)) structural = false;
+      if (!(std::isfinite(displacement_speed) && displacement_speed <= 1.)) {
+        structural = false;
+      }
     }
   }
   if (!structural) {
@@ -178,10 +192,11 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
   bool accept = true;
   if (consistent) {
     const bool fresh_seq = !s.handoff.qualification_invalidated &&
-                           s.handoff.last_consistent_ns > 0 &&
-                           t > s.handoff.last_consistent_ns &&
+                           s.handoff.last_consistent_ns > 0 && t > s.handoff.last_consistent_ns &&
                            t - s.handoff.last_consistent_ns <= cfg.continuity_ns;
-    if (!fresh_seq) s.handoff.consecutive = 0;
+    if (!fresh_seq) {
+      s.handoff.consecutive = 0;
+    }
     s.handoff.consecutive = std::min(100, s.handoff.consecutive + 1);
     s.handoff.last_consistent_ns = t;
     s.handoff.last_good_ns = t;
@@ -194,10 +209,8 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
     variance = s.handoff.strong_ready ? cfg.strong_variance : cfg.conservative_variance;
     s.handoff.ramp_index = s.handoff.consecutive;
   } else {
-    const bool can_hold = s.handoff.continuity_until_ns > 0 &&
-                          t <= s.handoff.continuity_until_ns &&
-                          s.handoff.last_consistent_ns > 0 &&
-                          t > s.handoff.last_consistent_ns;
+    const bool can_hold = s.handoff.continuity_until_ns > 0 && t <= s.handoff.continuity_until_ns &&
+                          s.handoff.last_consistent_ns > 0 && t > s.handoff.last_consistent_ns;
     s.handoff.consecutive = 0;
     s.handoff.strong_ready = false;
     s.handoff.ramp_index = 0;
@@ -257,7 +270,9 @@ bool DelayedReplay::step(Snapshot& s,
     s.handoff.strong_ready = false;
     s.handoff.consecutive = 0;
     s.handoff.continuity_until_ns = 0;
-    if (s.ownership.vy_owner == VyOwner::Radar) s.ownership = {};
+    if (s.ownership.vy_owner == VyOwner::Radar) {
+      s.ownership = {};
+    }
     reason = "RADAR_R0_INCOMPLETE";
     return true;
   }
@@ -271,8 +286,7 @@ bool DelayedReplay::step(Snapshot& s,
       s.handoff.motion.pop_front();
     }
     if (s.handoff.motion.empty() || s.handoff.motion.back().stamp_ns < e.stamp_ns) {
-      s.handoff.motion.push_back(
-          {e.stamp_ns, s.estimate.x.p - s.estimate.x.R * imu_offset_});
+      s.handoff.motion.push_back({e.stamp_ns, s.estimate.x.p - s.estimate.x.R * imu_offset_});
     }
   }
   if (auto p = std::get_if<ImuSample>(&e.data)) {
@@ -284,35 +298,41 @@ bool DelayedReplay::step(Snapshot& s,
       const Eigen::Vector3d w = p->omega - x.bg;
       const Eigen::Vector3d v = x.R.transpose() * x.v;
       const double vy = (v - w.cross(imu_offset_)).y();
-      const double ay = (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 -
-                         w.cross(v)).y();
+      const double ay =
+          (p->force - x.ba + x.R.transpose() * noise_.gravity_map_m_s2 - w.cross(v)).y();
       // Compare with the start of this qualification run. Adjacent differences
       // alone miss smooth ramps and change with the IMU sampling frequency.
-      if (!s.rear.ready) s.rear.lateral_force_reference = p->force.y();
+      if (!s.rear.ready) {
+        s.rear.lateral_force_reference = p->force.y();
+      }
       const bool transient = std::abs(p->force.y() - s.rear.lateral_force_reference) > .04;
       s.rear.directionalTick(e.stamp_ns, w.z(), vy, ay, transient);
-      const bool fresh_radar = directional_map_ &&
-          DirectionalMapGate::fresh(e.stamp_ns,s.radar_y_ns,100000000);
+      const bool fresh_radar =
+          directional_map_ && DirectionalMapGate::fresh(e.stamp_ns, s.radar_y_ns, 100000000);
       if (s.rear.priorDue(e.stamp_ns) && !fresh_radar) {
         s.rear.last = e.stamp_ns;
         const auto prior = rearConstraint(x, p->omega, imu_offset_, .02);
-        if (josephUpdate(s.estimate, prior).accepted) ++s.rear.applied;
+        if (josephUpdate(s.estimate, prior).accepted) {
+          ++s.rear.applied;
+        }
       }
     }
     if (directional_map_) {
       const bool rolling = s.rear.directionalActive(e.stamp_ns) &&
-          DirectionalMapGate::fresh(e.stamp_ns,s.rear.last,75000000);
-      s.map_gate.tick(e.stamp_ns,p->omega,p->force,gravity_norm,rolling);
+                           DirectionalMapGate::fresh(e.stamp_ns, s.rear.last, 75000000);
+      s.map_gate.tick(e.stamp_ns, p->omega, p->force, gravity_norm, rolling);
     }
     return true;
   }
   LinearizedObservation o;
   uint8_t velocity_axes = 0;
-  if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
-    o = lidar_.linearize(s.estimate.x, *p);
+  if (auto lidar_measurement = std::get_if<LidarPoseMeasurement>(&e.data)) {
+    o = lidar_.linearize(s.estimate.x, *lidar_measurement);
     const bool physical_gate_pass = lidar_.physicalGate(o.residual);
     if (!physical_gate_pass) {
-      if (directional_map_) s.map_gate.rejectScan();
+      if (directional_map_) {
+        s.map_gate.rejectScan();
+      }
       if (update) {
         UpdateResult raw;
         raw.reason = "PHYSICAL_GATE";
@@ -329,26 +349,28 @@ bool DelayedReplay::step(Snapshot& s,
       reason = "LIDAR_PHYSICAL_GATE";
       return true;
     }
-  } else if (auto p = std::get_if<GnssMeasurement>(&e.data)) {
-    if (!gnss_.valid(*p)) {
+  } else if (auto gnss_measurement = std::get_if<GnssMeasurement>(&e.data)) {
+    if (!gnss_.valid(*gnss_measurement)) {
       reason = "GNSS_UNAVAILABLE";
       return true;
     }
-    o = gnss_.linearize(s.estimate.x, *p, s.held.omega);
-  } else if (auto p = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
-    const bool optical_valid = optical_.valid(*p);
+    o = gnss_.linearize(s.estimate.x, *gnss_measurement, s.held.omega);
+  } else if (auto optical_measurement = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+    const bool optical_valid = optical_.valid(*optical_measurement);
     if (handoff_config_.mode != RadarHandoffMode::Off) {
       s.handoff.kistler_seen = true;
       s.handoff.kistler_stamp_ns = e.stamp_ns;
       s.handoff.kistler_valid = optical_valid;
-      s.handoff.kistler_use_y = optical_valid && p->use_y;
+      s.handoff.kistler_use_y = optical_valid && optical_measurement->use_y;
     }
     if (!optical_valid) {
       reason = "KISTLER_INVALID";
       return true;
     }
-    OpticalVelocityMeasurement masked = *p;
-    if (s.velocity_x_owner_ns == e.stamp_ns) masked.use_x = false;
+    OpticalVelocityMeasurement masked = *optical_measurement;
+    if (s.velocity_x_owner_ns == e.stamp_ns) {
+      masked.use_x = false;
+    }
     if (!masked.use_x && !masked.use_y) {
       reason = "VELOCITY_X_ALREADY_FUSED";
       return true;
@@ -364,26 +386,32 @@ bool DelayedReplay::step(Snapshot& s,
     velocity_axes = (masked.use_x ? 1 : 0) | (masked.use_y ? 2 : 0);
     o = optical_.linearize(s.estimate.x, s.held.omega, masked);
     if (rear_model_ == RearModel::DirectionalContact && directional_sim_zero_bin_) {
-      if (masked.use_x && masked.xy.x() == 0.) o.R(0,0) += .01 * .01 / 3.;
-      if (masked.use_y && masked.xy.y() == 0.) o.R(o.R.rows()-1,o.R.cols()-1) += .01 * .01 / 3.;
+      if (masked.use_x && masked.xy.x() == 0.) {
+        o.R(0, 0) += .01 * .01 / 3.;
+      }
+      if (masked.use_y && masked.xy.y() == 0.) {
+        o.R(o.R.rows() - 1, o.R.cols() - 1) += .01 * .01 / 3.;
+      }
     }
     // This physical residual bound precedes the statistical NIS test.
     if (o.residual.cwiseAbs().maxCoeff() > kMaxKistlerResidualMps) {
       reason = "OPTICAL_SPEED_MISMATCH";
       return true;
     }
-  } else if (auto p = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+  } else if (auto wheel_measurement = std::get_if<WheelVelocityMeasurement>(&e.data)) {
     if (directional_map_) {
-      s.map_gate.observeWheel(e.stamp_ns,p->speed_m_s,p->valid?p->raw_max_mps:
-          std::numeric_limits<double>::quiet_NaN());
+      s.map_gate.observeWheel(e.stamp_ns,
+                              wheel_measurement->speed_m_s,
+                              wheel_measurement->valid ? wheel_measurement->raw_max_mps
+                                                       : std::numeric_limits<double>::quiet_NaN());
     }
     if (handoff_config_.mode != RadarHandoffMode::Off) {
       s.handoff.wheel_present = true;
       s.handoff.wheel_stamp_ns = e.stamp_ns;
-      s.handoff.wheel_median_mps = p->raw_median_mps;
-      s.handoff.wheel_max_mps = p->raw_max_mps;
+      s.handoff.wheel_median_mps = wheel_measurement->raw_median_mps;
+      s.handoff.wheel_max_mps = wheel_measurement->raw_max_mps;
     }
-    if (!wheel_.valid(s.estimate.x, s.held.omega, *p)) {
+    if (!wheel_.valid(s.estimate.x, s.held.omega, *wheel_measurement)) {
       reason = "WHEEL_INVALID";
       return true;
     }
@@ -392,35 +420,43 @@ bool DelayedReplay::step(Snapshot& s,
       return true;
     }
     velocity_axes = 1;
-    o = wheel_.linearize(s.estimate.x, s.held.omega, *p);
+    o = wheel_.linearize(s.estimate.x, s.held.omega, *wheel_measurement);
     // SIM unsigned CAN zero bin: symmetric signed uncertainty, no sign inference.
-    if (rear_model_ == RearModel::DirectionalContact && directional_sim_zero_bin_ && p->speed_m_s == 0.)
-      o.R(0,0) += .00775 * .00775 / 3.;
-  } else if (auto p = std::get_if<RadarLateralMeasurement>(&e.data)) {
+    if (rear_model_ == RearModel::DirectionalContact && directional_sim_zero_bin_ &&
+        wheel_measurement->speed_m_s == 0.) {
+      o.R(0, 0) += .00775 * .00775 / 3.;
+    }
+  } else if (auto radar_measurement = std::get_if<RadarLateralMeasurement>(&e.data)) {
     if (rear_model_ == RearModel::DirectionalContact && !directional_map_) {
       reason = "RADAR_INVALID";
       return true;
     }
     // A new physical scan supersedes old support even on early rejection.
     // Only a successful, strong update below may issue another ticket.
-    if (directional_map_) s.map_gate.radar_support = 0;
-    if (directional_map_ && (DirectionalMapGate::fresh(
-          e.stamp_ns,s.radar_last_kistler_y_ns,100000000))) {
+    if (directional_map_) {
+      s.map_gate.radar_support = 0;
+    }
+    if (directional_map_ &&
+        (DirectionalMapGate::fresh(e.stamp_ns, s.radar_last_kistler_y_ns, 100000000))) {
       reason = "RADAR_KISTLER_PRIORITY";
       return true;
     }
     const bool handoff_r0 = handoff_config_.mode != RadarHandoffMode::Off &&
-                            p->quality_points && p->stamp_ns == e.stamp_ns;
+                            radar_measurement->quality_points &&
+                            radar_measurement->stamp_ns == e.stamp_ns;
     if (handoff_r0) {
-      if (!prepareRadar(s, e, o, reason)) return true;
+      if (!prepareRadar(s, e, o, reason)) {
+        return true;
+      }
     } else {
-      if (p->evidence_only) {
+      if (radar_measurement->evidence_only) {
         reason = "RADAR_EVIDENCE_ONLY";
         return true;
       }
-      if (p->stamp_ns != e.stamp_ns || !std::isfinite(p->vy_mps) || std::abs(p->vy_mps) > .5 ||
-          !std::isfinite(p->variance_m2s2) || p->variance_m2s2 < .0025 ||
-          e.stamp_ns - s.held.stamp_ns > 30000000LL) {
+      if (radar_measurement->stamp_ns != e.stamp_ns || !std::isfinite(radar_measurement->vy_mps) ||
+          std::abs(radar_measurement->vy_mps) > .5 ||
+          !std::isfinite(radar_measurement->variance_m2s2) ||
+          radar_measurement->variance_m2s2 < .0025 || e.stamp_ns - s.held.stamp_ns > 30000000LL) {
         reason = "RADAR_INVALID";
         return true;
       }
@@ -435,56 +471,67 @@ bool DelayedReplay::step(Snapshot& s,
         reason = "RADAR_MOTION_GATE";
         return true;
       }
-      o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, *p);
+      o = radarLateralObservation(s.estimate.x, s.held.omega, imu_offset_, *radar_measurement);
     }
   }
   const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6;
   Eigen::MatrixXd map_projection;
   Eigen::VectorXd map_raw;
   double map_heading = 0.;
-  double map_f=1., map_gate_limit=0.;
+  double map_f = 1., map_gate_limit = 0.;
   if (project_map) {
     // Full legacy reference gate is evaluated once on a disposable copy.
-    Estimate probe=s.estimate;
-    const auto gate=josephUpdate(probe,o);
-    if(!gate.accepted) {
+    Estimate probe = s.estimate;
+    const auto gate = josephUpdate(probe, o);
+    if (!gate.accepted) {
       s.map_gate.rejectScan();
-      if(update)*update=gate;
-      reason=o.source+":"+gate.reason;
+      if (update) {
+        *update = gate;
+      }
+      reason = o.source + ":" + gate.reason;
       return true;
     }
-    map_raw=o.residual;map_gate_limit=o.nis_limit;
-    map_f=s.map_gate.factor(e.stamp_ns);
-    const double heading=s.map_gate.scans.empty()?std::atan2(s.estimate.x.R(1,0),s.estimate.x.R(0,0)):
-      s.map_gate.scans.back().yaw;
-    const Eigen::Vector2d u(std::cos(heading),std::sin(heading)),n(-u.y(),u.x());
+    map_raw = o.residual;
+    map_gate_limit = o.nis_limit;
+    map_f = s.map_gate.factor(e.stamp_ns);
+    const double heading = s.map_gate.scans.empty()
+                               ? std::atan2(s.estimate.x.R(1, 0), s.estimate.x.R(0, 0))
+                               : s.map_gate.scans.back().yaw;
+    const Eigen::Vector2d u(std::cos(heading), std::sin(heading)), n(-u.y(), u.x());
     map_heading = heading;
     const double fx = s.map_gate.forward.information;
     const double fy = s.map_gate.lateral.information;
     if (fy == 0.) {
       const int rows = fx == 0. ? 4 : 5;
-      map_projection = Eigen::MatrixXd::Zero(rows,6);
-      if (rows == 5) map_projection.block<1,2>(0,0)=u.transpose();
-      map_projection.bottomRightCorner<4,4>().setIdentity();
-      o.residual=(map_projection*o.residual).eval();
-      o.H=(map_projection*o.H).eval();
-      o.R=(map_projection*o.R*map_projection.transpose()).eval();
+      map_projection = Eigen::MatrixXd::Zero(rows, 6);
+      if (rows == 5) {
+        map_projection.block<1, 2>(0, 0) = u.transpose();
+      }
+      map_projection.bottomRightCorner<4, 4>().setIdentity();
+      o.residual = (map_projection * o.residual).eval();
+      o.H = (map_projection * o.H).eval();
+      o.R = (map_projection * o.R * map_projection.transpose()).eval();
       if (rows == 5 && fx < 1.) {
         o.R.row(0) /= std::sqrt(fx);
         o.R.col(0) /= std::sqrt(fx);
       }
     } else if (map_f < 1.) {
-      Eigen::MatrixXd T=Eigen::MatrixXd::Identity(6,6);
-      T.topLeftCorner<2,2>() = u*u.transpose()/std::sqrt(fx) + n*n.transpose()/std::sqrt(fy);
-      o.R=(T*o.R*T.transpose()).eval();
+      Eigen::MatrixXd T = Eigen::MatrixXd::Identity(6, 6);
+      T.topLeftCorner<2, 2>() =
+          u * u.transpose() / std::sqrt(fx) + n * n.transpose() / std::sqrt(fy);
+      o.R = (T * o.R * T.transpose()).eval();
     }
-    o.nis_limit=0.;
+    o.nis_limit = 0.;
   }
-  if (update_trace) update_trace->before = s.estimate;
+  if (update_trace) {
+    update_trace->before = s.estimate;
+  }
   auto r = josephUpdate(s.estimate, o);
   if (r.accepted) {
     r.fused_velocity_axes = velocity_axes;
-    if (velocity_axes & 1) s.velocity_x_owner_ns = e.stamp_ns;
+    if (velocity_axes & 1) {
+      s.velocity_x_owner_ns = e.stamp_ns;
+    }
     const auto* k = std::get_if<OpticalVelocityMeasurement>(&e.data);
     if (k && (velocity_axes & 1)) {
       s.radar_last_kistler_x_ns = e.stamp_ns;
@@ -494,8 +541,7 @@ bool DelayedReplay::step(Snapshot& s,
     }
     if (k && (velocity_axes & 2)) {
       s.radar_last_kistler_y_ns = e.stamp_ns;
-      if (handoff_config_.mode != RadarHandoffMode::Off &&
-          !s.ownership.radarOwnsVy(e.stamp_ns)) {
+      if (handoff_config_.mode != RadarHandoffMode::Off && !s.ownership.radarOwnsVy(e.stamp_ns)) {
         s.ownership.vy_owner = VyOwner::Kistler;
         s.ownership.vy_valid_until_ns = e.stamp_ns + 100000000LL;
       }
@@ -507,13 +553,15 @@ bool DelayedReplay::step(Snapshot& s,
     update_trace->observation = o;
   }
   if (rear_model_ != RearModel::Inertial && r.accepted) {
-    if (auto z = std::get_if<WheelVelocityMeasurement>(&e.data)) {
-      s.rear.longitudinal(e.stamp_ns, z->speed_m_s);
-    } else if (auto z = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
-      if (velocity_axes & 1) s.rear.longitudinal(e.stamp_ns, z->xy.x());
+    if (auto wheel_measurement = std::get_if<WheelVelocityMeasurement>(&e.data)) {
+      s.rear.longitudinal(e.stamp_ns, wheel_measurement->speed_m_s);
+    } else if (auto optical_measurement = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+      if (velocity_axes & 1) {
+        s.rear.longitudinal(e.stamp_ns, optical_measurement->xy.x());
+      }
       if (velocity_axes & 2) {
         const auto rate = (s.held.omega - s.estimate.x.bg).eval();
-        s.rear.lateral(e.stamp_ns, z->xy.y() - rate.cross(optical_offset_).y());
+        s.rear.lateral(e.stamp_ns, optical_measurement->xy.y() - rate.cross(optical_offset_).y());
       }
     }
   }
@@ -523,37 +571,45 @@ bool DelayedReplay::step(Snapshot& s,
     s.ownership = {};
   }
   if (directional_map_ && r.accepted) {
-    if (const auto* z=std::get_if<LidarPoseMeasurement>(&e.data)) {
+    if (const auto* lidar_measurement = std::get_if<LidarPoseMeasurement>(&e.data)) {
       auto& health = s.map_health;
       health.rows = static_cast<int>(o.H.rows());
       health.heading = map_heading;
       health.forward = s.map_gate.forward.information;
       health.lateral = s.map_gate.lateral.information;
-      if (health.rows == 6 && map_f >= 1.) health.full_ns = e.stamp_ns;
-      s.map_gate.observeScan(e.stamp_ns,z->p_base.head<2>(),std::atan2(z->R_base(1,0),z->R_base(0,0)));
-    } else if (const auto* z=std::get_if<OpticalVelocityMeasurement>(&e.data)) {
-      if (velocity_axes&2) {
+      if (health.rows == 6 && map_f >= 1.) {
+        health.full_ns = e.stamp_ns;
+      }
+      s.map_gate.observeScan(
+          e.stamp_ns,
+          lidar_measurement->p_base.head<2>(),
+          std::atan2(lidar_measurement->R_base(1, 0), lidar_measurement->R_base(0, 0)));
+    } else if (const auto* optical_measurement = std::get_if<OpticalVelocityMeasurement>(&e.data)) {
+      if (velocity_axes & 2) {
         s.handoff.qualification_invalidated = true;
         s.handoff.strong_ready = false;
         s.ownership.vy_owner = VyOwner::Kistler;
         s.ownership.vy_valid_until_ns = e.stamp_ns + 100000000LL;
-        const auto rate=(s.held.omega-s.estimate.x.bg).eval();
-        s.map_gate.observeSide(e.stamp_ns,z->xy.y()-rate.cross(optical_offset_).y());
+        const auto rate = (s.held.omega - s.estimate.x.bg).eval();
+        s.map_gate.observeSide(e.stamp_ns,
+                               optical_measurement->xy.y() - rate.cross(optical_offset_).y());
       }
-    } else if (const auto* z=std::get_if<RadarLateralMeasurement>(&e.data)) {
-      s.map_gate.observeRadar(e.stamp_ns, z->vy_mps,
-          s.handoff.strong_ready && !s.handoff.conflict);
+    } else if (const auto* radar_measurement = std::get_if<RadarLateralMeasurement>(&e.data)) {
+      s.map_gate.observeRadar(
+          e.stamp_ns, radar_measurement->vy_mps, s.handoff.strong_ready && !s.handoff.conflict);
     }
   }
   if (o.source == "LIDAR") {
     r.observation_dimension = 6;
     r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
     r.raw_innovation = o.residual;
-    if(project_map) {
-      r.observation_dimension=o.H.rows();
-      if(map_projection.rows()>0)r.reliable_projection=map_projection;
-      r.raw_innovation=map_raw;
-      r.nis_limit=map_gate_limit;
+    if (project_map) {
+      r.observation_dimension = o.H.rows();
+      if (map_projection.rows() > 0) {
+        r.reliable_projection = map_projection;
+      }
+      r.raw_innovation = map_raw;
+      r.nis_limit = map_gate_limit;
     }
   }
   if (update) {
@@ -579,8 +635,8 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     }
   }
   if (const auto* z = std::get_if<RadarLateralMeasurement>(&e.data);
-      z && z->invalid_fit && (!directional_map_ || z->stamp_ns != e.stamp_ns ||
-                             e.stamp_ns > current().x.stamp_ns)) {
+      z && z->invalid_fit &&
+      (!directional_map_ || z->stamp_ns != e.stamp_ns || e.stamp_ns > current().x.stamp_ns)) {
     return {false, "INVALID_RADAR_EVIDENCE", 0, {}};
   }
   if (e.stamp_ns <= base_.estimate.x.stamp_ns) {
@@ -591,8 +647,10 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   }
   // Callback-generated IDs alone cannot detect retransmissions. Sensor identity is the
   // Header stamp and observation channel; Kistler x/y split is intentional.
-  const auto first = std::lower_bound(events_.begin(), events_.end(), e.stamp_ns,
-      [](const SensorEvent& event, int64_t stamp) { return event.stamp_ns < stamp; });
+  const auto first = std::lower_bound(
+      events_.begin(), events_.end(), e.stamp_ns, [](const SensorEvent& event, int64_t stamp) {
+        return event.stamp_ns < stamp;
+      });
   for (auto prior_it = first; prior_it != events_.end() && prior_it->stamp_ns == e.stamp_ns;
        ++prior_it) {
     const auto& prior = *prior_it;
@@ -635,7 +693,9 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   const std::deque<ReplayDecision> displaced_decisions(decisions_.begin() + start,
                                                        decisions_.end());
   auto restore_snapshots = [&]() {
-    for (auto& snapshot : displaced) snapshots_.push_back(std::move(snapshot));
+    for (auto& snapshot : displaced) {
+      snapshots_.push_back(std::move(snapshot));
+    }
   };
   while (snapshots_.size() > start) {
     snapshots_.pop_back();
@@ -726,8 +786,7 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
     // Replayed map weights, basis and NIS can change even on acceptance.
     if ((updated.measurement_accepted &&
          std::holds_alternative<LidarPoseMeasurement>(events_[revised_index - 1].data)) ||
-        updated.reason != old.reason ||
-        updated.measurement_accepted != old.measurement_accepted ||
+        updated.reason != old.reason || updated.measurement_accepted != old.measurement_accepted ||
         updated.fused_velocity_axes != old.fused_velocity_axes) {
       revised_decisions.push_back(updated);
     }
@@ -826,7 +885,7 @@ bool DelayedReplay::atAfterEvents(int64_t t, Estimate& out, ImuSample* held_out)
   }
   for (size_t i = events_.size(); i > 0; --i) {
     if (events_[i - 1].stamp_ns <= t) {
-      if (events_[i - 1].stamp_ns == t && snapshots_[i - 1].estimate.x.stamp_ns==t) {
+      if (events_[i - 1].stamp_ns == t && snapshots_[i - 1].estimate.x.stamp_ns == t) {
         out = snapshots_[i - 1].estimate;
       }
       if (held_out) {

@@ -15,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-
 namespace eskf_localizer {
 enum class TrackingState
 {
@@ -77,15 +76,29 @@ public:
     double lidar_nis = std::numeric_limits<double>::quiet_NaN();
   };
 
-  const FusionCache& fusion() const { return fusion_; }
-  struct OpticalPrefix { std::optional<double> vx; int64_t stamp_ns = 0; };
+  const FusionCache& fusion() const
+  {
+    return fusion_;
+  }
+
+  struct OpticalPrefix
+  {
+    std::optional<double> vx;
+    int64_t stamp_ns = 0;
+  };
+
   OpticalPrefix opticalPrefix(int64_t t) const;
   using WheelRevision = std::pair<int64_t, bool>;
-  bool recordReplay(const SensorEvent& event, const std::string& source, const ReplayResult& result);
+  bool
+  recordReplay(const SensorEvent& event, const std::string& source, const ReplayResult& result);
   std::vector<WheelRevision> reconcileReplay(const std::vector<ReplayDecision>& revised);
   void retireVelocity(bool optical, bool wheel);
   void resetObservationCache();
-  void clearLateral() { fusion_.have_lateral = false; }
+
+  void clearLateral()
+  {
+    fusion_.have_lateral = false;
+  }
 
   int64_t lastAccepted(const char* source) const;
 
@@ -94,12 +107,17 @@ public:
     // An observation can arrive before an older IMU callback. Query the
     // accepted prefix after replay revisions, never the future frontier.
     const auto it = accepted_stamps_.find(axis);
-    if (it == accepted_stamps_.end()) return 0;
+    if (it == accepted_stamps_.end()) {
+      return 0;
+    }
     auto end = it->second.upper_bound(stamp);
-    if (end == it->second.begin()) return 0;
+    if (end == it->second.begin()) {
+      return 0;
+    }
     const auto last = *--end;
     return last > 0 && stamp - last <= 100000000LL ? last : 0;
   }
+
   struct ActivationInputs
   {
     TrackingState state = TrackingState::UNINITIALIZED;
@@ -289,39 +307,63 @@ private:
 // Output trust is lost on actual input/position failure, not merely a lower
 // map weight. A transient fault needs a newer accepted position observation
 // and healthy continuous propagation before it can clear.
-class OutputTrust {
+class OutputTrust
+{
 public:
   void markLost(int64_t t)
   {
-    if (reason_ && recovery_after_ns_ == 0) return; // numerical/IMU conflict
+    if (reason_ && recovery_after_ns_ == 0) {
+      return; // numerical/IMU conflict
+    }
     reason_ = "TRACK_LOST_WAIT_POSITION";
     recovery_after_ns_ = std::max(recovery_after_ns_, t);
   }
 
-  void observe(double speed, bool optical_x, bool optical_y, bool imu_conflict,
-               bool lost, int64_t t, int64_t recovery_stamp = 0)
+  void observe(double speed,
+               bool optical_x,
+               bool optical_y,
+               bool imu_conflict,
+               bool lost,
+               int64_t t,
+               int64_t recovery_stamp = 0)
   {
-    if (reason_ && recovery_after_ns_ == 0) return;
+    if (reason_ && recovery_after_ns_ == 0) {
+      return;
+    }
     if (imu_conflict || !std::isfinite(speed)) {
       reason_ = imu_conflict ? "IMU_DISAGREEMENT_RELOCALIZE" : "NONFINITE_SPEED";
       recovery_after_ns_ = 0;
       return;
     }
-    if (speed >= 25.) high_speed_ = true;
-    if (speed < 20.) high_speed_ = false;
+    if (speed >= 25.) {
+      high_speed_ = true;
+    }
+    if (speed < 20.) {
+      high_speed_ = false;
+    }
     if (lost) {
       markLost(t);
     } else if (high_speed_ && (!optical_x || !optical_y)) {
-      reason_ = !optical_x && !optical_y ? "OPTICAL_XY_WAIT_POSITION" :
-                !optical_x ? "OPTICAL_X_WAIT_POSITION" : "OPTICAL_Y_WAIT_POSITION";
+      reason_ = !optical_x && !optical_y ? "OPTICAL_XY_WAIT_POSITION"
+                : !optical_x             ? "OPTICAL_X_WAIT_POSITION"
+                                         : "OPTICAL_Y_WAIT_POSITION";
       recovery_after_ns_ = std::max(recovery_after_ns_, t);
-    } else if (recovery_after_ns_ > 0 && recovery_stamp > recovery_after_ns_ && recovery_stamp <= t) {
+    } else if (recovery_after_ns_ > 0 && recovery_stamp > recovery_after_ns_ &&
+               recovery_stamp <= t) {
       reason_ = nullptr;
       recovery_after_ns_ = 0;
     }
   }
-  int64_t recoveryAfter() const { return recovery_after_ns_; }
-  const char* reason() const { return reason_; }
+
+  int64_t recoveryAfter() const
+  {
+    return recovery_after_ns_;
+  }
+
+  const char* reason() const
+  {
+    return reason_;
+  }
 
 private:
   bool high_speed_ = false;
