@@ -77,6 +77,20 @@ private:
   void configureCore();
   void registerParameterCallback();
   void createSubscriptions();
+  template<class Msg, class Handler>
+  typename rclcpp::Subscription<Msg>::SharedPtr subscribeQueued(
+      const std::string& topic, const rclcpp::QoS& qos, Handler handler,
+      const char* source, bool critical = false);
+  template<class Msg, class Convert>
+  void receiveImu(const Msg& msg, bool bosch, Convert convert);
+  void receiveBosch(sensor_msgs::msg::Imu::SharedPtr msg);
+  void receiveVectorNav(vectornav_msgs::msg::ImuGroup::SharedPtr msg);
+  void onKistlerStatus(eav25_bsu_msgs::msg::KistlerStatus::SharedPtr msg);
+  void onSteering(eav26_bsu_msgs::msg::PsaStatus::SharedPtr msg);
+  void receivePlanner(std_msgs::msg::Float32MultiArray::SharedPtr msg);
+  void onRadarTransforms(tf2_msgs::msg::TFMessage::SharedPtr msg);
+  void receiveRadar(size_t index, sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
+
   void createServices();
   void createPublishers();
 

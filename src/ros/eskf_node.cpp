@@ -46,205 +46,154 @@ EskfNode::EskfNode(const rclcpp::NodeOptions& options)
                                      compute_group_);
 }
 
-/** @brief Create sensor subscriptions with their required QoS and Header-time callbacks. */
+// All ordinary observations enter the same epoch-tagged queue. Keep the
+// subscription declarations focused on topic, QoS and handler.
+template<class Msg, class Handler>
+typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(
+    const std::string& topic, const rclcpp::QoS& qos, Handler handler,
+    const char* source, bool critical)
+{
+  return create_subscription<Msg>(topic, qos,
+      [this, handler, source, critical](typename Msg::SharedPtr msg) {
+        const auto epoch = input_epoch_.load(std::memory_order_acquire);
+        enqueueInput(epoch, [this, handler, msg] { std::invoke(handler, this, msg); },
+                     false, source, critical);
+      });
+}
+
 void EskfNode::createSubscriptions()
 {
-  for (const char* source : {"IMU_BOSCH",
-                             "IMU_VECTORNAV",
-                             "LIDAR",
-                             "GNSS",
-                             "KISTLER",
-                             "KISTLER_STATUS",
-                             "WHEEL",
-                             "LEGACY_WHEEL_TWIST",
-                             "LEGACY_WHEEL_RAW"}) {
+  for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS",
+                             "KISTLER", "KISTLER_STATUS", "WHEEL",
+                             "LEGACY_WHEEL_TWIST", "LEGACY_WHEEL_RAW"}) {
     estimator_->expectSource(source);
   }
-  // At 200 Hz, the default sensor depth of five covers only 25 ms. A busy
-  // registration callback can otherwise drop IMU samples from an intact bag.
-  auto imu_qos = rclcpp::SensorDataQoS().keep_last(200);
-  // Keep reception ordered within a dedicated group so it can run beside
-  // expensive non-IMU callbacks on the multi-threaded executor.
+  const auto topic = [this](const char* key) { return get_parameter(key).as_string(); };
+  const auto sensor = rclcpp::SensorDataQoS();
+  const auto reliable = rclcpp::QoS(10);
+  const auto latched = rclcpp::QoS(1).reliable().transient_local();
+
+  // Dedicated ordered IMU reception; depth covers scheduler bursts at 200 Hz.
   imu_receive_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   rclcpp::SubscriptionOptions imu_options;
   imu_options.callback_group = imu_receive_group_;
-
-  // Sensor callbacks preserve each message Header stamp; IMU queue depth is
-  // deliberately larger because LiDAR processing can temporarily occupy an executor.
   bosch_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-      get_parameter("topics.bosch_imu").as_string(),
-      imu_qos,
-      [this](sensor_msgs::msg::Imu::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        const auto received = std::chrono::steady_clock::now();
-        estimator_->recordReceived("IMU_BOSCH", received);
-        if (x->header.frame_id == "imu_bosch") {
-          enqueueImu(bosch_adapter_->bosch(*x), true, epoch);
-        } else {
-          const auto stamp = stampNs(x->header.stamp);
-          enqueueInput(
-              epoch,
-              [this, stamp] {
-                std::lock_guard<std::mutex> lock(mutex_);
-                estimator_->record("IMU_BOSCH", false, stamp, "FRAME_INVALID");
-              },
-              false,
-              nullptr);
-        }
-      },
-      imu_options);
+      topic("topics.bosch_imu"), rclcpp::SensorDataQoS().keep_last(200),
+      std::bind(&EskfNode::receiveBosch, this, _1), imu_options);
   vn_imu_sub_ = create_subscription<vectornav_msgs::msg::ImuGroup>(
-      get_parameter("topics.vectornav_imu").as_string(),
-      rclcpp::SensorDataQoS().keep_last(100),
-      [this](vectornav_msgs::msg::ImuGroup::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        const auto received = std::chrono::steady_clock::now();
-        estimator_->recordReceived("IMU_VECTORNAV", received);
-        if (x->header.frame_id == "vectornav") {
-          enqueueImu(vectornav_adapter_->vectorNav(*x), false, epoch);
-        } else {
-          const auto stamp = stampNs(x->header.stamp);
-          enqueueInput(
-              epoch,
-              [this, stamp] {
-                std::lock_guard<std::mutex> lock(mutex_);
-                estimator_->record("IMU_VECTORNAV", false, stamp, "FRAME_INVALID");
-              },
-              false,
-              nullptr);
-        }
-      },
-      imu_options);
-  lidar_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      get_parameter("topics.lidar_pose").as_string(),
-      10,
-      [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onLidar(x); }, false, "LIDAR");
-      });
-  const auto own_pose = get_node_topics_interface()->resolve_topic_name(
-      get_parameter("topics.pose_with_covariance").as_string());
+      topic("topics.vectornav_imu"), rclcpp::SensorDataQoS().keep_last(100),
+      std::bind(&EskfNode::receiveVectorNav, this, _1), imu_options);
+
+  // Ordinary queued inputs share the default mutually-exclusive ROS group.
+  lidar_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      topic("topics.lidar_pose"), reliable, &EskfNode::onLidar, "LIDAR");
+  const auto own_pose = get_node_topics_interface()->resolve_topic_name(topic("topics.pose_with_covariance"));
   if (own_pose == lidar_sub_->get_topic_name())
     throw std::invalid_argument("Map input cannot consume this node's posterior");
-  gnss_sub_ = create_subscription<vectornav_msgs::msg::GpsGroup>(
-      get_parameter("topics.gnss").as_string(),
-      10,
-      [this](vectornav_msgs::msg::GpsGroup::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onGnss(x); }, false, "GNSS");
-      });
-  kistler_sub_ = create_subscription<eav25_bsu_msgs::msg::Kistler>(
-      get_parameter("topics.kistler").as_string(),
-      rclcpp::SensorDataQoS(),
-      [this](eav25_bsu_msgs::msg::Kistler::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onKistler(x); }, false, "KISTLER");
-      });
-  kistler_status_sub_ = create_subscription<eav25_bsu_msgs::msg::KistlerStatus>(
-      get_parameter("topics.kistler_status").as_string(),
-      rclcpp::SensorDataQoS(),
-      [this](eav25_bsu_msgs::msg::KistlerStatus::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(
-            epoch,
-            [this, x] {
-              std::lock_guard<std::mutex> l(mutex_);
-              velocity_adapter_.setStatus(stampNs(x->header.stamp), x->stst);
-            },
-            false,
-            "KISTLER_STATUS");
-      });
+  gnss_sub_ = subscribeQueued<vectornav_msgs::msg::GpsGroup>(
+      topic("topics.gnss"), reliable, &EskfNode::onGnss, "GNSS");
+  kistler_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Kistler>(
+      topic("topics.kistler"), sensor, &EskfNode::onKistler, "KISTLER");
+  kistler_status_sub_ = subscribeQueued<eav25_bsu_msgs::msg::KistlerStatus>(
+      topic("topics.kistler_status"), sensor, &EskfNode::onKistlerStatus, "KISTLER_STATUS");
   if (radar_enabled_) {
     estimator_->expectSource("RADAR");
-    radar_tf_sub_=create_subscription<tf2_msgs::msg::TFMessage>(
-        "/tf_static",rclcpp::QoS(100).transient_local().reliable(),
-        [this](tf2_msgs::msg::TFMessage::ConstSharedPtr x){
-          const auto epoch=input_epoch_.load(std::memory_order_acquire);
-          enqueueInput(epoch,[this,x]{std::lock_guard<std::mutex> lock(mutex_);radar_adapter_->staticTransforms(*x);pending_radar_.clear();},false,nullptr);
-        });
-    for(size_t i=0;i<RadarAdapter::frames.size();++i){
-      radar_subs_[i]=create_subscription<sensor_msgs::msg::PointCloud2>(
-          std::string("/sensor/")+RadarAdapter::frames[i]+"/points",rclcpp::SensorDataQoS().keep_last(10),
-          [this,i](sensor_msgs::msg::PointCloud2::ConstSharedPtr x){
-            const auto epoch=input_epoch_.load(std::memory_order_acquire);
-            enqueueInput(epoch,[this,i,x]{onRadar(i,x);},false,"RADAR");
-          });
+    radar_tf_sub_ = subscribeQueued<tf2_msgs::msg::TFMessage>(
+        "/tf_static", rclcpp::QoS(100).transient_local().reliable(), &EskfNode::onRadarTransforms, nullptr);
+    for (size_t i = 0; i < RadarAdapter::frames.size(); ++i) {
+      radar_subs_[i] = create_subscription<sensor_msgs::msg::PointCloud2>(
+          std::string("/sensor/") + RadarAdapter::frames[i] + "/points",
+          rclcpp::SensorDataQoS().keep_last(10),
+          [this, i](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) { receiveRadar(i, msg); });
     }
   }
-  wheel_sub_ = create_subscription<eav26_bsu_msgs::msg::WheelSpeed>(
-      get_parameter("topics.wheel").as_string(),
-      10,
-      [this](eav26_bsu_msgs::msg::WheelSpeed::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onWheel(x); }, false, "WHEEL");
-      });
-  legacy_wheel_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
-      get_parameter("topics.legacy_wheel_twist").as_string(),
-      10,
-      [this](geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onLegacyWheelTwist(x); }, false, "LEGACY_WHEEL_TWIST");
-      });
-  legacy_wheel_source_sub_ = create_subscription<eav25_bsu_msgs::msg::Wheels_Speed_01>(
-      get_parameter("topics.legacy_wheel_source").as_string(),
-      rclcpp::SensorDataQoS(),
-      [this](eav25_bsu_msgs::msg::Wheels_Speed_01::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onLegacyWheelSource(x); }, false, "LEGACY_WHEEL_RAW");
-      });
-  steering_sub_ = create_subscription<eav26_bsu_msgs::msg::PsaStatus>(
-      get_parameter("topics.steering").as_string(),
-      10,
-      [this](eav26_bsu_msgs::msg::PsaStatus::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(
-            epoch,
-            [this, x] {
-              std::lock_guard<std::mutex> l(mutex_);
-              steering_rad_ = x->actual_pos_rad;
-            },
-            false,
-            "STEERING");
-      });
+  wheel_sub_ = subscribeQueued<eav26_bsu_msgs::msg::WheelSpeed>(
+      topic("topics.wheel"), reliable, &EskfNode::onWheel, "WHEEL");
+  legacy_wheel_sub_ = subscribeQueued<geometry_msgs::msg::TwistWithCovarianceStamped>(
+      topic("topics.legacy_wheel_twist"), reliable, &EskfNode::onLegacyWheelTwist, "LEGACY_WHEEL_TWIST");
+  legacy_wheel_source_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Wheels_Speed_01>(
+      topic("topics.legacy_wheel_source"), sensor, &EskfNode::onLegacyWheelSource, "LEGACY_WHEEL_RAW");
+  steering_sub_ = subscribeQueued<eav26_bsu_msgs::msg::PsaStatus>(
+      topic("topics.steering"), reliable, &EskfNode::onSteering, "STEERING");
   planner_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(
-      get_parameter("topics.planner_s").as_string(),
-      10,
-      [this](std_msgs::msg::Float32MultiArray::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        const auto received_ns = now().nanoseconds();
-        enqueueInput(
-            epoch,
-            [this, x, received_ns] {
-              std::lock_guard<std::mutex> l(mutex_);
-              if (x->data.size() < 4) {
-                planner_received_ns_ = 0;
-                return;
-              }
-              planner_received_ns_ = received_ns;
-              planner_traj_ = x->data[1];
-              planner_s_ = x->data[3];
-            },
-            false,
-            "PLANNER");
-      });
-  // global_init keeps its latest successful pose as a transient-local sample;
-  // request matching durability so an ESKF started later can initialize from it.
-  const auto init_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
-  init_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      get_parameter("topics.initial_pose").as_string(),
-      init_qos,
-      [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onInitialPose(x); }, false, nullptr, true);
-      });
-  const auto debug_pose_qos = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
-  global_init_final_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-      "/global_init/debug/final_pose",
-      debug_pose_qos,
-      [this](geometry_msgs::msg::PoseStamped::SharedPtr x) {
-        const auto epoch = input_epoch_.load(std::memory_order_acquire);
-        enqueueInput(epoch, [this, x] { onGlobalInitFinalPose(x); }, false, nullptr, true);
-      });
+      topic("topics.planner_s"), reliable, std::bind(&EskfNode::receivePlanner, this, _1));
+
+  // Global-init inputs are latched and must not be evicted by ordinary inputs.
+  init_sub_ = subscribeQueued<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      topic("topics.initial_pose"), latched, &EskfNode::onInitialPose, nullptr, true);
+  global_init_final_pose_sub_ = subscribeQueued<geometry_msgs::msg::PoseStamped>(
+      "/global_init/debug/final_pose", latched, &EskfNode::onGlobalInitFinalPose, nullptr, true);
+
+}
+
+// Reception-time IMU checks are shared; only the message adapter differs.
+template<class Msg, class Convert>
+void EskfNode::receiveImu(const Msg& msg, bool bosch, Convert convert)
+{
+  const auto epoch = input_epoch_.load(std::memory_order_acquire);
+  const auto received = std::chrono::steady_clock::now();
+  const char* source = bosch ? "IMU_BOSCH" : "IMU_VECTORNAV";
+  estimator_->recordReceived(source, received);
+  if (msg.header.frame_id == (bosch ? "imu_bosch" : "vectornav")) {
+    enqueueImu(convert(msg), bosch, epoch);
+    return;
+  }
+  const auto stamp = stampNs(msg.header.stamp);
+  enqueueInput(epoch, [this, source, stamp] {
+    std::lock_guard<std::mutex> lock(mutex_);
+    estimator_->record(source, false, stamp, "FRAME_INVALID");
+  }, false, nullptr);
+}
+
+void EskfNode::receiveBosch(sensor_msgs::msg::Imu::SharedPtr msg)
+{
+  receiveImu(*msg, true, [this](const auto& x) { return bosch_adapter_->bosch(x); });
+}
+
+void EskfNode::receiveVectorNav(vectornav_msgs::msg::ImuGroup::SharedPtr msg)
+{
+  receiveImu(*msg, false, [this](const auto& x) { return vectornav_adapter_->vectorNav(x); });
+}
+
+void EskfNode::onKistlerStatus(eav25_bsu_msgs::msg::KistlerStatus::SharedPtr msg)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  velocity_adapter_.setStatus(stampNs(msg->header.stamp), msg->stst);
+}
+
+void EskfNode::onSteering(eav26_bsu_msgs::msg::PsaStatus::SharedPtr msg)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  steering_rad_ = msg->actual_pos_rad;
+}
+
+void EskfNode::receivePlanner(std_msgs::msg::Float32MultiArray::SharedPtr msg)
+{
+  const auto epoch = input_epoch_.load(std::memory_order_acquire);
+  const auto received_ns = now().nanoseconds();
+  enqueueInput(epoch, [this, msg, received_ns] {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (msg->data.size() < 4) {
+      planner_received_ns_ = 0;
+      return;
+    }
+    planner_received_ns_ = received_ns;
+    planner_traj_ = msg->data[1];
+    planner_s_ = msg->data[3];
+  }, false, "PLANNER");
+}
+
+void EskfNode::onRadarTransforms(tf2_msgs::msg::TFMessage::SharedPtr msg)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  radar_adapter_->staticTransforms(*msg);
+  pending_radar_.clear();
+}
+
+void EskfNode::receiveRadar(size_t i, sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+{
+  const auto epoch = input_epoch_.load(std::memory_order_acquire);
+  enqueueInput(epoch, [this, i, msg] { onRadar(i, msg); }, false, "RADAR");
 }
 
 /** @brief Create activation, sensor-mode and historical-state services. */
