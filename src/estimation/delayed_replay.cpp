@@ -96,8 +96,13 @@ void DelayedReplay::configureHandoff(const RadarHandoffConfig& config)
 /** @brief Ensure IMU samples precede measurements when Header times are equal. */
 int DelayedReplay::priority(const EventData& d) const
 {
-  return std::holds_alternative<ImuSample>(d) ? 0 :
-      std::holds_alternative<RadarLateralMeasurement>(d) ? 2 : 1;
+  // At the same physical instant, evaluate optical rows before wheel.
+  // An accepted X row owns the axis. Rejection leaves wheel eligible.
+  if (std::holds_alternative<ImuSample>(d)) return 0;
+  if (std::holds_alternative<OpticalVelocityMeasurement>(d)) return 1;
+  if (std::holds_alternative<WheelVelocityMeasurement>(d)) return 2;
+  if (std::holds_alternative<RadarLateralMeasurement>(d)) return 4;
+  return 3;
 }
 
 /**

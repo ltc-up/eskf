@@ -1775,7 +1775,7 @@ TEST(Replay, OpticalHeaderPermitsDisjointRowsOnly)
   }
 }
 
-TEST(StateEstimator, FirstFusedLongitudinalOwnerKeepsExactHeader)
+TEST(StateEstimator, OpticalOwnsExactHeaderAndWheelRemainsReplayable)
 {
   const auto zero = Eigen::Vector3d::Zero();
   for (bool wheel_first : {true, false}) {
@@ -1792,11 +1792,14 @@ TEST(StateEstimator, FirstFusedLongitudinalOwnerKeepsExactHeader)
     }
     e.processOptical(k);
     if (!wheel_first) {
-      EXPECT_TRUE(e.processWheel(w, true).wheel_suppressed_by_kistler);
+      const auto wheel = e.processWheel(w, true);
+      ASSERT_EQ(wheel.reports.size(), 1u);
+      ASSERT_EQ(wheel.reports[0].completed.size(), 1u);
+      EXPECT_EQ(wheel.reports[0].completed[0].result.reason, "VELOCITY_X_ALREADY_FUSED");
     }
     EXPECT_TRUE(e.fusion().have_velocity);
     EXPECT_TRUE(e.fusion().have_lateral);
-    EXPECT_EQ(e.fusion().velocity_from_wheel, wheel_first);
+    EXPECT_FALSE(e.fusion().velocity_from_wheel);
   }
 }
 
@@ -1843,7 +1846,7 @@ TEST(VelocityInputManager, RevokedWheelReleasesStillPendingOpticalFallback)
   EXPECT_TRUE(std::get<OpticalVelocityMeasurement>(d.events[0]).use_x);
 }
 
-TEST(StateEstimator, SameHeaderPendingWheelOpticalRowsAreOwnedByFirstActualUpdate)
+TEST(StateEstimator, SameHeaderWheelOwnershipFollowsFinalReplay)
 {
   for(bool wheel_first : {false,true}) for(bool reject_wheel : {false,true}) {
     const auto zero=Eigen::Vector3d::Zero();
@@ -1858,11 +1861,14 @@ TEST(StateEstimator, SameHeaderPendingWheelOpticalRowsAreOwnedByFirstActualUpdat
     auto a=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(w):EventData(k)},wheel_first?"WHEEL":"KISTLER");
     auto b=e.submit({k.stamp_ns,e.nextEventId(),wheel_first?EventData(k):EventData(w)},wheel_first?"KISTLER":"WHEEL");
     ASSERT_EQ(a.completed.size(),1u);ASSERT_EQ(b.completed.size(),1u);
-    const auto axesA=a.completed[0].result.update.fused_velocity_axes;
+    auto axesA = a.completed[0].result.update.fused_velocity_axes;
+    for (const auto& revision : b.completed[0].result.revised_decisions) {
+      if (revision.id == a.completed[0].event.id) axesA = revision.fused_velocity_axes;
+    }
     const auto axesB=b.completed[0].result.update.fused_velocity_axes;
     EXPECT_EQ(axesA & axesB,0u);
     EXPECT_EQ(axesA | axesB,3u);
-    EXPECT_EQ(e.fusion().velocity_from_wheel,wheel_first&&!reject_wheel);
+    EXPECT_FALSE(e.fusion().velocity_from_wheel);
     EXPECT_TRUE(e.fusion().have_lateral);
   }
 }
@@ -1881,16 +1887,24 @@ TEST(StateEstimator, BothVelocitySourcesDeferredThenRetryOwnDistinctRows)
     ASSERT_FALSE(a.accepted);ASSERT_FALSE(b.accepted);
     EXPECT_EQ(b.pending_count,2u);
     std::vector<uint8_t> rows;
+    uint64_t first_id = 0;
     for(int i=1;i<=12;++i){
       ImuSample imu;imu.stamp_ns=2000000000+i*10000000LL;imu.force.z()=9.80665;
       e.processSelectedImu(imu);
       auto retried=e.retryDeferredAfterImu();
-      for(const auto& c:retried.completed)if(c.source=="WHEEL"||c.source=="KISTLER")rows.push_back(c.result.update.fused_velocity_axes);
+      for (const auto& c : retried.completed) {
+        if (c.source != "WHEEL" && c.source != "KISTLER") continue;
+        for (const auto& revision : c.result.revised_decisions) {
+          if (revision.id == first_id) rows.front() = revision.fused_velocity_axes;
+        }
+        if (rows.empty()) first_id = c.event.id;
+        rows.push_back(c.result.update.fused_velocity_axes);
+      }
     }
     ASSERT_EQ(rows.size(),2u);
     EXPECT_EQ(rows[0]&rows[1],0u);
     EXPECT_EQ(rows[0]|rows[1],3u);
-    EXPECT_EQ(e.fusion().velocity_from_wheel,wheel_first&&!reject_wheel);
+    EXPECT_FALSE(e.fusion().velocity_from_wheel);
     EXPECT_TRUE(e.fusion().have_lateral);
   }
 }
@@ -1972,4 +1986,29 @@ TEST(StateEstimator, DisableOpticalImmediatelyReleasesWheel)
   EXPECT_FALSE(e.processWheel(w, true).wheel_suppressed_by_kistler);
   EXPECT_TRUE(e.fusion().velocity_from_wheel);
   EXPECT_FALSE(e.fusion().have_lateral);
+}
+
+TEST(StateEstimator, EqualHeaderIsIndependentOfArrival)
+{
+  Estimate first;
+  for (bool wheel_first : {false, true}) {
+    const auto zero = Eigen::Vector3d::Zero();
+    StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    initStationaryEstimator(e);
+    OpticalVelocityMeasurement k;
+    k.status_good = true;
+    k.stamp_ns = 2005000000;
+    k.xy << 1.1, .1;
+    WheelVelocityMeasurement w{.8, .01, k.stamp_ns, true};
+    if (wheel_first) e.processWheel(w, true);
+    e.processOptical(k);
+    if (!wheel_first) e.processWheel(w, true);
+    EXPECT_FALSE(e.fusion().velocity_from_wheel);
+    if (!wheel_first) first = e.current();
+    else {
+      EXPECT_EQ(e.current().x.v, first.x.v);
+      EXPECT_EQ(e.current().x.p, first.x.p);
+      EXPECT_EQ(e.current().P, first.P);
+    }
+  }
 }

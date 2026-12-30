@@ -419,7 +419,8 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
   // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.
   const bool kistler_x_fused =
       fusion_.have_velocity && !fusion_.velocity_from_wheel && fusion_.velocity_stamp_ns > 0 &&
-      std::abs(sample.stamp_ns - fusion_.velocity_stamp_ns) <= VelocityInputManager::kWindowNs;
+      sample.stamp_ns > fusion_.velocity_stamp_ns &&
+      sample.stamp_ns - fusion_.velocity_stamp_ns <= VelocityInputManager::kWindowNs;
   VelocityReports reports;
   const auto selected = velocity_input_.ingestWheel(sample, kistler_x_fused);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
