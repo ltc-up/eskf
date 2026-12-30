@@ -34,32 +34,17 @@ struct UpdateResult
   std::string reason;
   double nis = 0.;
   double nis_limit = 0.;
-  Eigen::VectorXd innovation;
-  /// Unmodified innovation when a candidate robust update changes it.
+  // Raw LiDAR innovation retained for physical-gate regression tests.
   Eigen::VectorXd raw_innovation;
-  double raw_nis = 0.;
-  double forward_information = 1., lateral_information = 1.;
-  double stationary_ndt_horizontal_variance_scale = 1.0;
-  std::string stationary_ndt_scale_mode = "none";
-  /// NIS under configured base R before any bounded robust inflation.
-  double raw_model_nis = 0.;
-  bool robust_applied = false;
-  Eigen::MatrixXd projected_state_covariance;
   Eigen::MatrixXd measurement_covariance;
-  /// Populated only when LinearizedObservation::capture_update_matrices is true.
+  // Populated only for explicitly requested offline matrix checks.
   Eigen::MatrixXd prior_state_covariance, observation_jacobian;
-  /// R used for raw physical NIS where candidate gate and update R differ.
-  Eigen::MatrixXd gate_measurement_covariance;
-  Eigen::MatrixXd innovation_covariance;
-  Eigen::MatrixXd kalman_gain;
-  Eigen::Vector3d position_correction = Eigen::Vector3d::Zero();
+  Eigen::MatrixXd innovation_covariance, kalman_gain;
   /// Effective observation dimension after native directional map projection.
   int observation_dimension = 0;
   /// Actual fused Wheel/Kistler velocity rows (X=1, Y=2), zero for rejected/non-velocity events.
   uint8_t fused_velocity_axes = 0;
-  Eigen::MatrixXd base_measurement_covariance, input_measurement_covariance;
   Eigen::MatrixXd reliable_projection;
-  Eigen::Vector3d body_position_correction = Eigen::Vector3d::Zero();
 };
 
 /**

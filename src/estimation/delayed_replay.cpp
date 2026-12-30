@@ -199,19 +199,14 @@ bool DelayedReplay::step(Snapshot& s,
       if (update) {
         UpdateResult raw;
         raw.reason = "PHYSICAL_GATE";
-        raw.raw_innovation = raw.innovation = o.residual;
+        raw.raw_innovation = o.residual;
         raw.measurement_covariance = o.R;
-        raw.base_measurement_covariance = o.R;
-        raw.gate_measurement_covariance = o.R;
         raw.nis_limit = o.nis_limit;
-        raw.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
-        raw.innovation_covariance = raw.projected_state_covariance + o.R;
-        raw.nis = raw.raw_nis = o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
+        const Eigen::MatrixXd projected = o.H * s.estimate.P * o.H.transpose();
+        const Eigen::MatrixXd innovation_covariance = projected + o.R;
+        raw.nis = o.residual.dot(innovation_covariance.ldlt().solve(o.residual));
         raw.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
         raw.observation_dimension = 6;
-        if (p->input_covariance) {
-          raw.input_measurement_covariance = *p->input_covariance;
-        }
         *update = std::move(raw);
       }
       reason = "LIDAR_PHYSICAL_GATE";
@@ -329,17 +324,14 @@ bool DelayedReplay::step(Snapshot& s,
   const bool project_map = directional_map_ && o.source == "LIDAR" && o.R.rows() == 6;
   Eigen::MatrixXd map_projection;
   Eigen::VectorXd map_raw;
-  Eigen::MatrixXd map_R;
   double map_heading = 0.;
-  double map_f=1., map_nis=0., map_gate_limit=0.;
+  double map_f=1., map_gate_limit=0.;
   const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
       o.source == "LIDAR" && o.R.rows() == 6 &&
       s.rear.directionalActive(e.stamp_ns) && s.rear.speed < 1.;
   const double lateral_scale = repeated_view ? 1. + 9. * std::exp(-s.rear.speed / .1) : 1.;
   const bool ndt_scale = repeated_view;
-  const Eigen::MatrixXd unscaled_R = ndt_scale ? o.R : Eigen::MatrixXd{};
   const double unscaled_nis_limit = ndt_scale ? o.nis_limit : 0.;
-  double raw_nis = 0.;
   if (ndt_scale) {
     // Check the unchanged physical innovation against the original NIS gate.
     // The probe is disposable; a rejected observation cannot alter the state.
@@ -349,8 +341,6 @@ bool DelayedReplay::step(Snapshot& s,
     if (!base_result.accepted) {
       if (update) {
         *update = base_result;
-        update->base_measurement_covariance = unscaled_R;
-        update->gate_measurement_covariance = unscaled_R;
       }
       reason = o.source + ":" + base_result.reason;
       return true;
@@ -364,7 +354,6 @@ bool DelayedReplay::step(Snapshot& s,
     transform.topLeftCorner<2, 2>() = D;
     o.R = transform * o.R * transform.transpose();
     o.nis_limit = 0.; // acceptance was decided under the base covariance
-    raw_nis = base_result.nis;
   }
   if (project_map) {
     // Full legacy reference gate is evaluated once on a disposable copy.
@@ -376,7 +365,7 @@ bool DelayedReplay::step(Snapshot& s,
       reason=o.source+":"+gate.reason;
       return true;
     }
-    map_raw=o.residual;map_R=o.R;map_nis=gate.nis;map_gate_limit=o.nis_limit;
+    map_raw=o.residual;map_gate_limit=o.nis_limit;
     map_f=s.map_gate.factor(e.stamp_ns);
     const double heading=s.map_gate.scans.empty()?std::atan2(s.estimate.x.R(1,0),s.estimate.x.R(0,0)):
       s.map_gate.scans.back().yaw;
@@ -471,33 +460,16 @@ bool DelayedReplay::step(Snapshot& s,
     }
   }
   if (o.source == "LIDAR") {
-    const auto& z = std::get<LidarPoseMeasurement>(e.data);
     r.observation_dimension = 6;
-    r.base_measurement_covariance = ndt_scale ? unscaled_R : o.R;
     r.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
-    if (z.input_covariance) {
-      r.input_measurement_covariance = *z.input_covariance;
-    }
     r.raw_innovation = o.residual;
-    r.raw_nis = ndt_scale ? raw_nis : r.nis;
-    r.gate_measurement_covariance = ndt_scale ? unscaled_R : o.R;
-    r.stationary_ndt_horizontal_variance_scale = lateral_scale;
-    r.stationary_ndt_scale_mode = repeated_view ? "rolling_lateral" : "none";
-    if (ndt_scale) {
-      r.raw_model_nis = raw_nis;
-      r.nis_limit = unscaled_nis_limit;
-    }
+    if (ndt_scale) r.nis_limit = unscaled_nis_limit;
     if(project_map) {
       r.observation_dimension=o.H.rows();
       if(map_projection.rows()>0)r.reliable_projection=map_projection;
-      r.raw_innovation=map_raw;r.raw_model_nis=r.raw_nis=map_nis;
-      r.base_measurement_covariance=map_R;r.gate_measurement_covariance=map_R;
+      r.raw_innovation=map_raw;
       r.nis_limit=map_gate_limit;
-      r.forward_information = s.map_gate.forward.information;
-      r.lateral_information = s.map_gate.lateral.information;
-      r.stationary_ndt_scale_mode=o.H.rows()==5 ? "directional_projection" : s.map_gate.horizontal ?
-          (map_f==0. ? "horizontal_projection" : "horizontal_recovery") : map_f==0.?"directional_projection":map_f<1.?"directional_recovery":"directional_full";
-      r.stationary_ndt_horizontal_variance_scale=map_f==0.?std::numeric_limits<double>::infinity():1./map_f;
+
     }
   }
   if (update) {

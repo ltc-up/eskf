@@ -37,16 +37,15 @@ josephUpdate(Estimate& e, const LinearizedObservation& o)
   }
 
   // Factor once, then reuse the solve for the NIS gate and Kalman gain.
-  out.innovation = o.residual;
   out.nis_limit = o.nis_limit;
   if (o.capture_update_matrices) {
     out.prior_state_covariance = e.P;
     out.observation_jacobian = o.H;
   }
   out.measurement_covariance = o.R;
-  out.projected_state_covariance = o.H * e.P * o.H.transpose();
-  const Eigen::MatrixXd S = out.projected_state_covariance + o.R;
-  out.innovation_covariance = S;
+  const Eigen::MatrixXd projected_state_covariance = o.H * e.P * o.H.transpose();
+  const Eigen::MatrixXd S = projected_state_covariance + o.R;
+  if (o.capture_update_matrices) out.innovation_covariance = S;
   if (!S.allFinite()) {
     out.reason = "INVALID_S";
     return out;
@@ -66,7 +65,7 @@ josephUpdate(Estimate& e, const LinearizedObservation& o)
     return out;
   }
   const Eigen::MatrixXd kalman_gain = ldlt.solve(o.H * e.P).transpose();
-  out.kalman_gain = kalman_gain;
+  if (o.capture_update_matrices) out.kalman_gain = kalman_gain;
   const Vector15 error_correction = kalman_gain * o.residual;
   // Keep the established correction-domain guard: attitude rad, gyro bias
   // rad/s and accelerometer bias m/s^2 are bounded before any state mutation.
@@ -90,8 +89,6 @@ josephUpdate(Estimate& e, const LinearizedObservation& o)
     out.reason = "POSTERIOR_COVARIANCE";
     return out;
   }
-  out.position_correction = error_correction.head<3>();
-  out.body_position_correction = e.x.R.transpose() * out.position_correction;
   out.observation_dimension = static_cast<int>(n);
   EskfState corrected = e.x;
   inject(corrected, error_correction);

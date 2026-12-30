@@ -327,6 +327,7 @@ TEST(LidarPose, ProjectedJosephPreservesUnobservedAxis)
   o.H = (A * o.H).eval();
   o.R = (A * o.R * A.transpose()).eval();
   o.nis_limit = 10.827566;
+  o.capture_update_matrices = true;
   const auto u = josephUpdate(e, o);
   ASSERT_TRUE(u.accepted);
   EXPECT_EQ(u.measurement_covariance.rows(), 1);
@@ -349,6 +350,7 @@ TEST(LidarPose, AttitudeOnlyJosephPreservesUncorrelatedPosition)
   o.residual = (A * o.residual).eval();
   o.H = (A * o.H).eval();
   o.R = (A * o.R * A.transpose()).eval();
+  o.capture_update_matrices = true;
   const auto u = josephUpdate(e, o);
   ASSERT_TRUE(u.accepted);
   EXPECT_TRUE(e.x.p.isApprox(Eigen::Vector3d::Zero(), 1e-15));
@@ -377,6 +379,10 @@ TEST(LidarPose, OptionalPriorJacobianAndInnovationCovarianceCaptureIsExact)
   ASSERT_TRUE(default_u.accepted);
   EXPECT_EQ(default_u.prior_state_covariance.size(), 0);
   EXPECT_EQ(default_u.observation_jacobian.size(), 0);
+  EXPECT_EQ(default_u.innovation_covariance.size(), 0);
+  EXPECT_EQ(default_u.kalman_gain.size(), 0);
+  EXPECT_TRUE(default_e.P.isApprox(e.P, 0.));
+  EXPECT_TRUE(default_e.x.p.isApprox(e.x.p, 0.));
 }
 
 TEST(LidarPose, FullPhysicalGateBounds)

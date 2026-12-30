@@ -1362,6 +1362,7 @@ TEST(Update, KistlerUsesFullCrossCovariance)
   o.H(0, 11) = 0.1;
   o.H(1, 9) = -0.15;
   o.R = Eigen::Matrix2d::Identity() * 0.26;
+  o.capture_update_matrices = true;
   const auto k0 = josephUpdate(baseline, o);
   ASSERT_TRUE(k0.accepted) << k0.reason;
   ASSERT_EQ(k0.kalman_gain.rows(), 15);
