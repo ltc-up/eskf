@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
@@ -26,6 +26,12 @@ def _start_nodes(context):
 
     ros_args = ["--ros-args", "--log-level", log_level]
     common_params = [{"use_sim_time": use_sim_time}]
+
+    if LaunchConfiguration("start_research_d_pair_gate").perform(context).lower() == "true":
+        gate = Path(get_package_prefix("eskf_localizer")) / "lib" / "eskf_localizer" / "eskf_d_pair_gate"
+        if not gate.is_file():
+            raise RuntimeError("D pairing validator is research-only; build with "
+                               "-DESKF_BUILD_RESEARCH_D_PAIR_GATE=ON before enabling it.")
 
     return [
         Node(
@@ -99,7 +105,7 @@ def generate_launch_description():
                 description="taskset CPU list; use 'none' to disable affinity",
             ),
             DeclareLaunchArgument("start_research_d_pair_gate", default_value="false",
-                                  description="Opt-in shadow-only D pairing validator; not Observer control"),
+                                  description="Opt-in research build only; not Observer control"),
             DeclareLaunchArgument("research_raw_topic", default_value="/localization/pose_twist_fusion_filter/kinematic_state",
                                   description="Raw Odometry used solely to qualify D"),
             OpaqueFunction(function=_start_nodes),

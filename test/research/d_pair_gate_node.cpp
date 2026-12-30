@@ -1,7 +1,7 @@
 #include <array>
 #include <algorithm>
 #include <rclcpp/rclcpp.hpp>
-#include "eskf_localizer/ros/d_pair_gate.hpp"
+#include "d_pair_gate.hpp"
 
 namespace eskf_localizer {
 class DPairGateNode : public rclcpp::Node

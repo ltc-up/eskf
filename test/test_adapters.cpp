@@ -844,7 +844,7 @@ TEST(Adapters, ImuFutureHeaderCannotRefreshHealth)
 }
 
 
-#include "eskf_localizer/ros/d_pair_gate.hpp"
+#include "research/d_pair_gate.hpp"
 namespace {
 struct PairFixture {
   using Gate=eskf_localizer::DPairGate;
