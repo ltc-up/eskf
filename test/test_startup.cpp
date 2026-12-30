@@ -19,3 +19,36 @@ TEST(Deployment, JazzyParameterFiles)
   }
   rclcpp::shutdown();
 }
+
+TEST(Deployment, ContinuousOutputSwitchAndLegacyMigration)
+{
+  rclcpp::init(0, nullptr);
+  const auto create = [](std::vector<rclcpp::Parameter> parameters) {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(parameters);
+    return std::make_shared<eskf_localizer::EskfNode>(options);
+  };
+  {
+    const auto node = create({});
+    EXPECT_FALSE(node->get_parameter("output.continuous_enabled").as_bool());
+    EXPECT_FALSE(node->has_parameter("shadow.d_enabled"));
+  }
+  {
+    const auto node = create({rclcpp::Parameter("output.continuous_enabled", true)});
+    EXPECT_TRUE(node->get_parameter("output.continuous_enabled").as_bool());
+    EXPECT_FALSE(node->has_parameter("shadow.d_enabled"));
+  }
+  {
+    const auto node = create({rclcpp::Parameter("shadow.d_enabled", true)});
+    EXPECT_TRUE(node->get_parameter("output.continuous_enabled").as_bool());
+    EXPECT_TRUE(node->get_parameter("shadow.d_enabled").as_bool());
+  }
+  {
+    const auto node = create({rclcpp::Parameter("shadow.d_enabled", true),
+                              rclcpp::Parameter("output.continuous_enabled", true)});
+    EXPECT_TRUE(node->get_parameter("output.continuous_enabled").as_bool());
+  }
+  EXPECT_THROW(create({rclcpp::Parameter("shadow.d_enabled", true),
+                       rclcpp::Parameter("output.continuous_enabled", false)}), std::invalid_argument);
+  rclcpp::shutdown();
+}

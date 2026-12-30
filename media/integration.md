@@ -79,3 +79,7 @@ Seed 可选。禁止回灌本节点后验。启动时检查直接同名回路，
   XY 方差和判断降级，门限仍待整车验证。
 
 轮速生产入口只接受 EAV26 原始 WheelSpeed（保留物理 Header）。Kistler 使用其实际 EAV25 消息类型；协议字段仅在 VelocityAdapter 和 ROS 注册边界出现，内部仲裁与滤波只消费通用测量类型。EAV25 旧轮速/派生 Twist 入口已退役，旧配置 false 仅作迁移；true 拒绝启动。
+
+### 连续输出开关
+
+`output.continuous_enabled: true/false` 控制 D 的独立连续位姿与健康话题（保留 `shadow/D`、`shadow/D_health` 的已有名称与语义），打开不改变 Raw、Seed 或后验；关闭时不构造 D 输出器，也不创建对应发布器。历史配置 `shadow.d_enabled` 仍可显式输入并迁移到唯一开关，两个键冲突时拒绝启动。两份当前部署 YAML 均保留开启，裸节点默认关闭。D 不具备独立认证协方差，不能以此开关自动替换生产正式位姿或 Observer 控制输入。

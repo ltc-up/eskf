@@ -45,11 +45,10 @@
     output:
       formal_100hz: true
       handover_history: true
+      continuous_enabled: true
     # Installed capability. Never toggle on packet loss.
     radar:
       enabled: false
-    shadow:
-      d_enabled: true
     topics:
       acc_compat: /localization/acc_lowpass
       gnss: /flyeagle/vectornav/raw/gps

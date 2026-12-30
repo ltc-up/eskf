@@ -26,7 +26,8 @@ static builtin_interfaces::msg::Time toStamp(int64_t ns)
  * @param n Node owning publishers and output topic parameters.
  * @param lever IMU origin in base_link coordinates, metres.
  */
-OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : lever_(lever)
+OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever,
+                             bool continuous_enabled) : lever_(lever)
 {
   odom_ =
       n.create_publisher<nav_msgs::msg::Odometry>(n.get_parameter("topics.odom").as_string(), 10);
@@ -40,7 +41,7 @@ OutputAdapter::OutputAdapter(rclcpp::Node& n, const Eigen::Vector3d& lever) : le
       n.get_parameter("topics.filtered_twist_with_covariance").as_string(), 1);
   seed_ = n.create_publisher<nav_msgs::msg::Odometry>(
       n.get_parameter("topics.seed_odom").as_string(), 10);
-  if (n.has_parameter("shadow.d_enabled") && n.get_parameter("shadow.d_enabled").as_bool()) {
+  if (continuous_enabled) {
     shadow_d_ = n.create_publisher<nav_msgs::msg::Odometry>("shadow/D", 10);
   }
   prediction_pose_ = n.create_publisher<geometry_msgs::msg::PoseStamped>(

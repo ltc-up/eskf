@@ -25,8 +25,7 @@
     output:
       formal_100hz: true
       handover_history: true
-    shadow:
-      d_enabled: true  # continuous D is a separate shadow stream
+      continuous_enabled: true  # D is a separate continuous output, Raw remains authoritative
     topics:
       bosch_imu: /sensor/bosch/imu
       vectornav_imu: /vectornav/raw/imu

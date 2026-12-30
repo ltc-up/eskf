@@ -53,7 +53,16 @@ void EskfNode::declareParameters()
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_startup("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
   declare_startup("output.formal_100hz", true);
-  declare_startup("shadow.d_enabled", false);
+  // Canonical output switch. Archived launch files may still supply the
+  // old name; resolve it once and reject contradictory configuration.
+  const auto& overrides = get_node_parameters_interface()->get_parameter_overrides();
+  const auto legacy_d = overrides.find("shadow.d_enabled");
+  const bool legacy_enabled = legacy_d != overrides.end() && legacy_d->second.get<bool>();
+  if (legacy_d != overrides.end()) declare_startup("shadow.d_enabled", legacy_enabled);
+  declare_startup("output.continuous_enabled", legacy_enabled);
+  if (legacy_d != overrides.end() &&
+      get_parameter("output.continuous_enabled").as_bool() != legacy_enabled)
+    throw std::invalid_argument("conflicting output.continuous_enabled and shadow.d_enabled");
   declare_startup("output.handover_history", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
@@ -167,11 +176,11 @@ void EskfNode::configureCore()
   imu_config.bosch_fir = get_parameter("imu.bosch_fir").as_double_array();
   imu_config.vectornav_fir = get_parameter("imu.vectornav_fir").as_double_array();
 
-  output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_);
+  const bool d_enabled = get_parameter("output.continuous_enabled").as_bool();
+  output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_, d_enabled);
   handover_history_ = get_parameter("output.handover_history").as_bool();
-  const bool d_enabled = get_parameter("shadow.d_enabled").as_bool();
   if ((d_enabled || handover_history_) && !get_parameter("output.formal_100hz").as_bool()) {
-    throw std::invalid_argument("Research outputs require output.formal_100hz");
+    throw std::invalid_argument("Continuous output and handover history require output.formal_100hz");
   }
   if (d_enabled) {
     rear_output_ = std::make_unique<ContinuousRearOutput>(imu_in_base_);

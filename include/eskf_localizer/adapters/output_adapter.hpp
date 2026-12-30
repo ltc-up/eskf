@@ -28,7 +28,8 @@ class OutputAdapter
 public:
   /** @param node ROS node owning publishers and output topic parameters.
    *  @param imu_in_base IMU origin in base_link coordinates, metres. */
-  OutputAdapter(rclcpp::Node& node, const Eigen::Vector3d& imu_in_base);
+  OutputAdapter(rclcpp::Node& node, const Eigen::Vector3d& imu_in_base,
+                bool continuous_enabled = false);
 
   /** Base pose and covariance used by formal publication and history queries. */
   geometry_msgs::msg::PoseWithCovariance basePose(const Estimate& estimate,

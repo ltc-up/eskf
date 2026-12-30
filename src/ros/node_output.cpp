@@ -65,7 +65,7 @@ void EskfNode::checkDDelivery(int64_t t)
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
-  if (get_parameter("shadow.d_enabled").as_bool()) {
+  if (rear_output_) {
     d_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/D_health", 20);
     d_watchdog_ = create_wall_timer(std::chrono::milliseconds(10), [this] {
       std::lock_guard<std::mutex> lock(mutex_);
