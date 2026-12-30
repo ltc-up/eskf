@@ -611,7 +611,7 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
                        estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
                        state == TrackingState::LOST, t, evidence);
       }
-      if (c20_shadow_) publishC20Shadow(step.selected, switch_pending, formal, state);
+      if (rear_output_) publishRearOutput(step.selected, switch_pending, formal, state);
       switch_pending = false;
       if (!available && d_status_) reportD(selected.stamp_ns, RearTracker::BadInput);
     }

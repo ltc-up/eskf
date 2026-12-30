@@ -6,48 +6,26 @@
 
 namespace eskf_localizer {
 
-/** Internal first-order velocity predictor for rear tracking.
- *  Advance only from selected IMU and its aligned posterior; do not modify posterior.
- */
-void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal, TrackingState state)
+// D owns its own numerical/lifecycle state. The node supplies aligned posteriors
+// and publishes its result; it never feeds the result back to the filter.
+void EskfNode::publishRearOutput(const ImuSample& imu, bool source_switched,
+                                 const Estimate* formal, TrackingState state)
 {
-
-  const bool gap = shadow_last_imu_ns_ > 0 &&
-      (imu.stamp_ns <= shadow_last_imu_ns_ || imu.stamp_ns - shadow_last_imu_ns_ > 50000000LL);
   const auto pose_epoch = estimator_->lastRelocalizedPose();
-  const bool pose_reset = pose_epoch > 0 && pose_epoch != shadow_pose_epoch_ns_;
-  shadow_last_imu_ns_ = imu.stamp_ns;
-  shadow_pose_epoch_ns_ = pose_epoch;
-  if (pose_reset) {
-    d_begin_ = true;
-  }
   Estimate posterior;
-  if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
-    if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
-    c20_shadow_->reset(Estimate{}, ImuSample{});
-    return;
-  }
-  if (source_switched || gap || pose_reset || !c20_shadow_->ready()) {
-    c20_shadow_->reset(posterior, imu);
-  } else if (!c20_shadow_->advance(imu, posterior)) {
-    if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
-    c20_shadow_->reset(Estimate{}, ImuSample{});
-    return;
-  }
-  if (!active_ || state == TrackingState::LOST) {
-    if (d_status_ && d_.status != RearTracker::Inactive)
-      reportD(imu.stamp_ns, RearTracker::Inactive);
-    c20_shadow_->reset(posterior, imu);
-    return;
-  }
-  if (d_status_ && formal) trackD(imu, *formal, posterior, source_switched, state);
+  const bool aligned = estimator_->outputAt(imu.stamp_ns, posterior);
+  const auto result = rear_output_->advance(imu, aligned ? &posterior : nullptr, formal,
+                                            pose_epoch, source_switched,
+                                            active_ && state != TrackingState::LOST);
+  if (result.track_attempt) rear_output_->noteTrackAttempt(now().nanoseconds());
+  if (result.status && d_status_)
+    reportD(result.stamp_ns, *result.status, result.residual, false, state);
+  if (result.estimate) output_->publishD(*result.estimate, result.held);
 }
-
 
 void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual, bool stale, TrackingState state)
 {
-  if (!stale) d_.status = status;
-  if (status == RearTracker::Inactive) d_begin_ = true;
+  rear_output_->recordStatus(status, stale);
   diagnostic_msgs::msg::DiagnosticArray msg;
   msg.header.stamp = rclcpp::Time(stamp);
   auto& s = msg.status.emplace_back();
@@ -68,60 +46,20 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
   field("valid", valid);
   field("status", stale ? 5 : status == RearTracker::Valid && block ? 6 : static_cast<int>(status));
   field("residual_m", residual);
-  field("correction_x_m", d_.correction.x());
-  field("correction_y_m", d_.correction.y());
+  field("correction_x_m", rear_output_->correction().x());
+  field("correction_y_m", rear_output_->correction().y());
   field("covariance_available", 0);
   d_status_->publish(msg);
 }
 
-void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
-                      const Estimate& aligned, bool switched, TrackingState state)
-{
-  const auto t = imu.stamp_ns;
-  const auto slot = formal.x.stamp_ns;
-  Estimate shadow;
-  ImuSample u;
-  if (slot < t || slot - t > 50000000LL || !c20_shadow_->at(t, shadow, u)) {
-    reportD(slot, RearTracker::BadInput);
-    return;
-  }
-  const auto rear = [&](const Estimate& e) -> Eigen::Vector2d {
-    return (e.x.p - e.x.R * imu_in_base_).head<2>();
-  };
-  auto update = [&](const Estimate& e, bool begin) {
-    const auto& x = shadow.x;
-    const Eigen::Vector3d v = x.v - x.R * ((u.omega - x.bg).cross(imu_in_base_));
-    return d_.update(e.x.stamp_ns, begin, true, rear(e), v.head<2>(),
-                     std::atan2(x.R(1, 0), x.R(0, 0)));
-  };
-  if (!d_begin_ && switched && slot - d_.last > 50000000LL && t > d_.last && t < slot)
-    update(aligned, false);
-  const int count = static_cast<int>(std::ceil((slot - t) * 1e-9 / .025));
-  for (int i = 0; i < count; ++i) {
-    if (!propagate(shadow, u, (slot - t) * 1e-9 / count, ImuNoise{})) {
-      reportD(slot, RearTracker::BadInput);
-      return;
-    }
-  }
-  shadow.x.stamp_ns = slot;
-  const auto status = update(formal, d_begin_);
-  d_begin_ = false;
-  d_input_ns_ = now().nanoseconds();
-  reportD(slot, status, (rear(formal) - d_.p).norm(), false, state);
-  if (status != RearTracker::Valid) return;
-  shadow.x.p.head<2>() = d_.p + (shadow.x.R * imu_in_base_).head<2>();
-  output_->publishD(shadow, u);
-}
-
-// A missed delivery deadline invalidates consumption immediately. It is not
-// itself a gap in physical IMU time. Only a checked update can restore OK.
-// Physical gaps and excess residuals remain latched by RearTracker.
+// Receive-time timeout is distinct from a physical propagation gap.
 void EskfNode::checkDDelivery(int64_t t)
 {
-  if (!d_status_ || d_.status != RearTracker::Valid) return;
-  if (t < d_input_ns_) reportD(t, RearTracker::Gap);
-  else if (t - d_input_ns_ > 50000000LL)
-    reportD(t, RearTracker::Gap, -1., true);
+  if (!d_status_) return;
+  const auto delivery = rear_output_->delivery(t);
+  using Delivery = ContinuousRearOutput::Delivery;
+  if (delivery == Delivery::Rewind) reportD(t, RearTracker::Gap);
+  else if (delivery == Delivery::Timeout) reportD(t, RearTracker::Gap, -1., true);
 }
 
 /** @brief Create diagnostics publishers and the periodic status timer. */

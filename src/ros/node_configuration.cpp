@@ -174,7 +174,7 @@ void EskfNode::configureCore()
     throw std::invalid_argument("Research outputs require output.formal_100hz");
   }
   if (d_enabled) {
-    c20_shadow_ = std::make_unique<OutputPredictor>(ImuNoise{}, 0.02);
+    rear_output_ = std::make_unique<ContinuousRearOutput>(imu_in_base_);
   }
   estimator_ = std::make_unique<StateEstimator>(imu_config,
                                                 ImuNoise{},

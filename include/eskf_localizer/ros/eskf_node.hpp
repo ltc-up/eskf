@@ -136,23 +136,18 @@ private:
   int64_t activeElapsedNs(int64_t now_ns, std::chrono::steady_clock::time_point steady_now) const;
   bool updateSimulationClockState(int64_t now_ns, std::chrono::steady_clock::time_point steady_now);
   void runStatusTick();
-  // Independent FA20 shadow output. No filter/Seed feedback.
-  void publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal, TrackingState state);
+  // Independent continuous rear output (D). No filter/Seed feedback.
+  void publishRearOutput(const ImuSample& imu, bool source_switched, const Estimate* formal, TrackingState state);
   bool handover_history_ = false;
-  RearTracker d_;
   OutputTrust trust_;
   const char* restart_reason_ = nullptr;
   void requireRestart(const char* reason);
-  bool d_begin_ = true;
-  int64_t d_input_ns_ = 0;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr d_status_;
   rclcpp::TimerBase::SharedPtr d_watchdog_;
   void checkDDelivery(int64_t now_ns);
   void reportD(int64_t stamp, RearTracker::Status status, double residual = -1., bool stale = false,
                TrackingState state = TrackingState::UNINITIALIZED);
-  void trackD(const ImuSample& imu, const Estimate& formal, const Estimate& aligned, bool switched, TrackingState state);
-  std::unique_ptr<OutputPredictor> c20_shadow_;
-  int64_t shadow_last_imu_ns_ = 0, shadow_pose_epoch_ns_ = 0;
+  std::unique_ptr<ContinuousRearOutput> rear_output_;
 
   // Callback synchronization and event identity.
   // Protects the estimator plus publication/epoch state. If both locks are needed,
@@ -193,7 +188,6 @@ private:
   /// Independent 100 Hz cadence for the internal seed stream.
   int64_t last_seed_output_ns_ = 0;
   std::chrono::steady_clock::time_point active_since_steady_{};
-  /// Latest Kistler status (`stst == 0`).
   int64_t active_since_ros_ns_ = 0;
   /// One-second summary counters; callback synchronization uses mutex_.
   std::chrono::steady_clock::time_point last_diagnostics_summary_{};
@@ -203,9 +197,7 @@ private:
   uint64_t lidar_deferred_window_ = 0;
   std::map<std::string, uint64_t> lidar_reject_reasons_window_;
 
-  /// Latest EAV26 steering value used by wheel conversion, radians.
   std::array<double, 2> kistler_axis_variance_m2s2_{{0.26, 0.26}};
-  /// Selects the legacy EAV25-derived Twist input instead of the native EAV26 subscription.
 
   // Cached planner context used only by the production-compatible GNSS AUTO rule.
   /// Planner trajectory selector and along-track distance; distance uses metres.

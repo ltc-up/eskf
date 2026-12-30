@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "eskf_localizer/estimation/rear_tracker.hpp"
+#include "eskf_localizer/estimation/output_predictor.hpp"
 using namespace eskf_localizer;
 
 TEST(RearTracker, PhysicalVelocityAndLatchedError)
@@ -33,4 +33,39 @@ TEST(RearTracker, HandoverOnly)
   EXPECT_FALSE(useHandoverSnapshot(false, true, 10, 60));
   EXPECT_FALSE(useHandoverSnapshot(true, false, 10, 60));
   EXPECT_FALSE(useHandoverSnapshot(true, true, 60, 60));
+}
+
+TEST(ContinuousRearOutput, LifecycleAndSeparateDeliveryTimeout)
+{
+  ContinuousRearOutput output(Eigen::Vector3d::Zero());
+  Estimate e;
+  ImuSample imu;
+  imu.stamp_ns = e.x.stamp_ns = 1000000000;
+  imu.force.z() = 9.80665;
+  auto out = output.advance(imu, &e, &e, 0, false, true);
+  ASSERT_EQ(out.status, RearTracker::Valid);
+  ASSERT_TRUE(out.estimate);
+  EXPECT_TRUE(out.track_attempt);
+  output.recordStatus(*out.status, false);
+  output.noteTrackAttempt(imu.stamp_ns);
+  EXPECT_EQ(output.delivery(imu.stamp_ns + 50000000), ContinuousRearOutput::Delivery::Ok);
+  EXPECT_EQ(output.delivery(imu.stamp_ns + 50000001), ContinuousRearOutput::Delivery::Timeout);
+  output.recordStatus(RearTracker::Gap, true);
+  EXPECT_EQ(output.delivery(imu.stamp_ns + 50000001), ContinuousRearOutput::Delivery::Timeout);
+  imu.stamp_ns = e.x.stamp_ns += 10000000;
+  out = output.advance(imu, &e, &e, 0, false, true);
+  ASSERT_EQ(out.status, RearTracker::Valid);
+  ASSERT_TRUE(out.estimate);
+  output.recordStatus(*out.status, false);
+  out = output.advance(imu, &e, nullptr, 0, false, false);
+  ASSERT_EQ(out.status, RearTracker::Inactive);
+  EXPECT_FALSE(out.estimate);
+  output.recordStatus(*out.status, false);
+  imu.stamp_ns = e.x.stamp_ns += 10000000;
+  out = output.advance(imu, &e, &e, 0, false, true);
+  ASSERT_EQ(out.status, RearTracker::Valid);
+  EXPECT_TRUE(out.estimate);
+  out = output.advance(imu, nullptr, &e, 0, false, true);
+  ASSERT_EQ(out.status, RearTracker::BadInput);
+  EXPECT_FALSE(out.estimate);
 }
