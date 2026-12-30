@@ -11,15 +11,7 @@
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
 
 namespace eskf_localizer {
-enum class TrackingState
-{
-  UNINITIALIZED, ///< No accepted map/base initialization pose.
-  WAITING_IMU,   ///< Pose latched; no valid source-selected IMU sample yet.
-  INITIALIZED,   ///< Initial state exists; no accepted localization update yet.
-  TRACKING,      ///< Recent accepted measurement and usable propagation.
-  DEGRADED,      ///< Initialization remains valid but accepted updates are stale.
-  LOST           ///< Accepted updates exceeded the lost timeout.
-};
+
 
 /**
  * @brief Build the initial IMU-origin state from map/base pose and first IMU.

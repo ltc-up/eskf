@@ -152,26 +152,8 @@ public:
     std::vector<CompletedEvent> completed;
   };
 
-  struct FusionCache
-  {
-    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
-    int64_t velocity_stamp_ns = 0;
-    std::chrono::steady_clock::time_point velocity_receive{};
-    bool velocity_from_wheel = false;
-    bool have_velocity = false;
-    bool have_lateral = false;
-    int64_t lateral_stamp_ns = 0;
-    double velocity_variance = 0.;
-    double lateral_variance = 0.;
-    int64_t lidar_stamp_ns = 0;
-    Eigen::Vector3d lidar_covariance = Eigen::Vector3d::Zero();
-    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
-  };
-
-  const FusionCache& fusion() const
-  {
-    return fusion_;
-  }
+  using FusionCache = StateMachine::FusionCache;
+  const FusionCache& fusion() const { return health_.fusion(); }
 
   const ImuSample& selectedImu() const
   {
@@ -338,7 +320,6 @@ private:
   SteadyClock::time_point pose_deadline_{};
   SensorModeManager modes_;
   StateMachine health_;
-  FusionCache fusion_;
   Eigen::Vector3d imu_in_base_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d optical_in_imu_ = Eigen::Vector3d::Zero();
   Eigen::Matrix3d R_imu_optical_ = Eigen::Matrix3d::Identity();
@@ -372,38 +353,8 @@ private:
 
   /** @brief Recent committed decisions, retained for late-replay revision repair. */
   bool radar_enabled_ = false;
-  struct DecisionRecord
-  {
-    uint64_t id = 0;
-    int64_t stamp_ns = 0;
-    std::string source;
-    bool health_accepted = false;
-    bool fused = false;
-    uint8_t fused_velocity_axes = 0;
-    // KISTLER / WHEEL payload
-    Eigen::Vector2d xy = Eigen::Vector2d::Zero();
-    bool use_x = false;
-    bool use_y = false;
-    double speed_m_s = 0.0;
-    double variance = 0.0;
-    double lateral_variance = 0.;
-    SteadyClock::time_point received{};
-    // LIDAR payload
-    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
-    Eigen::Vector3d lidar_covariance =
-        Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
-  };
-
-  std::deque<DecisionRecord> decisions_;
-  void reconcileRevisions(const std::vector<ReplayDecision>& revised);
   void retryPending(Submission& result);
   void resetFusionCache();
-  void invalidateWheelVelocity();
-
-  void clearLateral()
-  {
-    fusion_.have_lateral = false;
-  }
 
   void selectImu(const ImuSample& sample, std::chrono::steady_clock::time_point received);
   void restoreSelectedImu(const ImuSample& sample, bool had_imu);

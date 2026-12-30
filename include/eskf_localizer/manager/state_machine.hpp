@@ -9,10 +9,27 @@
 #include <set>
 #include <string>
 #include <Eigen/Core>
+#include <deque>
+#include <limits>
+#include <optional>
+#include <utility>
+#include <vector>
 
-#include "eskf_localizer/manager/initialization_manager.hpp"
 
 namespace eskf_localizer {
+enum class TrackingState
+{
+  UNINITIALIZED, ///< No accepted map/base initialization pose.
+  WAITING_IMU,   ///< Pose latched; no valid source-selected IMU sample yet.
+  INITIALIZED,   ///< Initial state exists; no accepted localization update yet.
+  TRACKING,      ///< Recent accepted measurement and usable propagation.
+  DEGRADED,      ///< Initialization remains valid but accepted updates are stale.
+  LOST           ///< Accepted updates exceeded the lost timeout.
+};
+
+struct SensorEvent;
+struct ReplayResult;
+struct ReplayDecision;
 const char* trackingStateName(TrackingState state);
 
 /** @brief Per-source event counts, last accepted Header time and latest reason. */
@@ -42,6 +59,34 @@ public:
     accepted_stamps_.erase(name);
     sources_.erase(name);
   }
+
+  // Derived latest accepted observation view; never a second posterior.
+  struct FusionCache
+  {
+    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+    int64_t velocity_stamp_ns = 0;
+    std::chrono::steady_clock::time_point velocity_receive{};
+    bool velocity_from_wheel = false;
+    bool have_velocity = false;
+    bool have_lateral = false;
+    int64_t lateral_stamp_ns = 0;
+    double velocity_variance = 0.;
+    double lateral_variance = 0.;
+    int64_t lidar_stamp_ns = 0;
+    Eigen::Vector3d lidar_covariance = Eigen::Vector3d::Zero();
+    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
+  };
+
+  const FusionCache& fusion() const { return fusion_; }
+  struct OpticalPrefix { std::optional<double> vx; int64_t stamp_ns = 0; };
+  OpticalPrefix opticalPrefix(int64_t t) const;
+  using WheelRevision = std::pair<int64_t, bool>;
+  bool recordReplay(const SensorEvent& event, const std::string& source, const ReplayResult& result);
+  std::vector<WheelRevision> reconcileReplay(const std::vector<ReplayDecision>& revised);
+  void retireVelocity(bool optical, bool wheel);
+  void resetObservationCache();
+  void invalidateWheelVelocity() { if (fusion_.velocity_from_wheel) fusion_.have_velocity = false; }
+  void clearLateral() { fusion_.have_lateral = false; }
 
   int64_t lastAccepted(const char* source) const;
 
@@ -191,6 +236,34 @@ public:
   }
 
 private:
+  struct DecisionRecord
+  {
+    uint64_t id = 0;
+    int64_t stamp_ns = 0;
+    std::string source;
+    bool health_accepted = false;
+    bool fused = false;
+    uint8_t fused_velocity_axes = 0;
+    // KISTLER / WHEEL payload
+    Eigen::Vector2d xy = Eigen::Vector2d::Zero();
+    bool use_x = false;
+    bool use_y = false;
+    double speed_m_s = 0.0;
+    double variance = 0.0;
+    double lateral_variance = 0.;
+    std::chrono::steady_clock::time_point received{};
+    // LIDAR payload
+    double lidar_nis = std::numeric_limits<double>::quiet_NaN();
+    Eigen::Vector3d lidar_covariance =
+        Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  };
+
+  std::deque<DecisionRecord> decisions_;
+  FusionCache fusion_;
+  void projectX(const DecisionRecord* record);
+  void projectY(const DecisionRecord* record);
+  void projectLidar(const DecisionRecord* record);
+
   bool acceptedFresh(const char* source, int64_t now_ns, int64_t max_age_ns) const;
   int64_t last_clock_ros_ns_ = 0;
   std::chrono::steady_clock::time_point last_clock_advance_steady_{};

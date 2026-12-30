@@ -258,7 +258,7 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
       now_ns - velocity_input_.lastKistlerStamp() > VelocityInputManager::kWindowNs) {
     for (const auto& event : selected.events) {
       if (std::holds_alternative<WheelVelocityMeasurement>(event)) {
-        clearLateral();
+        health_.clearLateral();
       }
     }
   }
@@ -292,22 +292,9 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
   }
   // Query the accepted prefix even if a newer optical sample has arrived.
   // Equal headers must enter replay together so a revised gate can release X.
-  const auto t = sample.stamp_ns;
-  const auto optical = health_.recentAxisStamp("KISTLER_VX", t);
-  std::optional<double> prior_vx;
-  if (optical > 0 && optical < t && optical > health_.recentAxisStamp("WHEEL_VX", t)) {
-    if (fusion_.have_velocity && !fusion_.velocity_from_wheel &&
-        fusion_.velocity_stamp_ns == optical) {
-      prior_vx = fusion_.velocity.x();
-    } else {
-      const auto match = std::find_if(decisions_.rbegin(), decisions_.rend(), [&](const auto& d) {
-        return d.stamp_ns == optical && d.source == "KISTLER" && (d.fused_velocity_axes & 1);
-      });
-      if (match != decisions_.rend()) prior_vx = match->xy.x();
-    }
-  }
+  const auto prefix = health_.opticalPrefix(sample.stamp_ns);
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestWheel(sample, prior_vx, prior_vx ? optical : 0);
+  const auto selected = velocity_input_.ingestWheel(sample, prefix.vx, prefix.stamp_ns);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
   if (reports.wheel_suppressed_by_kistler) {
     if (native_wheel) {
@@ -330,8 +317,8 @@ void StateEstimator::observeLegacyWheelRaw(uint64_t source_stamp_ns,
   latest_legacy_raw_wheel_ns_ = source_stamp_ns;
   last_legacy_raw_wheel_steady_ = received;
   legacy_raw_wheel_valid_ = std::isfinite(left_rad_s) && left_rad_s >= 0.0 && left_rad_s <= 409.5;
-  if (!legacy_raw_wheel_valid_ && fusion_.velocity_from_wheel) {
-    invalidateWheelVelocity();
+  if (!legacy_raw_wheel_valid_ && fusion().velocity_from_wheel) {
+    health_.invalidateWheelVelocity();
     clearStationaryEvidence();
   }
 }
@@ -442,11 +429,11 @@ StateEstimator::RawMotionDecision StateEstimator::rawMotion(int64_t imu_stamp_ns
   const auto recent = [imu_stamp_ns](int64_t stamp) {
     return stamp > 0 && std::abs(imu_stamp_ns - stamp) <= VelocityInputManager::kWindowNs;
   };
-  output.velocity_valid = fusion_.have_velocity && fusion_.have_lateral &&
-                          recent(fusion_.velocity_stamp_ns) && recent(fusion_.lateral_stamp_ns);
+  output.velocity_valid = fusion().have_velocity && fusion().have_lateral &&
+                          recent(fusion().velocity_stamp_ns) && recent(fusion().lateral_stamp_ns);
   if (output.velocity_valid) {
-    output.velocity = fusion_.velocity;
-    output.variance << fusion_.velocity_variance, fusion_.lateral_variance;
+    output.velocity = fusion().velocity;
+    output.variance << fusion().velocity_variance, fusion().lateral_variance;
   }
   return output;
 }
@@ -514,29 +501,16 @@ bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
   const auto retired = [&](const auto& item) {
     return (optical && item.source == "KISTLER") || (wheel && item.source == "WHEEL");
   };
-  decisions_.erase(std::remove_if(decisions_.begin(), decisions_.end(), retired), decisions_.end());
+  health_.retireVelocity(optical, wheel);
   pending_observations_.erase(
       std::remove_if(pending_observations_.begin(), pending_observations_.end(), retired),
       pending_observations_.end());
   velocity_input_.reset();
   clearStationaryEvidence();
-  if (optical) {
-    init_.clearOpticalHistory();
-    health_.retireSource("KISTLER");
-    health_.retireSource("KISTLER_VX");
-    health_.retireSource("KISTLER_VY");
-    fusion_.have_lateral = false;
-    fusion_.lateral_stamp_ns = 0;
-  }
+  if (optical) init_.clearOpticalHistory();
   if (wheel) {
     init_.clearWheelHistory();
     legacy_raw_wheel_valid_ = false;
-    health_.retireSource("WHEEL");
-    health_.retireSource("WHEEL_VX");
-  }
-  if (fusion_.velocity_from_wheel ? wheel : optical) {
-    fusion_.have_velocity = false;
-    fusion_.velocity_stamp_ns = 0;
   }
   return true;
 }
@@ -545,143 +519,13 @@ void StateEstimator::resetFusionCache()
 {
   // Replay revisions must never resurrect a velocity or LiDAR decision from
   // the preceding epoch, even if all new measurements have been rejected.
-  decisions_.clear();
+  health_.resetObservationCache();
   clearStationaryEvidence();
   latest_legacy_raw_wheel_ns_ = 0;
   last_legacy_fused_raw_wheel_ns_ = 0;
   last_legacy_wheel_output_ns_ = 0;
   last_legacy_raw_wheel_steady_ = {};
   legacy_raw_wheel_valid_ = false;
-  fusion_ = FusionCache{};
-}
-
-void StateEstimator::invalidateWheelVelocity()
-{
-  if (fusion_.velocity_from_wheel) {
-    fusion_.have_velocity = false;
-  }
-}
-
-/** @brief Repair health counts and fusion cache after late replay flips decisions. */
-void StateEstimator::reconcileRevisions(const std::vector<ReplayDecision>& revised)
-{
-  // Replay decisions are authoritative: revise the existing cache/health entry,
-  // rather than treating a changed result as a second sensor observation.
-  bool velocity_touched = false;
-  bool lateral_touched = false;
-  bool lidar_touched = false;
-  for (const auto& rev : revised) {
-    auto it = std::find_if(decisions_.begin(), decisions_.end(), [&](const DecisionRecord& d) {
-      return d.id == rev.id;
-    });
-    if (it == decisions_.end()) {
-      continue;
-    }
-    const bool health_now = it->source == "IMU"
-                                ? (rev.reason == "IN_ORDER" || rev.reason == "REPROPAGATED")
-                                : rev.measurement_accepted;
-    health_.revise(it->source, it->health_accepted, health_now, rev.stamp_ns, rev.reason);
-    // Activation reads the per-axis records created in complete(). Revise only
-    // the axes carried by this event, before replacing its previous decision.
-    if (it->source == "KISTLER") {
-      if (it->use_x) {
-        health_.revise("KISTLER_VX", (it->fused_velocity_axes & 1) != 0,
-                       (rev.fused_velocity_axes & 1) != 0, rev.stamp_ns, rev.reason);
-      }
-      if (it->use_y) {
-        health_.revise("KISTLER_VY", (it->fused_velocity_axes & 2) != 0,
-                       (rev.fused_velocity_axes & 2) != 0, rev.stamp_ns, rev.reason);
-      }
-    } else if (it->source == "WHEEL") {
-      health_.revise("WHEEL_VX", it->fused, rev.measurement_accepted, rev.stamp_ns, rev.reason);
-      velocity_input_.reviseWheelX(rev.stamp_ns,rev.measurement_accepted);
-    }
-    it->health_accepted = health_now;
-    it->fused = rev.measurement_accepted;
-    it->fused_velocity_axes = rev.fused_velocity_axes;
-    if (it->source == "LIDAR") {
-      it->lidar_nis = rev.nis;
-      it->lidar_covariance = rev.covariance_diagonal;
-    }
-    if (it->source == "KISTLER") {
-      if (it->use_x && it->stamp_ns == fusion_.velocity_stamp_ns && !fusion_.velocity_from_wheel) {
-        velocity_touched = true;
-      }
-      if (it->use_y && it->stamp_ns == fusion_.lateral_stamp_ns) {
-        lateral_touched = true;
-      }
-      if ((rev.fused_velocity_axes & 1) && it->stamp_ns >= fusion_.velocity_stamp_ns) {
-        velocity_touched = true;
-      }
-      if ((rev.fused_velocity_axes & 2) && it->stamp_ns >= fusion_.lateral_stamp_ns) {
-        lateral_touched = true;
-      }
-    } else if (it->source == "WHEEL") {
-      if (it->stamp_ns == fusion_.velocity_stamp_ns && fusion_.velocity_from_wheel) {
-        velocity_touched = true;
-      }
-      if (rev.measurement_accepted && it->stamp_ns > fusion_.velocity_stamp_ns) {
-        velocity_touched = true;
-      }
-    } else if (it->source == "LIDAR") {
-      if (it->stamp_ns == fusion_.lidar_stamp_ns) {
-        lidar_touched = true;
-      }
-      if (rev.measurement_accepted && it->stamp_ns > fusion_.lidar_stamp_ns) {
-        lidar_touched = true;
-      }
-    }
-  }
-  const auto latest = [&](auto predicate) -> const DecisionRecord* {
-    const DecisionRecord* best = nullptr;
-    for (const auto& d : decisions_) {
-      if (d.fused && predicate(d) && (!best || d.stamp_ns >= best->stamp_ns)) {
-        best = &d;
-      }
-    }
-    return best;
-  };
-  if (velocity_touched) {
-    const auto* d = latest([](const DecisionRecord& r) {
-      return (r.fused_velocity_axes & 1) != 0;
-    });
-    if (d) {
-      fusion_.velocity.x() = d->source == "KISTLER" ? d->xy.x() : d->speed_m_s;
-      fusion_.velocity_stamp_ns = d->stamp_ns;
-      fusion_.velocity_receive = d->received;
-      fusion_.velocity_from_wheel = d->source == "WHEEL";
-      fusion_.velocity_variance = d->variance;
-      fusion_.have_velocity = true;
-    } else {
-      fusion_.have_velocity = false;
-      fusion_.velocity_stamp_ns = 0;
-    }
-  }
-  if (lateral_touched) {
-    const auto* d =
-        latest([](const DecisionRecord& r) { return (r.fused_velocity_axes & 2) != 0; });
-    if (d) {
-      fusion_.velocity.y() = d->xy.y();
-      fusion_.lateral_stamp_ns = d->stamp_ns;
-      fusion_.lateral_variance = d->lateral_variance;
-      fusion_.have_lateral = true;
-    } else {
-      fusion_.have_lateral = false;
-      fusion_.lateral_stamp_ns = 0;
-    }
-  }
-  if (lidar_touched) {
-    const auto* d = latest([](const DecisionRecord& r) { return r.source == "LIDAR"; });
-    if (d) {
-      fusion_.lidar_stamp_ns = d->stamp_ns;
-      fusion_.lidar_nis = d->lidar_nis;
-      fusion_.lidar_covariance = d->lidar_covariance;
-    } else {
-      fusion_.lidar_stamp_ns = 0;
-      fusion_.lidar_nis = std::numeric_limits<double>::quiet_NaN();
-      fusion_.lidar_covariance.setConstant(std::numeric_limits<double>::quiet_NaN());
-    }
-  }
 }
 
 void StateEstimator::complete(Submission& report,
@@ -690,113 +534,19 @@ void StateEstimator::complete(Submission& report,
                               const ReplayResult& result)
 {
   if (!result.revised_decisions.empty()) {
-    reconcileRevisions(result.revised_decisions);
+    for (const auto& [stamp, accepted] : health_.reconcileReplay(result.revised_decisions))
+      velocity_input_.reviseWheelX(stamp, accepted);
   }
   CompletedEvent completed{event, source, result, replay_.current(), replay_.currentImu()};
-  completed.fused = result.accepted && result.update.accepted;
+  completed.fused = health_.recordReplay(event, source, result);
   completed.publish_estimate = result.accepted && have_imu_;
   completed.imu_gap = source == "IMU" && !result.accepted && result.reason == "DEFERRED_IMU_GAP";
-  health_.record(source,
-                 result.accepted && (result.reason == "IN_ORDER" ||
-                                     result.reason == "REPROPAGATED" || completed.fused),
-                 event.stamp_ns,
-                 result.reason);
-  if (source == "KISTLER") {
-    const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
-    if (measurement.use_x) {
-      health_.record("KISTLER_VX", (result.update.fused_velocity_axes & 1) != 0, event.stamp_ns, result.reason);
-    }
-    if (measurement.use_y) {
-      health_.record("KISTLER_VY", (result.update.fused_velocity_axes & 2) != 0, event.stamp_ns, result.reason);
-    }
-  } else if (source == "WHEEL") {
-    health_.record("WHEEL_VX", completed.fused, event.stamp_ns, result.reason);
-  }
-  if (completed.fused && source == "KISTLER") {
-    const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
-    if (result.update.fused_velocity_axes & 1) velocity_input_.confirmOpticalX(measurement);
-    if ((result.update.fused_velocity_axes & 1) && event.stamp_ns >= fusion_.velocity_stamp_ns) {
-      fusion_.velocity.x() = measurement.xy.x();
-      fusion_.velocity_stamp_ns = event.stamp_ns;
-      fusion_.velocity_receive = measurement.received;
-      fusion_.velocity_from_wheel = false;
-      fusion_.velocity_variance = measurement.axisVariance(0);
-      fusion_.have_velocity = true;
-    }
-    if ((result.update.fused_velocity_axes & 2) && event.stamp_ns >= fusion_.lateral_stamp_ns) {
-      fusion_.velocity.y() = measurement.xy.y();
-      fusion_.lateral_stamp_ns = event.stamp_ns;
-      fusion_.lateral_variance = measurement.axisVariance(1);
-      fusion_.have_lateral = true;
-    }
-  } else if (completed.fused && source == "WHEEL") {
-    const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
+  if (completed.fused && source == "KISTLER" && (result.update.fused_velocity_axes & 1))
+    velocity_input_.confirmOpticalX(std::get<OpticalVelocityMeasurement>(event.data));
+  else if (completed.fused && source == "WHEEL")
     velocity_input_.confirmWheelX(event.stamp_ns);
-    if (event.stamp_ns >= fusion_.velocity_stamp_ns) {
-      fusion_.velocity.x() = measurement.speed_m_s;
-      fusion_.velocity_stamp_ns = event.stamp_ns;
-      fusion_.velocity_receive = measurement.received;
-      fusion_.velocity_from_wheel = true;
-      fusion_.velocity_variance = measurement.observationVariance();
-      fusion_.have_velocity = true;
-    }
-  }
   completed.fused_velocity = completed.fused && (source == "KISTLER" || source == "WHEEL");
-  if (completed.fused && source == "LIDAR" && event.stamp_ns >= fusion_.lidar_stamp_ns) {
-    fusion_.lidar_stamp_ns = event.stamp_ns;
-    fusion_.lidar_nis = result.update.nis;
-    const auto& A = result.update.reliable_projection;
-    const bool full_axes =
-        A.size() == 0 || (A.rows() == 6 && A.cols() == 6 &&
-                          A.isApprox(Eigen::Matrix<double, 6, 6>::Identity(), 1e-12));
-    if (full_axes && result.update.measurement_covariance.rows() == 6 &&
-        result.update.measurement_covariance.cols() == 6) {
-      fusion_.lidar_covariance << result.update.measurement_covariance(0, 0),
-          result.update.measurement_covariance(1, 1), result.update.measurement_covariance(5, 5);
-    } else {
-      fusion_.lidar_covariance.setConstant(std::numeric_limits<double>::quiet_NaN());
-    }
-  }
-  if (completed.fused_velocity) {
-    updateStationaryEvidence();
-  }
-  DecisionRecord record;
-  record.id = event.id;
-  record.stamp_ns = event.stamp_ns;
-  record.source = source;
-  record.health_accepted = result.accepted && (result.reason == "IN_ORDER" ||
-                                               result.reason == "REPROPAGATED" || completed.fused);
-  record.fused = completed.fused;
-  record.fused_velocity_axes = result.update.fused_velocity_axes;
-  if (source == "KISTLER") {
-    const auto& measurement = std::get<OpticalVelocityMeasurement>(event.data);
-    record.xy = measurement.xy;
-    record.received = measurement.received;
-    record.variance = measurement.axisVariance(0);
-    record.lateral_variance = measurement.axisVariance(1);
-    record.use_x = measurement.use_x;
-    record.use_y = measurement.use_y;
-  } else if (source == "WHEEL") {
-    const auto& measurement = std::get<WheelVelocityMeasurement>(event.data);
-    record.speed_m_s = measurement.speed_m_s;
-    record.received = measurement.received;
-    record.variance = measurement.observationVariance();
-  } else if (source == "LIDAR") {
-    record.lidar_nis = result.update.nis;
-    const auto& A = result.update.reliable_projection;
-    const bool full_axes =
-        A.size() == 0 || (A.rows() == 6 && A.cols() == 6 &&
-                          A.isApprox(Eigen::Matrix<double, 6, 6>::Identity(), 1e-12));
-    if (full_axes && result.update.measurement_covariance.rows() == 6 &&
-        result.update.measurement_covariance.cols() == 6) {
-      record.lidar_covariance << result.update.measurement_covariance(0, 0),
-          result.update.measurement_covariance(1, 1), result.update.measurement_covariance(5, 5);
-    }
-  }
-  decisions_.push_back(std::move(record));
-  if (decisions_.size() > 4096) {
-    decisions_.pop_front();
-  }
+  if (completed.fused_velocity) updateStationaryEvidence();
   report.completed.push_back(std::move(completed));
 }
 
@@ -828,22 +578,22 @@ void StateEstimator::updateStationaryEvidence()
   constexpr int64_t freshness_ns = 100000000LL;
   constexpr double max_speed_m_s = 0.2;
   constexpr double max_gyro_rad_s = 0.05;
-  const bool selected_speed_valid = fusion_.have_velocity && fusion_.velocity_stamp_ns > 0 &&
-                                    fusion_.velocity_receive.time_since_epoch().count() > 0 &&
-                                    std::chrono::steady_clock::now() - fusion_.velocity_receive <=
+  const bool selected_speed_valid = fusion().have_velocity && fusion().velocity_stamp_ns > 0 &&
+                                    fusion().velocity_receive.time_since_epoch().count() > 0 &&
+                                    std::chrono::steady_clock::now() - fusion().velocity_receive <=
                                         std::chrono::nanoseconds(freshness_ns);
   const bool lateral_recent =
-      fusion_.have_lateral && fusion_.lateral_stamp_ns > 0 && last_imu_.stamp_ns > 0 &&
-      std::abs(last_imu_.stamp_ns - fusion_.lateral_stamp_ns) <= freshness_ns;
+      fusion().have_lateral && fusion().lateral_stamp_ns > 0 && last_imu_.stamp_ns > 0 &&
+      std::abs(last_imu_.stamp_ns - fusion().lateral_stamp_ns) <= freshness_ns;
   if (!have_imu_ || !selected_speed_valid || last_imu_.stamp_ns <= 0 ||
-      std::abs(last_imu_.stamp_ns - fusion_.velocity_stamp_ns) > freshness_ns ||
-      std::abs(fusion_.velocity.x()) > max_speed_m_s ||
-      (lateral_recent && std::abs(fusion_.velocity.y()) > max_speed_m_s) ||
+      std::abs(last_imu_.stamp_ns - fusion().velocity_stamp_ns) > freshness_ns ||
+      std::abs(fusion().velocity.x()) > max_speed_m_s ||
+      (lateral_recent && std::abs(fusion().velocity.y()) > max_speed_m_s) ||
       last_imu_.omega.norm() > max_gyro_rad_s) {
     clearStationaryEvidence();
     return;
   }
-  const int64_t evidence_ns = std::max(last_imu_.stamp_ns, fusion_.velocity_stamp_ns);
+  const int64_t evidence_ns = std::max(last_imu_.stamp_ns, fusion().velocity_stamp_ns);
   if (stationary_since_ns_ <= 0 || stationary_evidence_ns_ <= 0 ||
       evidence_ns - stationary_evidence_ns_ > freshness_ns ||
       evidence_ns < stationary_evidence_ns_) {
@@ -935,18 +685,18 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
     return false;
   }
   const bool speed_recent =
-      fusion_.have_velocity && fusion_.velocity_stamp_ns > 0 &&
-      fusion_.velocity_receive.time_since_epoch().count() > 0 &&
-      request.steady_now - fusion_.velocity_receive <= std::chrono::nanoseconds(input_fresh_ns);
-  if (!speed_recent || std::abs(fusion_.velocity_stamp_ns - last_imu_.stamp_ns) > input_fresh_ns) {
+      fusion().have_velocity && fusion().velocity_stamp_ns > 0 &&
+      fusion().velocity_receive.time_since_epoch().count() > 0 &&
+      request.steady_now - fusion().velocity_receive <= std::chrono::nanoseconds(input_fresh_ns);
+  if (!speed_recent || std::abs(fusion().velocity_stamp_ns - last_imu_.stamp_ns) > input_fresh_ns) {
     reason = "NO_FRESH_VALID_PLANAR_SPEED";
     return false;
   }
   const bool lateral_recent =
-      fusion_.have_lateral && fusion_.lateral_stamp_ns > 0 &&
-      std::abs(fusion_.lateral_stamp_ns - last_imu_.stamp_ns) <= input_fresh_ns;
-  if (std::abs(fusion_.velocity.x()) > 0.2 ||
-      (lateral_recent && std::abs(fusion_.velocity.y()) > 0.2) || last_imu_.omega.norm() > 0.05) {
+      fusion().have_lateral && fusion().lateral_stamp_ns > 0 &&
+      std::abs(fusion().lateral_stamp_ns - last_imu_.stamp_ns) <= input_fresh_ns;
+  if (std::abs(fusion().velocity.x()) > 0.2 ||
+      (lateral_recent && std::abs(fusion().velocity.y()) > 0.2) || last_imu_.omega.norm() > 0.05) {
     reason = "MOTION_DETECTED";
     return false;
   }
@@ -974,7 +724,7 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
   if (stationary_since_ns_ <= 0 ||
       stationary_since_ns_ > last_global_init_scan_ns_ + input_fresh_ns ||
       last_imu_.stamp_ns < request.pose_stamp_ns - input_fresh_ns ||
-      fusion_.velocity_stamp_ns < request.pose_stamp_ns - input_fresh_ns) {
+      fusion().velocity_stamp_ns < request.pose_stamp_ns - input_fresh_ns) {
     reason = "NOT_STATIONARY_FROM_SCAN_TO_COMMIT";
     return false;
   }
