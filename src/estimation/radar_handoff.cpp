@@ -70,7 +70,6 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
   const auto diag = fitRadarFa24R0Gyro(pts, s.held.omega.z());
   const bool consistent =
       diag.ok && std::abs(diag.velocity.y() - fit.motion.y()) <= cfg.direction_budget_mps;
-  const bool fa49 = cfg.mode == RadarHandoffMode::Fa49Control;
   double variance = cfg.conservative_variance;
   bool accept = true;
   if (consistent) {
@@ -88,37 +87,8 @@ bool DelayedReplay::prepareRadar(Snapshot& s, const SensorEvent& e,
     s.handoff.continuity_until_ns = t + cfg.continuity_ns;
     s.ownership.vy_owner = VyOwner::Radar;
     s.ownership.vy_valid_until_ns = s.handoff.continuity_until_ns;
-    if (fa49) {
-      if (s.handoff.strong_ready) {
-        const int denom = std::max(1, cfg.ramp_scans);
-        const int slot = std::min(cfg.ramp_scans,
-                                  s.handoff.consecutive - (cfg.ready_scans - 1));
-        variance = cfg.strong_variance * denom / double(std::max(1, slot));
-        variance = std::max(cfg.strong_variance, variance);
-      }
-    } else if (cfg.continuous_weight) {
-      const double span = double(cfg.ready_scans + cfg.ramp_scans - 2);
-      const double u = span > 0. ? std::clamp((s.handoff.consecutive - 1) / span, 0., 1.) : 1.;
-      const double alpha = u * u * (3. - 2. * u);
-      variance = cfg.conservative_variance +
-                 (cfg.strong_variance - cfg.conservative_variance) * alpha;
-    } else {
-      variance = s.handoff.strong_ready ? cfg.strong_variance : cfg.conservative_variance;
-    }
-    variance = std::max(cfg.strong_variance, variance);
+    variance = s.handoff.strong_ready ? cfg.strong_variance : cfg.conservative_variance;
     s.handoff.ramp_index = s.handoff.consecutive;
-  } else if (fa49) {
-    const bool hold = s.handoff.strong_ready && s.handoff.last_good_ns > 0 &&
-                      t > s.handoff.last_good_ns &&
-                      t - s.handoff.last_good_ns <= cfg.continuity_ns;
-    if (hold) {
-      s.handoff.conflict = true;
-      variance = cfg.conservative_variance;
-      // Historical FA49 control: keep old count and restore strong R next consistent scan.
-    } else {
-      reset_all();
-      accept = false;
-    }
   } else {
     const bool can_hold = s.handoff.continuity_until_ns > 0 &&
                           t <= s.handoff.continuity_until_ns &&

@@ -100,7 +100,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument("start_research_d_pair_gate", default_value="false",
                                   description="Opt-in shadow-only D pairing validator; not Observer control"),
-            DeclareLaunchArgument("research_raw_topic", default_value="/localization/pose_twist_fusion_filter/kinematic_state",
+            DeclareLaunchArgument("research_raw_topic", default_value="/eskf_review/odom",
                                   description="Raw Odometry used solely to qualify D"),
             OpaqueFunction(function=_start_nodes),
         ]

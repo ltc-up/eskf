@@ -18,7 +18,7 @@ bool RadarHandoffConfig::valid(std::string* reason) const
     if (reason) *reason = why;
     return false;
   };
-  if (ready_scans < 1 || ready_scans > ramp_scans || ramp_scans > 20)
+  if (ready_scans < 1 || ready_scans > 20)
     return fail("invalid handoff scan window");
   if (!(std::isfinite(strong_variance) && strong_variance > 0. &&
         std::isfinite(conservative_variance) && conservative_variance >= strong_variance))
@@ -27,8 +27,6 @@ bool RadarHandoffConfig::valid(std::string* reason) const
     return fail("invalid directional budget");
   if (!(continuity_ns >= 1000000LL && wheel_freshness_ns >= 1000000LL))
     return fail("invalid continuity/freshness window");
-  if (continuous_weight && mode != RadarHandoffMode::Decoupled)
-    return fail("continuous weighting requires decoupled handoff");
   return true;
 }
 

@@ -75,7 +75,7 @@ struct HandoffHarness
   int64_t next_imu;
   int64_t next_wheel;
   uint64_t id = 1;
-  HandoffHarness(RadarHandoffMode mode, bool continuous,
+  HandoffHarness(RadarHandoffMode mode,
                  Eigen::Vector3d v0 = Eigen::Vector3d(.2, .05, 0))
       : replay(makeEstimate(v0), makeHeld(t0), ImuNoise{}, Eigen::Vector3d::Zero(),
                Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity())
@@ -84,7 +84,6 @@ struct HandoffHarness
     next_wheel = t0 + 50000000LL;
     RadarHandoffConfig hc;
     hc.mode = mode;
-    hc.continuous_weight = continuous;
     hc.conservative_variance = .01;
     hc.strong_variance = .0025;
     replay.configureHandoff(hc);
@@ -593,7 +592,7 @@ TEST(Radar, HandoffConflictResetsQualificationNoImmediateStrongRestore)
   const auto pts = rays(Eigen::Vector3d(.2, .05, 0), Eigen::Vector3d::Zero());
   const auto diag_pts = diagRays(Eigen::Vector3d(.2, .05, 0));
   {
-    HandoffHarness h(RadarHandoffMode::Decoupled, false);
+    HandoffHarness h(RadarHandoffMode::Decoupled);
     h.advance(h.t0 + 250000000LL);
     auto r1 = h.radar(h.t0 + 250000000LL, pts);
     h.advance(h.t0 + 300000000LL);
@@ -629,31 +628,8 @@ TEST(Radar, HandoffConflictResetsQualificationNoImmediateStrongRestore)
     EXPECT_FALSE(after_next.strong_ready);
   }
   {
-    // Historical B0 control keeps old count and restores strong ramp weight.
-    HandoffHarness h(RadarHandoffMode::Fa49Control, false);
-    h.advance(h.t0 + 250000000LL);
-    h.radar(h.t0 + 250000000LL, pts);
-    h.advance(h.t0 + 300000000LL);
-    h.radar(h.t0 + 300000000LL, pts);
-    h.advance(h.t0 + 350000000LL);
-    auto p3 = h.radar(h.t0 + 350000000LL, pts);
-    ASSERT_TRUE(p3.update.accepted) << p3.reason;
-    EXPECT_NEAR(p3.update.measurement_covariance(0, 0), .0125, 1e-9);
-    h.advance(h.t0 + 400000000LL, .1);
-    auto bad = h.radar(h.t0 + 400000000LL, diag_pts);
-    ASSERT_TRUE(bad.update.accepted) << bad.reason;
-    EXPECT_EQ(bad.reason, "RADAR:ACCEPT");
-    EXPECT_NEAR(bad.update.measurement_covariance(0, 0), .01, 1e-9);
-    EXPECT_EQ(h.replay.handoffState().consecutive, 3);
-    h.advance(h.t0 + 430000000LL, 0.);
-    auto next = h.radar(h.t0 + 430000000LL, pts);
-    ASSERT_TRUE(next.update.accepted) << next.reason;
-    EXPECT_NEAR(next.update.measurement_covariance(0, 0), .00625, 1e-9);
-    EXPECT_EQ(h.replay.handoffState().consecutive, 4);
-  }
-  {
     // Expiry gap invalidates qualification as well.
-    HandoffHarness h(RadarHandoffMode::Decoupled, false);
+    HandoffHarness h(RadarHandoffMode::Decoupled);
     h.advance(h.t0 + 250000000LL);
     h.radar(h.t0 + 250000000LL, pts);
     h.advance(h.t0 + 300000000LL);
@@ -668,27 +644,10 @@ TEST(Radar, HandoffConflictResetsQualificationNoImmediateStrongRestore)
     EXPECT_FALSE(h.replay.handoffState().strong_ready);
   }
 }
-TEST(Radar, HandoffContinuousWeightHasNoReadyStep)
-{
-  const auto pts = rays(Eigen::Vector3d(.2, .05, 0), Eigen::Vector3d::Zero());
-  HandoffHarness h(RadarHandoffMode::Decoupled, true);
-  double previous = .01;
-  for (int i = 1; i <= 8; ++i) {
-    const int64_t t = h.t0 + 250000000LL + (i - 1) * 60000000LL;
-    h.advance(t, 0.);
-    auto r = h.radar(t, pts);
-    ASSERT_TRUE(r.update.accepted) << i << " " << r.reason;
-    const double v = r.update.measurement_covariance(0, 0);
-    EXPECT_LE(v, previous + 1e-12) << i;
-    EXPECT_GE(v, .0025 - 1e-12) << i;
-    previous = v;
-  }
-  EXPECT_NEAR(previous, .0025, 1e-9);
-}
 TEST(Radar, HandoffAxisOwnershipAndReplayRollbackConsistency)
 {
   const auto pts = rays(Eigen::Vector3d(.2, .05, 0), Eigen::Vector3d::Zero());
-  HandoffHarness h(RadarHandoffMode::Decoupled, false);
+  HandoffHarness h(RadarHandoffMode::Decoupled);
   h.advance(h.t0 + 250000000LL);
   auto r1 = h.radar(h.t0 + 250000000LL, pts);
   ASSERT_TRUE(r1.update.accepted) << r1.reason;
@@ -736,12 +695,12 @@ TEST(Radar, HandoffAxisOwnershipAndReplayRollbackConsistency)
   EXPECT_TRUE(kr2.update.accepted) << kr2.reason;
 
   // Physical-time sorting with a late earlier Wheel callback must match ordered replay.
-  HandoffHarness ordered(RadarHandoffMode::Decoupled, false);
+  HandoffHarness ordered(RadarHandoffMode::Decoupled);
   ordered.advance(ordered.t0 + 250000000LL);
   ordered.radar(ordered.t0 + 250000000LL, pts);
   ordered.advance(ordered.t0 + 400000000LL);
 
-  HandoffHarness late(RadarHandoffMode::Decoupled, false);
+  HandoffHarness late(RadarHandoffMode::Decoupled);
   for (int64_t t = late.t0 + 10000000LL; t <= late.t0 + 400000000LL; t += 10000000LL) {
     if (t != late.t0 + 50000000LL) late.imu(t);
   }

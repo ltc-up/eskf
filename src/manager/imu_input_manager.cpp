@@ -112,8 +112,8 @@ ImuSelection ImuInputManager::ingestBosch(const ImuSample& raw)
     // after sustained disagreement, without switching to an unverified peer.
     const int64_t t = sample.stamp_ns;
     if (last_vectornav_->stamp_ns <= t) {
-      if (gyro_difference.norm() >= kMaximumPairedGyroDifferenceRadS ||
-          force_difference.norm() >= kMaximumPairedForceDifferenceMps2) {
+      // Acceleration also includes lever-arm and asynchronous vibration terms.
+      if (gyro_difference.norm() >= kMaximumPairedGyroDifferenceRadS) {
         if (!conflict_start_ || t - conflict_last_ > config_.bosch_timeout_ns)
           conflict_start_ = t;
         conflict_last_ = t;

@@ -70,7 +70,7 @@
       - 1.0
     lidar:
       diagnostics: true
-      diagnostics_topic: /B/eskf/lidar_observation
+      diagnostics_topic: /eskf_review/eskf/lidar_observation
       mode: legacy_fixed
       pose_observation: xyz_rpy
     nhc:
@@ -85,7 +85,7 @@
     shadow:
       d_enabled: true
     topics:
-      acc_compat: /B/acc
+      acc_compat: /eskf_review/acc
       bosch_imu: /sensor/bosch/imu
       gnss: /flyeagle/vectornav/raw/gps
       initial_pose: /initialpose3d
@@ -93,14 +93,14 @@
       kistler_status: /sensor/kistler/status
       legacy_wheel_source: /flyeagle/a2rl/eav25_bsu/wheels_speed_01
       legacy_wheel_twist: /localization/wheel_velocity
-      lidar_pose: /B/ndt_pose
-      odom: /B/odom
+      lidar_pose: /eskf_review/ndt_pose
+      odom: /eskf_review/odom
       planner_s: /flyeagle/a2rl/planner/reference_s_distance
-      pose_prediction: /B/prediction
-      pose_with_covariance: /B/pose_with_covariance
-      seed_odom: /B/seed_odom
+      pose_prediction: /eskf_review/prediction
+      pose_with_covariance: /eskf_review/pose_with_covariance
+      seed_odom: /eskf_review/seed_odom
       steering: /vehicle/eav26_bsu/psa_status
-      twist_compat: /B/twist_compat
+      twist_compat: /eskf_review/twist_compat
       vectornav_imu: /flyeagle/vectornav/raw/imu
       wheel: /vehicle/eav26_bsu/wheels_speed
     use_gnss: 0

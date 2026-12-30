@@ -15,16 +15,13 @@ struct RadarUpdate;
 enum class RadarHandoffMode
 {
   Off = 0,
-  Fa49Control = 1,
   Decoupled = 2
 };
 
 struct RadarHandoffConfig
 {
   RadarHandoffMode mode = RadarHandoffMode::Off;
-  bool continuous_weight = false;
   int ready_scans = 3;
-  int ramp_scans = 5;
   double strong_variance = .0025;
   double conservative_variance = .01;
   double direction_budget_mps = .025;

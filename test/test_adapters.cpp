@@ -588,6 +588,10 @@ TEST_F(InputQueueTest, GnssIsolationDelayAndReentry)
   {
     rclcpp::NodeOptions options;
     options.append_parameter_override("gnss.header_delay_ms", 68.0);
+    options.append_parameter_override("gnss.auto_region.enabled", true);
+    options.append_parameter_override("gnss.auto_region.trajectory_id", 4.);
+    options.append_parameter_override("gnss.auto_region.minimum_station_m", 680.);
+    options.append_parameter_override("gnss.auto_region.maximum_station_m", 2640.);
     EskfNode node(options);
     checkOptionalGnss(node);
   }
@@ -610,9 +614,7 @@ TEST_F(InputQueueTest, LidarPoseObservationParameterControlsLegacyEntry)
   {
     rclcpp::NodeOptions options;
     options.append_parameter_override("lidar.pose_observation", std::string("xyz_yaw"));
-    EskfNode node(options);
-    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_yaw");
-    checkLidarObservationParameter(node, true);
+    EXPECT_THROW(EskfNode{options}, std::invalid_argument);
   }
   {
     EskfNode node;
@@ -644,7 +646,6 @@ TEST(OutputAdapter, FormalMessagesUseOneBaseSnapshotAndDoNotGateSeed)
   for (const auto& [key, topic] : topics) {
     node->declare_parameter(std::string("topics.") + key, std::string(topic));
   }
-  node->declare_parameter("shadow.c20_enabled", false);
   OutputAdapter output(*node, Eigen::Vector3d(2., 0., 0.));
   nav_msgs::msg::Odometry::ConstSharedPtr odom;
   nav_msgs::msg::Odometry::ConstSharedPtr seed;

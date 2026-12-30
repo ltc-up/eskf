@@ -313,3 +313,18 @@ TEST(OutputTrust, HeaderBoundaryAndRevocation)
   health.revise("KISTLER_VY", true, false, 1000000000, "REPLAY");
   EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000000));
 }
+
+TEST(OutputTrust, SustainedGyroConflictButNotLeverArmAcceleration)
+{
+  ImuInputManager manager;
+  ImuSample u;
+  for (int i = 0; i <= 40; ++i) {
+    u.stamp_ns = 1000000000LL + i * 5000000LL;
+    ImuSample peer = u;
+    peer.force.x() = 6.;
+    if (i >= 20) peer.omega.z() = .6;
+    manager.ingestVectorNav(peer);
+    manager.ingestBosch(u);
+    EXPECT_EQ(manager.disagreement(), i == 40);
+  }
+}
