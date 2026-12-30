@@ -40,7 +40,6 @@ add_library(eskf_core STATIC
   src/estimation/output_predictor.cpp
   src/estimation/ndt_stuck_gate.cpp
   src/estimation/ndt_profile_metadata_reader.cpp
-  src/estimation/correction_smoother.cpp
   src/kalman_filter/eskf_state.cpp
   src/kalman_filter/imu_propagation.cpp
   src/kalman_filter/covariance.cpp

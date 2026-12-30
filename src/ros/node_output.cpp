@@ -11,7 +11,7 @@ namespace eskf_localizer {
  */
 void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal)
 {
-  constexpr int64_t period_ns = 10000000LL;
+
   const bool gap = shadow_last_imu_ns_ > 0 &&
       (imu.stamp_ns <= shadow_last_imu_ns_ || imu.stamp_ns - shadow_last_imu_ns_ > 50000000LL);
   const auto pose_epoch = estimator_->lastRelocalizedPose();
@@ -23,37 +23,22 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
   if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
     if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
     c20_shadow_->reset(Estimate{}, ImuSample{});
-    shadow_next_ns_ = 0;
     return;
   }
   if (source_switched || gap || pose_reset || !c20_shadow_->ready()) {
     c20_shadow_->reset(posterior, imu);
-    shadow_next_ns_ = 0;
   } else if (!c20_shadow_->advance(imu, posterior)) {
     if (d_status_) reportD(imu.stamp_ns, RearTracker::BadInput);
     c20_shadow_->reset(Estimate{}, ImuSample{});
-    shadow_next_ns_ = 0;
     return;
   }
   if (!active_ || trackingState(imu.stamp_ns) == TrackingState::LOST) {
     if (d_status_ && d_.status != RearTracker::Inactive)
       reportD(imu.stamp_ns, RearTracker::Inactive);
     c20_shadow_->reset(posterior, imu);
-    shadow_next_ns_ = 0;
     return;
   }
   if (d_status_ && formal) trackD(imu, *formal, posterior, source_switched);
-  if (!c20_shadow_->ready()) return;
-  if (!shadow_next_ns_) shadow_next_ns_ = ((imu.stamp_ns + period_ns - 1) / period_ns) * period_ns;
-  shadow_next_ns_ = c20_shadow_->reachableSlot(shadow_next_ns_, period_ns, false);
-  while (shadow_next_ns_ <= imu.stamp_ns) {
-    Estimate b, c;
-    ImuSample b_imu, c_imu;
-    if (!estimator_->outputAt(shadow_next_ns_, b, &b_imu) ||
-        !c20_shadow_->at(shadow_next_ns_, c, c_imu)) break;
-    output_->publishC20Shadow(b, b_imu, c, c_imu);
-    shadow_next_ns_ += period_ns;
-  }
 }
 
 
@@ -113,47 +98,6 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
     }
   }
   shadow.x.stamp_ns = slot;
-  if (get_parameter("shadow.local_enabled").as_bool()) {
-    const auto& x = shadow.x;
-    const Eigen::Vector3d w = u.omega - x.bg;
-    const Eigen::Vector3d vb = x.R.transpose() * x.v - w.cross(imu_in_base_);
-    const Eigen::Vector3d gb = formal.x.p - formal.x.R * imu_in_base_;
-    if (local_.step(slot, gb, formal.x.R, vb, w)) {
-      Estimate local = shadow, control = shadow;
-      local.x.R = local_.R;
-      local.x.p = local_.p + local.x.R * imu_in_base_;
-      local.x.v = local.x.R * (vb + w.cross(imu_in_base_));
-      const auto Z = so3Exp(Eigen::Vector3d(0., 0., local_.yaw_offset));
-      control.x.R = Z * local.x.R;
-      Eigen::Vector3d cp = local_.p;
-      cp.head<2>() = LocalMotion::rot(local_.yaw_offset) * local_.p.head<2>() + local_.translation;
-      control.x.p = cp + control.x.R * imu_in_base_;
-      control.x.v = Z * local.x.v;
-      output_->publishLocal(local, control, u);
-      output_->publishMapOdom(slot, local_.exactMap(gb, formal.x.R));
-      if (local_status_) {
-        diagnostic_msgs::msg::DiagnosticArray msg;
-        msg.header.stamp = rclcpp::Time(slot);
-        auto& st = msg.status.emplace_back();
-        st.name = "local_motion_research";
-        const double residual = local_.residual(gb);
-        const double local_gap = (gb - local_.p).head<2>().norm();
-        const bool consistent = residual <= .30 && local_gap <= .30;
-        st.level = consistent ? st.OK : st.ERROR;
-        st.message = consistent ? "RELATIVE_ONLY" : "GLOBAL_DISAGREEMENT";
-        auto& kv = st.values.emplace_back();
-        kv.key = "global_disagreement_m";
-        kv.value = std::to_string(residual);
-        auto& cov = st.values.emplace_back();
-        cov.key = "covariance_available";
-        cov.value = "false";
-        auto& gap = st.values.emplace_back();
-        gap.key = "initial_frame_local_gap_m";
-        gap.value = std::to_string(local_gap);
-        local_status_->publish(msg);
-      }
-    }
-  }
   const auto status = update(formal, d_begin_);
   d_begin_ = false;
   d_input_ns_ = now().nanoseconds();
@@ -177,8 +121,6 @@ void EskfNode::checkDDelivery(int64_t t)
 /** @brief Create diagnostics publishers and the periodic status timer. */
 void EskfNode::createPublishers()
 {
-  if (get_parameter("shadow.local_enabled").as_bool())
-    local_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/Local_health", 20);
   if (get_parameter("shadow.d_enabled").as_bool()) {
     d_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("shadow/D_health", 20);
     d_watchdog_ = create_wall_timer(std::chrono::milliseconds(10), [this] {

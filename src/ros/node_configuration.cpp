@@ -36,74 +36,8 @@ void EskfNode::declareParameters()
   declare_startup("kistler.reliability_first_low_speed", false);
   declare_startup("radar.enabled", false);
   declare_startup("radar.lateral_stddev_mps", .1);
-  declare_startup("radar.mode", std::string("B"));
-  declare_startup("radar.axes", 3);
-  declare_startup("radar.frames", 1);
-  declare_startup("radar.add_fit", false);
-  declare_startup("radar.corrected_m0", false);
-  declare_startup("radar.fa24_r0", false);
-  // Research simulator tolerance; default and production legacy path remain 5 ms.
   declare_startup("radar.sync_tolerance_ms", 5.0);
-  declare_startup("radar.research_role", std::string("legacy"));
-  declare_startup("radar.handoff_mode", std::string("off"));
-  declare_startup("radar.handoff_continuous_weight", false);
-  declare_startup("radar.enter", .5);
-  declare_startup("radar.exit", .8);
-  declare_startup("radar.max_x", .5);
-  declare_startup("radar.max_y", .5);
-  declare_startup("radar.max_rate", .5);
-  declare_startup("radar.max_accel", 2.);
-  declare_startup("radar.fresh", .2);
-  declare_startup("radar.sx", .1);
-  declare_startup("radar.rho", 0.);
-  declare_startup("radar.gyro_std", 0.);
-  declare_startup("radar.tolerance", .12);
-  declare_startup("radar.max_condition", 100.);
-  declare_startup("radar.max_std", .15);
-  declare_startup("nhc.enabled", false);
-  declare_startup("nhc.directional_contact", false);
-  declare_startup("nhc.directional_sim_zero_bin", true);
-  declare_startup("lidar.directional_map_projection", false);
-  declare_startup("nhc.independent_gate", false);
-  // Reject obsolete profiles explicitly. Undeclared ROS overrides can otherwise be ignored.
-  declare_startup("nhc.vehicle_process", false);
-  declare_startup("nhc.kinematic_process", false);
-  declare_startup("nhc.lateral_stddev_mps", 0.175);
-  declare_startup("stationary.enabled", false);
-  declare_startup("stationary.strict_radar_stop", false);
-  declare_startup("stationary.strict_stop_speed_mps", 0.005);
-  declare_startup("stationary.strict_motion_speed_mps", 0.010);
-  declare_startup("stationary.min_stop_sources", 2);
-  declare_startup("stationary.enter_duration_ms", 250.0);
-  declare_startup("stationary.static_enter_duration_ms", 500.0);
-  declare_startup("stationary.imu_freshness_ms", 50.0);
-  declare_startup("stationary.wheel_freshness_ms", 150.0);
-  declare_startup("stationary.kistler_freshness_ms", 250.0);
-  declare_startup("stationary.lidar_freshness_ms", 300.0);
-  declare_startup("stationary.radar_freshness_ms", 300.0);
-  declare_startup("stationary.radar_latency_ms", 90.0);
-  declare_startup("stationary.enter_speed_mps", 0.03);
-  declare_startup("stationary.lidar_enter_speed_mps", 0.24);
-  declare_startup("stationary.lidar_exit_speed_mps", 0.50);
-  declare_startup("stationary.lidar_motion_window_ms", 500.0);
-  declare_startup("stationary.lidar_motion_min_samples", 5);
-  declare_startup("stationary.exit_speed_mps", 0.20);
-  declare_startup("stationary.imu_enter_gyro_rad_s", 0.03);
-  declare_startup("stationary.imu_static_gyro_rad_s", 0.015);
-  declare_startup("stationary.imu_exit_gyro_rad_s", 0.10);
-  declare_startup("stationary.imu_enter_accel_dev_mps2", 0.20);
-  declare_startup("stationary.imu_static_accel_dev_mps2", 0.10);
-  declare_startup("stationary.imu_exit_accel_dev_mps2", 0.60);
-  declare_startup("stationary.zupt_stddev_mps", 0.01);
-  declare_startup("stationary.zupt_interval_ms", 50.0);
-  declare_startup("stationary.zupt_nis_limit", 5.991464);
-  declare_startup("stationary.static_noise_multiplier", 1.0);
-  declare_startup("stationary.static_nis_limit", 12.591587);
-  declare_startup("stationary.lidar_isolation", false);
-  declare_startup("stationary.ndt_horizontal_variance_scale", 1.0);
-  declare_startup("stationary.first_zupt_half_information", false);
-  declare_startup("stationary.creep_ndt_lateral_variance_scale", 1.0);
-  declare_startup("stationary.soft_zupt", false);
+  declare_startup("nhc.directional_sim_zero_bin", false);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
   declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
   declare_startup("topics.legacy_wheel_source",
@@ -172,25 +106,8 @@ void EskfNode::declareParameters()
   declare_startup("topics.odom",
                     std::string("localization/pose_twist_fusion_filter/kinematic_state"));
   declare_startup("topics.seed_odom", std::string("/localization/eskf/seed_odom"));
-  declare_startup("topics.odom_smooth", std::string("/localization/eskf/odom_smooth"));
-  declare_startup("topics.smoother_diagnostics",
-                    std::string("/localization/eskf/correction_smoother"));
-  declare_startup("smoothing.enabled", false);
-  declare_startup("smoothing.time_constant_s", 0.3);
-  declare_startup("smoothing.max_lateral_step_m", 0.002);
-  declare_startup("smoothing.max_residual_m", 0.3);
-  declare_startup("smoothing.low_speed_max_mps", 8.0);
-  declare_startup("smoothing.braking_decel_mps2", 3.0);
-  declare_startup("smoothing.braking_max_speed_mps", 50.0);
-  declare_startup("smoothing.reset_gap_s", 0.5);
-  declare_startup("smoothing.release_speed_margin_mps", 2.0);
-  declare_startup("smoothing.release_max_duration_s", 1.5);
-  declare_startup("smoothing.release_time_constant_s", 0.05);
-  declare_startup("smoothing.diagnostics", true);
   declare_startup("output.formal_100hz", true);
-  declare_startup("shadow.c20_enabled", false);
   declare_startup("shadow.d_enabled", false);
-  declare_startup("shadow.local_enabled", false);
   declare_startup("output.handover_history", false);
   declare_startup("topics.pose_prediction", std::string("/localization/eskf/prediction"));
   declare_startup("topics.twist_compat",
@@ -211,10 +128,10 @@ void EskfNode::declareParameters()
   }
   gnss_time_std_s_ = std_ms * 1e-3;
   // Compatibility defaults for the existing vehicle. Other deployments can opt out.
-  declare_startup("gnss.auto_region.enabled", true);
-  declare_startup("gnss.auto_region.trajectory_id", 4.0);
-  declare_startup("gnss.auto_region.minimum_station_m", 680.0);
-  declare_startup("gnss.auto_region.maximum_station_m", 2640.0);
+  declare_startup("gnss.auto_region.enabled", false);
+  declare_startup("gnss.auto_region.trajectory_id", 0.0);
+  declare_startup("gnss.auto_region.minimum_station_m", 0.0);
+  declare_startup("gnss.auto_region.maximum_station_m", 0.0);
   declare_parameter("use_kistler", true);
   declare_parameter("use_wheel_fallback", true);
   declare_parameter("use_legacy_wheel_twist", false);
@@ -243,6 +160,10 @@ void EskfNode::declareParameters()
       "extrinsics.lidar_right",
       std::vector<double>{
           1.640, -0.190, 0.737, 0.3546162544, -0.6098349929, 0.3542029976, 0.6139127219});
+  for (const auto& [key, value] : get_node_parameters_interface()->get_parameter_overrides()) {
+    if (!has_parameter(key) && key != "use_sim_time")
+      throw std::invalid_argument("Unknown ESKF parameter: " + key);
+  }
 }
 
 /** @brief Resolve extrinsics and construct adapters, replay core and initial modes. */
@@ -283,12 +204,10 @@ void EskfNode::configureCore()
   output_ = std::make_unique<OutputAdapter>(*this, imu_in_base_);
   handover_history_ = get_parameter("output.handover_history").as_bool();
   const bool d_enabled = get_parameter("shadow.d_enabled").as_bool();
-  if (get_parameter("shadow.local_enabled").as_bool() && !d_enabled)
-    throw std::invalid_argument("Local research output requires shadow.d_enabled");
   if ((d_enabled || handover_history_) && !get_parameter("output.formal_100hz").as_bool()) {
     throw std::invalid_argument("Research outputs require output.formal_100hz");
   }
-  if (get_parameter("shadow.c20_enabled").as_bool() || d_enabled) {
+  if (d_enabled) {
     c20_shadow_ = std::make_unique<OutputPredictor>(ImuNoise{}, 0.02);
   }
   estimator_ = std::make_unique<StateEstimator>(imu_config,
@@ -303,187 +222,29 @@ void EskfNode::configureCore()
       radar_lateral_stddev_ > 1.) {
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
-  if (get_parameter("nhc.vehicle_process").as_bool() ||
-      get_parameter("nhc.kinematic_process").as_bool()) {
-    throw std::invalid_argument("retired rear propagation model, select an explicit observation policy");
-  }
-  const bool directional = get_parameter("nhc.directional_contact").as_bool();
-  const bool directional_map = get_parameter("lidar.directional_map_projection").as_bool();
-  if(directional_map && (!directional || get_parameter("lidar.mode").as_string()!="legacy_fixed" ||
+  const bool directional_map = true;
+  if(directional_map && (get_parameter("lidar.mode").as_string()!="legacy_fixed" ||
       get_parameter("lidar.pose_observation").as_string()!="xyz_rpy"))
     throw std::invalid_argument("directional map requires directional contact and legacy full 6D lidar");
   estimator_->configureDirectionalMap(directional_map,get_parameter("nhc.directional_sim_zero_bin").as_bool());
-  if (directional && ((radar_enabled_ && !directional_map) || get_parameter("nhc.enabled").as_bool() ||
-                      get_parameter("nhc.independent_gate").as_bool() ||
-                      get_parameter("stationary.enabled").as_bool())) {
-    throw std::invalid_argument("directional contact excludes NHC, standalone Radar and stationary policies");
-  }
-  if (radar_enabled_ && get_parameter("nhc.enabled").as_bool()) {
-    throw std::invalid_argument("Radar and NHC lateral observations must not overlap");
-  }
-  radar_policy_.sy = radar_lateral_stddev_;
-  radar_policy_.mode = get_parameter("radar.mode").as_string();
-  radar_policy_.axes = get_parameter("radar.axes").as_int();
-  radar_policy_.frames = get_parameter("radar.frames").as_int();
-  radar_policy_.add_fit = get_parameter("radar.add_fit").as_bool();
-  radar_corrected_ = get_parameter("radar.corrected_m0").as_bool();
-  radar_fa24_r0_ = get_parameter("radar.fa24_r0").as_bool();
-  radar_research_role_ = get_parameter("radar.research_role").as_string();
-  if (radar_research_role_ != "legacy" && radar_research_role_ != "evidence_only" &&
-      radar_research_role_ != "vy_only" && radar_research_role_ != "evidence_and_vy") {
-    throw std::invalid_argument("invalid radar.research_role");
-  }
-  if (radar_research_role_ != "legacy" &&
-      (!radar_enabled_ || !radar_fa24_r0_ || radar_policy_.mode != "B")) {
-    throw std::invalid_argument("research Radar role requires R0 legacy mode B");
-  }
-  const auto handoff_mode_name = get_parameter("radar.handoff_mode").as_string();
   RadarHandoffConfig handoff_config;
-  if (handoff_mode_name == "off") {
-    handoff_config.mode = RadarHandoffMode::Off;
-  } else if (handoff_mode_name == "fa49_control") {
-    handoff_config.mode = RadarHandoffMode::Fa49Control;
-  } else if (handoff_mode_name == "decoupled") {
-    handoff_config.mode = RadarHandoffMode::Decoupled;
-  } else {
-    throw std::invalid_argument("invalid radar.handoff_mode");
-  }
-  handoff_config.continuous_weight = get_parameter("radar.handoff_continuous_weight").as_bool();
+  handoff_config.mode = radar_enabled_ ? RadarHandoffMode::Decoupled : RadarHandoffMode::Off;
   handoff_config.conservative_variance = radar_lateral_stddev_ * radar_lateral_stddev_;
   handoff_config.strong_variance = .0025;
   if (!handoff_config.valid()) {
     throw std::invalid_argument("invalid Radar handoff configuration");
   }
-  if (handoff_config.mode != RadarHandoffMode::Off &&
-      (!radar_enabled_ || radar_research_role_ != "evidence_and_vy" ||
-       !radar_fa24_r0_)) {
-    throw std::invalid_argument("Radar handoff requires evidence_and_vy R0 Radar");
-  }
-  radar_handoff_enabled_ = handoff_config.mode != RadarHandoffMode::Off;
-  if (radar_fa24_r0_ && (radar_policy_.mode != "B" || radar_corrected_)) {
-    throw std::invalid_argument("FA24 R0 requires legacy lateral mode B");
-  }
   const double sync_ms = get_parameter("radar.sync_tolerance_ms").as_double();
-  if (!std::isfinite(sync_ms) || sync_ms < 5.0 || sync_ms > 10.0 ||
-      (sync_ms != 5.0 && (!radar_fa24_r0_ || radar_research_role_ == "legacy"))) {
+  if (!std::isfinite(sync_ms) || sync_ms < 5.0 || sync_ms > 10.0) {
     throw std::invalid_argument("non-default Radar synchronization is research R0 only (5..10 ms)");
   }
   radar_sync_ns_ = static_cast<int64_t>(std::llround(sync_ms * 1e6));
-  radar_policy_.enter = get_parameter("radar.enter").as_double();
-  radar_policy_.exit = get_parameter("radar.exit").as_double();
-  radar_policy_.max_x = get_parameter("radar.max_x").as_double();
-  radar_policy_.max_y = get_parameter("radar.max_y").as_double();
-  radar_policy_.max_rate = get_parameter("radar.max_rate").as_double();
-  radar_policy_.max_accel = get_parameter("radar.max_accel").as_double();
-  radar_policy_.fresh = get_parameter("radar.fresh").as_double();
-  radar_policy_.sx = get_parameter("radar.sx").as_double();
-  radar_policy_.rho = get_parameter("radar.rho").as_double();
-  radar_policy_.gyro_std = get_parameter("radar.gyro_std").as_double();
-  radar_options_.tolerance = get_parameter("radar.tolerance").as_double();
-  radar_options_.max_condition = get_parameter("radar.max_condition").as_double();
-  radar_options_.max_std = get_parameter("radar.max_std").as_double();
-  if (!radar_policy_.valid() ||
-      !(radar_options_.tolerance > 0 && radar_options_.max_condition > 1 &&
-        radar_options_.max_std > 0) ||
-      (radar_corrected_ && (radar_policy_.mode == "B" || radar_policy_.add_fit))) {
-    throw std::invalid_argument("invalid Radar policy or M0 covariance selection");
-  }
   estimator_->configureRadar(radar_enabled_);
   if (radar_enabled_) {
     radar_adapter_ = std::make_unique<RadarAdapter>();
   }
-  if (directional) {
-    estimator_->configureRearModel(StateEstimator::RearModel::DirectionalContact);
-    RCLCPP_INFO(get_logger(), "Research directional contact enabled");
-  } else if (get_parameter("nhc.enabled").as_bool()) {
-    const double sigma = get_parameter("nhc.lateral_stddev_mps").as_double();
-    if (!(sigma > 0.)) throw std::invalid_argument("invalid nhc.lateral_stddev_mps");
-    estimator_->configureRearConstraint(sigma,
-                                         get_parameter("nhc.independent_gate").as_bool());
-    RCLCPP_INFO(get_logger(), "Rear axle NHC enabled, sigma %.4f m/s", sigma);
-  }
-  {
-    StationaryConfig sc;
-    const auto interval = [this](const char* name) {
-      const double ms = get_parameter(name).as_double();
-      if (!std::isfinite(ms) || ms < 0. || ms > 1e7) {
-        throw std::invalid_argument(std::string("invalid stationary interval: ") + name);
-      }
-      return static_cast<int64_t>(std::llround(ms * 1e6));
-    };
-    sc.enabled = get_parameter("stationary.enabled").as_bool();
-    sc.strict_radar_stop = get_parameter("stationary.strict_radar_stop").as_bool();
-    sc.strict_stop_speed_mps = get_parameter("stationary.strict_stop_speed_mps").as_double();
-    sc.strict_motion_speed_mps = get_parameter("stationary.strict_motion_speed_mps").as_double();
-    if (sc.strict_radar_stop &&
-        (!sc.enabled || (radar_research_role_ != "evidence_only" &&
-                         radar_research_role_ != "evidence_and_vy"))) {
-      throw std::invalid_argument("strict Radar stop requires evidence role and stationary.enabled");
-    }
-    const auto min_sources = get_parameter("stationary.min_stop_sources").as_int();
-    if (min_sources < 0 || min_sources > std::numeric_limits<int>::max()) {
-      throw std::invalid_argument("invalid stationary.min_stop_sources");
-    }
-    sc.min_stop_sources = static_cast<int>(min_sources);
-    sc.enter_duration_ns = interval("stationary.enter_duration_ms");
-    sc.static_enter_duration_ns = interval("stationary.static_enter_duration_ms");
-    sc.imu_freshness_ns = interval("stationary.imu_freshness_ms");
-    sc.wheel_freshness_ns = interval("stationary.wheel_freshness_ms");
-    sc.kistler_freshness_ns = interval("stationary.kistler_freshness_ms");
-    sc.lidar_freshness_ns = interval("stationary.lidar_freshness_ms");
-    sc.radar_freshness_ns = interval("stationary.radar_freshness_ms");
-    sc.radar_latency_ns = interval("stationary.radar_latency_ms");
-    sc.enter_speed_mps = get_parameter("stationary.enter_speed_mps").as_double();
-    sc.lidar_enter_speed_mps = get_parameter("stationary.lidar_enter_speed_mps").as_double();
-    sc.lidar_exit_speed_mps = get_parameter("stationary.lidar_exit_speed_mps").as_double();
-    sc.lidar_motion_window_ns = interval("stationary.lidar_motion_window_ms");
-    const auto lidar_min_samples = get_parameter("stationary.lidar_motion_min_samples").as_int();
-    if (lidar_min_samples < 2 || lidar_min_samples > std::numeric_limits<int>::max()) {
-      throw std::invalid_argument("invalid stationary.lidar_motion_min_samples");
-    }
-    sc.lidar_motion_min_samples = static_cast<int>(lidar_min_samples);
-    sc.exit_speed_mps = get_parameter("stationary.exit_speed_mps").as_double();
-    sc.imu_enter_gyro_rad_s = get_parameter("stationary.imu_enter_gyro_rad_s").as_double();
-    sc.imu_static_gyro_rad_s = get_parameter("stationary.imu_static_gyro_rad_s").as_double();
-    sc.imu_exit_gyro_rad_s = get_parameter("stationary.imu_exit_gyro_rad_s").as_double();
-    sc.imu_enter_accel_dev_mps2 =
-        get_parameter("stationary.imu_enter_accel_dev_mps2").as_double();
-    sc.imu_static_accel_dev_mps2 =
-        get_parameter("stationary.imu_static_accel_dev_mps2").as_double();
-    sc.imu_exit_accel_dev_mps2 = get_parameter("stationary.imu_exit_accel_dev_mps2").as_double();
-    sc.zupt_stddev_mps = get_parameter("stationary.zupt_stddev_mps").as_double();
-    sc.zupt_interval_ns = interval("stationary.zupt_interval_ms");
-    sc.zupt_nis_limit = get_parameter("stationary.zupt_nis_limit").as_double();
-    sc.static_noise_multiplier = get_parameter("stationary.static_noise_multiplier").as_double();
-    sc.static_nis_limit = get_parameter("stationary.static_nis_limit").as_double();
-    sc.lidar_isolation = get_parameter("stationary.lidar_isolation").as_bool();
-    sc.ndt_horizontal_variance_scale =
-        get_parameter("stationary.ndt_horizontal_variance_scale").as_double();
-    sc.first_zupt_half_information =
-        get_parameter("stationary.first_zupt_half_information").as_bool();
-    sc.creep_ndt_lateral_variance_scale =
-        get_parameter("stationary.creep_ndt_lateral_variance_scale").as_double();
-    sc.soft_zupt = get_parameter("stationary.soft_zupt").as_bool();
-    estimator_->configureStationary(sc);
-    if (handoff_config.mode != RadarHandoffMode::Off &&
-        !(directional_map && !sc.enabled && handoff_config.mode == RadarHandoffMode::Decoupled) &&
-        (!sc.enabled || !sc.strict_radar_stop)) {
-      throw std::invalid_argument("Radar handoff requires strict stationary stop");
-    }
-    if (sc.soft_zupt && handoff_config.mode != RadarHandoffMode::Decoupled) {
-      throw std::invalid_argument("stationary.soft_zupt requires decoupled Radar handoff");
-    }
-    estimator_->configureHandoff(handoff_config);
-    if (sc.enabled) {
-      RCLCPP_INFO(get_logger(),
-                  "Stationary detector enabled: min_sources=%d enter_ms=%.1f static_ms=%.1f "
-                  "zupt_sigma=%.4f",
-                  sc.min_stop_sources,
-                  sc.enter_duration_ns * 1e-6,
-                  sc.static_enter_duration_ns * 1e-6,
-                  sc.zupt_stddev_mps);
-    }
-  }
+  estimator_->configureRearModel(StateEstimator::RearModel::DirectionalContact);
+  estimator_->configureHandoff(handoff_config);
   estimator_->setReliabilityFirstLowSpeed(
       get_parameter("kistler.reliability_first_low_speed").as_bool());
   const auto kistler_variance = get_parameter("kistler.axis_variance_m2s2").as_double_array();
@@ -609,11 +370,6 @@ void EskfNode::configureCore()
   estimator_->configureLidar(lc);
   lidar_adapter_.setHorizontalYawOnly(
       lc.pose_observation == LidarObservationManager::PoseObservation::XyzYaw);
-  if (get_parameter("stationary.enabled").as_bool() &&
-      get_parameter("stationary.lidar_isolation").as_bool() &&
-      lc.mode != LidarObservationManager::Mode::LegacyFixed) {
-    throw std::invalid_argument("stationary lidar isolation requires legacy_fixed lidar mode");
-  }
   lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
   if (get_parameter("lidar.diagnostics").as_bool()) {
     const auto diagnostics_topic = get_parameter("lidar.diagnostics_topic").as_string();

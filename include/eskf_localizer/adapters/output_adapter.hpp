@@ -14,7 +14,6 @@
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
-#include "eskf_localizer/estimation/correction_smoother.hpp"
 
 namespace eskf_localizer {
 /**
@@ -37,12 +36,7 @@ public:
   void setPublishingEnabled(bool enabled)
   {
     publishing_enabled_.store(enabled);
-    if (!enabled) {
-      resetSmoother();
-    }
   }
-  /** @brief Clear causal smoothing state on relocalization, rewind or disable. */
-  void resetSmoother();
 
   /// Read under the same node mutex as publishEstimate. Excludes seed and prediction.
   int64_t lastOdometryStamp() const
@@ -54,11 +48,6 @@ public:
    *  Deliberately independent of the formal publication gate. */
   void publishSeed(const Estimate& e, const ImuSample& imu);
   void publishD(const Estimate& state, const ImuSample& held);
-  void publishLocal(const Estimate& local, const Estimate& control, const ImuSample& held);
-  void publishMapOdom(int64_t stamp, const Eigen::Isometry3d& transform);
-  /// Read-only, trigger-gated research visualization.
-  void publishC20Shadow(const Estimate& b, const ImuSample& b_imu,
-                       const Estimate& c, const ImuSample& c_imu);
 
   /** @brief Publish selected sensor motion before ESKF bias correction for observer consumers. */
   void publishRawMotion(const ImuSample& imu, const Eigen::Vector2d* velocity_xy, const Eigen::Vector2d& variance);
@@ -71,15 +60,7 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr filtered_twist_cov_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr seed_;
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr local_, control_;
-  rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr map_odom_;
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr shadow_b_, shadow_c20_, shadow_d_;
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_smooth_;
-  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr smoother_diag_;
-  std::unique_ptr<CorrectionSmoother> smoother_;
-  bool smoother_diag_enabled_ = false;
-  int64_t last_smoother_diag_ns_ = 0;
-  SmootherState last_smoother_state_ = SmootherState::BYPASS;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr shadow_d_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr prediction_pose_;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr acc_;
@@ -91,9 +72,5 @@ private:
                        const ImuSample& imu,
                        const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& target = {},
                        bool covariance_available = true, const char* frame = "map");
-  void publishSmootherDiagnostic(const CorrectionSmootherOutput& output,
-                                 const Estimate& e,
-                                 const ImuSample& imu,
-                                 const Eigen::Vector3d& pb);
 };
 } // namespace eskf_localizer

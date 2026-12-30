@@ -1,6 +1,5 @@
 #pragma once
 #include "eskf_localizer/estimation/rear_tracker.hpp"
-#include "eskf_localizer/estimation/local_motion.hpp"
 
 #include <atomic>
 #include <array>
@@ -168,8 +167,6 @@ private:
   // Independent FA20 shadow output. No filter/Seed feedback.
   void publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal);
   bool handover_history_ = false;
-  LocalMotion local_;
-  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr local_status_;
   RearTracker d_;
   bool d_begin_ = true;
   int64_t d_input_ns_ = 0;
@@ -179,7 +176,7 @@ private:
   void reportD(int64_t stamp, RearTracker::Status status, double residual = -1., bool stale = false);
   void trackD(const ImuSample& imu, const Estimate& formal, const Estimate& aligned, bool switched);
   std::unique_ptr<OutputPredictor> c20_shadow_;
-  int64_t shadow_next_ns_ = 0, shadow_last_imu_ns_ = 0, shadow_pose_epoch_ns_ = 0;
+  int64_t shadow_last_imu_ns_ = 0, shadow_pose_epoch_ns_ = 0;
 
   // Callback synchronization and event identity.
   // Protects the estimator plus publication/epoch state. If both locks are needed,
@@ -261,15 +258,7 @@ private:
   VelocityAdapter velocity_adapter_;
   bool radar_enabled_ = false;
   double radar_lateral_stddev_ = .1;
-  std::deque<int64_t> radar_optical_;
-  RadarPolicy radar_policy_;
-  RadarGate radar_gate_;
-  RadarFitOptions radar_options_;
-  bool radar_corrected_ = false;
-  bool radar_fa24_r0_ = false;
-  bool radar_handoff_enabled_ = false;
   int64_t radar_sync_ns_ = RadarAdapter::kSyncNs;
-  std::string radar_research_role_ = "legacy";
   std::unique_ptr<RadarAdapter> radar_adapter_;
   std::array<rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr,4> radar_subs_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr radar_tf_sub_;
@@ -279,9 +268,6 @@ private:
   void drainRadar();
   void processRadarBundle(const RadarAdapter::Bundle& bundle);
   void rejectPendingRadar(PendingRadar::Decision decision, int64_t stamp_ns);
-  struct RadarWheelEvidence {int64_t stamp_ns;double median_mps;double max_mps;};
-  std::deque<RadarWheelEvidence> radar_wheel_history_;
-  void observeRadarWheel(int64_t t,std::array<double,4> rates);
   std::unique_ptr<OutputAdapter> output_;
 
   // Sensor subscriptions. Bosch retains depth 200; VectorNav retains its native-rate queue.

@@ -460,10 +460,7 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   velocity_adapter_ = {};
   if(radar_adapter_) radar_adapter_->resetFrames();
   pending_radar_.clear();
-  radar_wheel_history_.clear();
-  radar_optical_.clear();radar_gate_={};
   resetLidarGateState();
-  output_->resetSmoother();
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -634,9 +631,6 @@ void EskfNode::processQueuedInputs()
       velocity_adapter_ = {};
       if (radar_adapter_) radar_adapter_->resetFrames();
       pending_radar_.clear();
-      radar_wheel_history_.clear();
-      radar_optical_.clear();
-      radar_gate_ = {};
       resetLidarGateState();
       RCLCPP_ERROR(get_logger(), "CLOCK_REWIND: reinitialize cold node or restart running node");
       active_ = activation_requested_ = false;
@@ -1195,12 +1189,6 @@ void EskfNode::onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr m)
     estimator_->record("KISTLER", false, z.stamp_ns, checked.reason);
     return;
   }
-  if(radar_enabled_){
-    if (!radar_handoff_enabled_) radar_optical_.push_back(z.stamp_ns);
-    if (radar_optical_.size() > 256) {
-      radar_optical_.pop_front();
-    }
-  }
   const auto primary = estimator_->processOptical(z);
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);
@@ -1244,7 +1232,6 @@ void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
       z.raw_max_mps = kWheelRadiusM * std::max(std::abs(sorted.front()), std::abs(sorted.back()));
     }
   }
-  if(radar_enabled_ && !radar_handoff_enabled_) observeRadarWheel(z.stamp_ns,{m->fl_rad_s,m->fr_rad_s,m->rl_rad_s,m->rr_rad_s});
   if (!z.valid) {
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
@@ -1279,25 +1266,6 @@ void EskfNode::onLegacyWheelTwist(
   }
 }
 
-void EskfNode::observeRadarWheel(int64_t t, std::array<double, 4> rates)
-{
-  if (t <= 0 || (!radar_wheel_history_.empty() && t <= radar_wheel_history_.back().stamp_ns)) {
-    return;
-  }
-  bool valid = std::all_of(rates.begin(), rates.end(), [](double x) {
-    return std::isfinite(x) && std::abs(x) <= 409.5;
-  });
-  double median = std::numeric_limits<double>::quiet_NaN(), maximum = median;
-  if (valid) {
-    std::sort(rates.begin(), rates.end());
-    median = kWheelRadiusM * (rates[1] + rates[2]) * .5;
-    maximum = kWheelRadiusM * std::max(std::abs(rates.front()), std::abs(rates.back()));
-  }
-  radar_wheel_history_.push_back({t, median, maximum});
-  while (!radar_wheel_history_.empty() && radar_wheel_history_.front().stamp_ns < t - 500000000LL) {
-    radar_wheel_history_.pop_front();
-  }
-}
 
 /** Accept only a complete, unique, low-speed synchronized radar velocity observation.
  * Header is the latest of the four physical headers, never arrival time. */
@@ -1308,11 +1276,8 @@ void EskfNode::onRadar(size_t index, const sensor_msgs::msg::PointCloud2::ConstS
     return;
   }
   std::string reason;
-  auto b = radar_adapter_->ingest(index, cloud, reason, 15, radar_fa24_r0_, radar_sync_ns_);
+  auto b = radar_adapter_->ingest(index, cloud, reason, 15, true, radar_sync_ns_);
   if (!b) {
-    if (reason != "SYNC_WAIT" && reason != "DUPLICATE_OR_OLD") {
-      radar_gate_ = {};
-    }
     if (reason != "SYNC_WAIT") {
       estimator_->record("RADAR", false, stampNs(cloud->header.stamp), reason);
     }
@@ -1341,7 +1306,6 @@ void EskfNode::rejectPendingRadar(PendingRadar::Decision decision, int64_t stamp
     case D::Capacity: reason = "RADAR_PENDING_CAPACITY"; break;
     default: break;
   }
-  if (decision != D::Duplicate) radar_gate_ = {};
   estimator_->record("RADAR", false, stamp_ns, reason);
 }
 
@@ -1366,13 +1330,9 @@ void EskfNode::drainRadar()
 // Re-evaluate historical sensor eligibility only after a causal prior exists.
 void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
 {
-  std::string reason;
   const auto t = b.stamp_ns;
   const auto current = estimator_->current();
   const auto reject = [&](const char* why) {
-    if (reason != "RADAR_AXIS_OR_WARMUP") {
-      radar_gate_ = {};
-    }
     estimator_->record("RADAR", false, t, why);
   };
   const int64_t received_ros_ns = now().nanoseconds();
@@ -1382,162 +1342,26 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     reject("RADAR_HEADER_STALE_OR_FUTURE");
     return;
   }
-  if (radar_research_role_ == "evidence_only" ||
-      radar_research_role_ == "evidence_and_vy") {
+  {
     const auto fit = fitRadarFa24R0(b.points);
     if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
-      if (estimator_->directionalMapEnabled() && radar_handoff_enabled_) {
         // Explicit negative evidence must participate in physical-time replay.
         RadarLateralMeasurement invalid;
         invalid.stamp_ns = t;
         invalid.invalid_fit = true;
         addEvent({t, estimator_->nextEventId(), invalid}, "RADAR");
         return;
-      }
-      reject("RADAR_R0_INCOMPLETE");
-      return;
     }
     RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
     z.planar_evidence_valid = true;
     z.planar_evidence_mps = fit.motion.head<2>();
     z.evidence_available_ns = received_ros_ns;
-    z.evidence_only = true;
     z.suppress_vy_while_stopped = true;
     z.quality_points =
         std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
-    if (radar_research_role_ == "evidence_and_vy" &&
-        !estimator_->stationaryStatus().enabled &&
-        !(estimator_->directionalMapEnabled() && radar_handoff_enabled_)) {
-      reject("RADAR_STRICT_POLICY_MISSING");
-      return;
-    }
-    if (radar_handoff_enabled_) {
-      // Replay owns qualification, physical-time history and axis ownership.
-      z.evidence_only = false;
-      addEvent({t, estimator_->nextEventId(), z}, "RADAR");
-      return;
-    }
-    if (radar_research_role_ == "evidence_and_vy" &&
-        estimator_->stationaryState() != StationaryState::TRANSLATION_STOPPED &&
-        estimator_->stationaryState() != StationaryState::INERTIALLY_STATIC) {
-      Estimate prior, older;
-      ImuSample held;
-      constexpr int64_t dt_ns = 200000000LL;
-      auto w = std::find_if(radar_wheel_history_.rbegin(), radar_wheel_history_.rend(),
-                            [t](const auto& x) { return x.stamp_ns <= t; });
-      if (estimator_->outputAt(t, prior, &held) && estimator_->at(t - dt_ns, older) &&
-          held.stamp_ns <= t && t - held.stamp_ns <= 30000000LL &&
-          w != radar_wheel_history_.rend() && t - w->stamp_ns <= 80000000LL &&
-          std::isfinite(w->max_mps) && w->max_mps <= .8) {
-        const auto omega = (held.omega - prior.x.bg).eval();
-        const auto v = (prior.x.R.transpose() * prior.x.v - omega.cross(imu_in_base_)).eval();
-        const auto p = (prior.x.p - prior.x.R * imu_in_base_).eval();
-        const auto q = (older.x.p - older.x.R * imu_in_base_).eval();
-        const bool kistler = estimator_->modes().use_kistler &&
-            std::any_of(radar_optical_.begin(), radar_optical_.end(), [t](int64_t h) {
-              return h <= t && t - h <= 100000000LL;
-            });
-        z.evidence_only = !RadarAdapter::eligible(w->median_mps, v,
-            (p - q).head<2>().norm(), dt_ns * 1e-9, kistler);
-      }
-    }
     addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
-  Estimate prior, older;
-  ImuSample held;
-  constexpr int64_t dt_ns = 200000000LL;
-  if (!estimator_->outputAt(t, prior, &held) || !estimator_->at(t - dt_ns, older) ||
-      held.stamp_ns > t || t - held.stamp_ns > 30000000LL) {
-    reject("RADAR_NO_CAUSAL_PRIOR");
-    return;
-  }
-  auto w = std::find_if(radar_wheel_history_.rbegin(),
-                        radar_wheel_history_.rend(),
-                        [t](const auto& z) { return z.stamp_ns <= t; });
-  if (w == radar_wheel_history_.rend() || t - w->stamp_ns > 80000000LL ||
-      !std::isfinite(w->max_mps) || w->max_mps > .8) {
-    reject("RADAR_RAW_WHEEL_GUARD");
-    return;
-  }
-  const auto omega = (held.omega - prior.x.bg).eval();
-  const auto v = (prior.x.R.transpose() * prior.x.v - omega.cross(imu_in_base_)).eval();
-  const auto p = (prior.x.p - prior.x.R * imu_in_base_).eval();
-  const auto q = (older.x.p - older.x.R * imu_in_base_).eval();
-  const bool kistler = estimator_->modes().use_kistler &&
-                       std::any_of(radar_optical_.begin(), radar_optical_.end(), [t](int64_t h) {
-                         return h <= t && t - h <= 100000000LL;
-                       });
-  if (radar_policy_.mode != "B") {
-    RadarMotion motion;
-    std::optional<RadarAdapter::Fit> legacy;
-    if (radar_corrected_) {
-      legacy = RadarAdapter::estimate(b.points, omega, w->median_mps, reason);
-      if (!legacy) {
-        radar_gate_ = {};
-        reject(reason.c_str());
-        return;
-      }
-      motion.motion = legacy->velocity;
-      motion.axes = 3;
-    } else {
-      motion = fitRadarMotion(b.points, 15, radar_options_);
-    }
-    const double accel =
-        (prior.x.R * (held.force - prior.x.ba) + Eigen::Vector3d(0, 0, -9.80665)).norm();
-    auto z = radar_gate_.select(radar_policy_,
-                                motion,
-                                t,
-                                ros_age * 1e-9,
-                                w->max_mps,
-                                v,
-                                (p - q).head<2>().norm() / .2,
-                                omega,
-                                accel,
-                                kistler,
-                                reason);
-    if (!z.research) {
-      reject(reason.c_str());
-      return;
-    }
-    if (legacy) {
-      auto update = std::make_shared<RadarUpdate>(*z.research);
-      update->reference_rate = omega;
-      update->sensitivity = legacy->dz_dbg.topRows<2>();
-      for (int j = 0; j < 2; ++j) {
-        if (!(update->axes & (1 << j))) {
-          update->sensitivity.row(j).setZero();
-        }
-      }
-      z.research = update;
-    }
-    addEvent({t, estimator_->nextEventId(), z}, "RADAR");
-    return;
-  }
-  if (!RadarAdapter::eligible(w->median_mps, v, (p - q).head<2>().norm(), dt_ns * 1e-9, kistler)) {
-    reject(kistler ? "RADAR_KISTLER_PRIORITY" : "RADAR_LOW_SPEED_GUARD");
-    return;
-  }
-  if (radar_fa24_r0_) {
-    const auto fit = fitRadarFa24R0(b.points);
-    if (fit.axes != 3) {
-      estimator_->record("RADAR", false, t, fit.reason);
-      return;
-    }
-    RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
-    z.planar_evidence_valid = fit.motion.head<2>().allFinite();
-    z.planar_evidence_mps = fit.motion.head<2>();
-    z.evidence_available_ns = std::max(t, now().nanoseconds());
-    addEvent({t, estimator_->nextEventId(), z}, "RADAR");
-    return;
-  }
-  auto fit = RadarAdapter::estimate(b.points, omega, w->median_mps, reason);
-  if (!fit) {
-    estimator_->record("RADAR", false, t, reason);
-    return;
-  }
-  RadarLateralMeasurement z{fit->velocity.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
-  addEvent({t, estimator_->nextEventId(), z}, "RADAR");
 }
 
 /** Track EAV25 raw packet identity; conversion remains in the legacy node. */
@@ -1550,9 +1374,6 @@ void EskfNode::onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::S
   const auto callback_steady = event_received_;
   estimator_->observeLegacyWheelRaw(
       message->timestamp.nanoseconds, message->wss_speed_fl_rad_s, callback_steady);
-  if(radar_enabled_) observeRadarWheel(message->timestamp.nanoseconds,
-      {message->wss_speed_fl_rad_s,message->wss_speed_fr_rad_s,
-       message->wss_speed_rl_rad_s,message->wss_speed_rr_rad_s});
 }
 
 } // namespace eskf_localizer
