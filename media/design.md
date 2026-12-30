@@ -67,4 +67,4 @@
 - 低速按轴接入 Wheel/Kistler/Radar，Radar 缺失不得伪造零速；方向性 NDT 在有效运动证据下管理横纵信息，仍保留完整门控及渐进恢复。无 ZUPT、无静止过程模型。
 - D 由 ContinuousRearOutput 管理内部预测与 RearTracker，Raw 和 Seed 仍据真实后验；`output.continuous_enabled` 控制独立D位姿与D_health，不自动接管正式定位。研究配对门仅显式研究构建提供（默认不编译、能力标记OFF）。
 - 10 Hz 总体诊断、1 s 摘要以及必要的失效/初始化事件继续发布；不再发布逐扫描研究 trace，不拷贝或串行化大矩阵。离线算法研究使用保留历史提交或外置插桩。核心中的 P/H/K/R 是数学计算，不能删。
-- 短小适配器、无独立编译价值的观测和模式管理合入对应 .hpp；高频传播、协方差分解、重放、雷达及大型 ROS 编排仍保留独立 .cpp，避免头文件膨胀、重复 Eigen 模板编译和失去职责边界。
+- 短小外参、位置、速度适配器以及观测模型均用对应 .hpp；Radar Doppler 纯速度数学与观测同在 velocity.hpp，历史资格 prepareRadar 与 DelayedReplay 同在 delayed_replay.cpp。Radar 点云解析/同步和 OutputAdapter 发布实现规模较大，保留独立 .cpp。高频传播、协方差分解、重放及大型 ROS 编排仍单独编译。

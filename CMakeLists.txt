@@ -50,10 +50,7 @@ add_library(eskf_core STATIC
 target_include_directories(eskf_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(eskf_core Eigen3::Eigen)
 add_library(eskf_ros STATIC
-  src/adapters/position_adapters.cpp
-  src/adapters/velocity_adapter.cpp
   src/adapters/radar_adapter.cpp
-  src/adapters/extrinsics_manager.cpp
   src/adapters/output_adapter.cpp
   src/ros/diagnostics.cpp
   src/ros/eskf_node.cpp
