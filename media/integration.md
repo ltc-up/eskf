@@ -21,7 +21,7 @@
 | /localization/eskf/prediction | 预测可视化 |
 | /localization/pose_twist_fusion_filter/kinematic_state | Raw 后验及协方差，沿用生产接口名；**不表示已经控制验收** |
 | /pose、/localization/pose_with_covariance、/twist、/twist_with_covariance | Raw 的兼容发布 |
-| /localization/twist_estimator/twist_from_ins、/localization/acc_lowpass | 原始选中运动信息兼容接口；加速度是选中 IMU 比力，不是质心去重力加速度 |
+| /localization/twist_estimator/twist_from_ins、/localization/acc_lowpass | 原始选中运动信息兼容接口；加速度是选中 IMU 比力，不是质心去重力加速度；缺少任一速度轴时 Twist 可能停发，不伪造横速 |
 | shadow/D、shadow/D_health | 连续后轴估计与同 Header 健康；D 独立协方差未知（NaN） |
 | shadow/D_checked、shadow/D_checked_health | 可选隔离配对门，验证 Raw/D/health 一致且 50 ms 内；不接管原 Observer |
 | /eskf_state、/diagnostics | 周期状态、各源健康、拒绝原因、时效及队列；正常模式没有逐扫描矩阵 |
@@ -37,7 +37,7 @@ ros2 launch eskf_localizer eskf_localizer.launch.py start_ahrs:=false
 
 上层需已启动 AHRS。独立 NDT 前端将初值订阅 remap 到 /localization/eskf/seed_odom。Global Init 发布初值后再激活 trigger_node；检查状态及输入新鲜度。set_sensor_modes 支持 GNSS 与地图观测模式，get_historical_pose 提供保留历史查询，relocalize 需显式授权。检查点、复信锁止和 50 ms 配对保护不得为提高覆盖而放宽。
 
-可选 start_research_d_pair_gate:=true，research_raw_topic 与实际 Raw 名一致。此门仍为隔离验证；D covariance unknown，原 Observer 不能直接视 D 为合法定位。不要实际切换生产 Observer 的 use_ekf。启用不同命名空间的影子实例时需显式 remap 所有共享输出和服务，不要仅依赖 namespace。
+可选 start_research_d_pair_gate:=true，research_raw_topic 与实际 Raw 名一致。此门仍为隔离验证；D covariance unknown，原 Observer 不能直接视 D 为合法定位。旧 Observer 双话题消费路径可能依赖连续 Twist，低速缺横速时不等价于旧 Converter。隔离验证 Raw 可参考已存在的 single_odometry 路径；D 的正式消费/恢复契约尚须评审。不要实际切换生产 Observer 的 use_ekf。启用不同命名空间的影子实例时需显式 remap 所有共享输出和服务，不要仅依赖 namespace。
 
 ## 参数原则
 
