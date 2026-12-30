@@ -715,7 +715,7 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   wheel.speed_m_s = 2.1;
-  selected = manager.ingestWheel(wheel, true);
+  selected = manager.ingestWheel(wheel, optical.xy.x());
   EXPECT_TRUE(selected.wheel_suppressed_by_kistler);
   EXPECT_TRUE(selected.events.empty());
 
@@ -728,7 +728,7 @@ TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
   EXPECT_TRUE(lateral.use_y);
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   // The low-speed Kistler sample yields vx to the wheel, so no vx was fused.
-  selected = manager.ingestWheel(wheel, false);
+  selected = manager.ingestWheel(wheel, std::nullopt);
   ASSERT_EQ(selected.events.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(selected.events.front()));
   manager.confirmWheelX(wheel.stamp_ns);
@@ -748,7 +748,7 @@ TEST(VelocityInputManager, SelectedWheelPreventsDelayedDuplicateOpticalVx)
     EXPECT_FALSE(std::get<OpticalVelocityMeasurement>(selection.events.front()).use_x);
     if (i % 5 == 1) {
       wheel.stamp_ns = optical.stamp_ns;
-      ASSERT_EQ(manager.ingestWheel(wheel, false).events.size(), 1u);
+      ASSERT_EQ(manager.ingestWheel(wheel, std::nullopt).events.size(), 1u);
       manager.confirmWheelX(wheel.stamp_ns);
     }
     EXPECT_TRUE(manager.drain(optical.stamp_ns, true, true).events.empty());
@@ -771,7 +771,9 @@ TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns - 150000000LL;
   wheel.speed_m_s = 0.5;
-  auto selected = manager.ingestWheel(wheel, true);
+  // A previous low-speed fix owns X. The later queued optical sample must
+  // not affect this earlier wheel deadline.
+  auto selected = manager.ingestWheel(wheel, .4);
   EXPECT_TRUE(selected.events.empty());
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 99000000LL, true, true).events.empty());
   selected = manager.drain(wheel.stamp_ns + 100000000LL, true, true);
@@ -797,7 +799,7 @@ TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   wheel.speed_m_s = 0.5;
-  const auto fallback = manager.ingestWheel(wheel, true);
+  const auto fallback = manager.ingestWheel(wheel, optical.xy.x());
   EXPECT_TRUE(fallback.wheel_suppressed_by_kistler);
   EXPECT_TRUE(fallback.events.empty());
 }
@@ -1701,7 +1703,7 @@ TEST(VelocityInputManager, OpticalSelectionAloneCannotRetirePendingWheel)
     manager.ingestOptical(z);
     WheelVelocityMeasurement w;
     w.stamp_ns = z.stamp_ns + 1000000;
-    EXPECT_TRUE(manager.ingestWheel(w, true).events.empty());
+    EXPECT_TRUE(manager.ingestWheel(w, z.xy.x()).events.empty());
     z.stamp_ns += 2000000;
     z.xy.x() = 1.01;
     z.use_y = false;
@@ -1833,7 +1835,7 @@ TEST(VelocityInputManager, RejectedOrDeferredWheelDoesNotEraseOpticalFallback)
     OpticalVelocityMeasurement k; k.stamp_ns=1000000000; k.xy.x()=.5; k.status_good=true;
     WheelVelocityMeasurement w; w.stamp_ns=k.stamp_ns+10000000; w.valid=true;
     ASSERT_EQ(manager.ingestOptical(k).events.size(),1u);
-    ASSERT_EQ(manager.ingestWheel(w,false).events.size(),1u);
+    ASSERT_EQ(manager.ingestWheel(w, std::nullopt).events.size(),1u);
     if (committed) manager.confirmWheelX(w.stamp_ns);
     auto d=manager.drain(k.stamp_ns+manager.kWindowNs,true,true);
     ASSERT_EQ(d.events.size(),committed?0u:1u);
@@ -1846,7 +1848,7 @@ TEST(VelocityInputManager, RevokedWheelReleasesStillPendingOpticalFallback)
   VelocityInputManager manager;
   OpticalVelocityMeasurement k; k.stamp_ns=1000000000; k.xy.x()=.5;
   WheelVelocityMeasurement w; w.stamp_ns=k.stamp_ns+10000000;
-  manager.ingestOptical(k);manager.ingestWheel(w,false);
+  manager.ingestOptical(k);manager.ingestWheel(w, std::nullopt);
   manager.confirmWheelX(w.stamp_ns);
   manager.reviseWheelX(w.stamp_ns,false);
   const auto d=manager.drain(k.stamp_ns+manager.kWindowNs,true,true);
@@ -2018,5 +2020,23 @@ TEST(StateEstimator, EqualHeaderIsIndependentOfArrival)
       EXPECT_EQ(e.current().x.p, first.x.p);
       EXPECT_EQ(e.current().P, first.P);
     }
+  }
+}
+
+TEST(StateEstimator, DelayedWheelUsesOnlyPrecedingOpticalEvidence)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  for (bool previous : {false, true}) {
+    StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    initStationaryEstimator(e);
+    OpticalVelocityMeasurement k;
+    k.status_good = true;
+    k.xy << 1.1, .1;
+    k.stamp_ns = 2001000000;
+    if (previous) e.processOptical(k);
+    k.stamp_ns = 2011000000;
+    e.processOptical(k);
+    WheelVelocityMeasurement w{.8, .01, 2005000000, true};
+    EXPECT_EQ(e.processWheel(w, true).wheel_suppressed_by_kistler, previous);
   }
 }

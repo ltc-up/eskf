@@ -10,7 +10,6 @@ void VelocityInputManager::reset()
   last_kistler_ns_ = 0;
   last_wheel_ns_ = 0;
   fused_wheel_stamps_.clear();
-  last_kistler_vx_ = 0.0;
   last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
   pending_optical_x_.clear();
   pending_wheel_.reset();
@@ -31,7 +30,6 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
     if (z.use_y) selected.events.emplace_back(z);
     return selected;
   }
-  last_kistler_vx_ = z.xy.x();
   if (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) {
     // A pending wheel is retired only after replay confirms optical vx.
     selected.events.emplace_back(z);
@@ -53,22 +51,17 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 }
 
 VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasurement& z,
-                                                    bool kistler_x_fused)
+                                                    std::optional<double> prior_optical_vx)
 {
   VelocitySelection selected;
   last_wheel_ns_ = z.stamp_ns;
   last_wheel_speed_m_s_ = z.speed_m_s;
-  // Wheel yields only while a Kistler vx observation is actually reaching the
-  // filter; adapter status alone must never blank the wheel fallback.
-  const bool comparable =
-      kistler_x_fused &&
-      (reliability_first_low_speed_ || last_kistler_vx_ >= kKistlerLowSpeedMps) &&
-      last_kistler_ns_ > 0 && std::abs(z.stamp_ns - last_kistler_ns_) <= kWindowNs;
-  if (comparable) {
+  if (prior_optical_vx &&
+      (reliability_first_low_speed_ || *prior_optical_vx >= kKistlerLowSpeedMps)) {
     selected.wheel_suppressed_by_kistler = true;
     return selected;
   }
-  if (!kistler_x_fused || last_kistler_ns_ <= 0 || z.stamp_ns - last_kistler_ns_ > kWindowNs) {
+  if (!prior_optical_vx) {
     selected.events.emplace_back(z);
     // Retain optical fallback candidates until the wheel actually fuses.
   } else {

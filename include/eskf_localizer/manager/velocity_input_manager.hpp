@@ -37,10 +37,9 @@ public:
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
   VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
-  /** @param kistler_x_fused A Kistler vx was actually fused within the window,
-   *         not merely that the adapter marked its status healthy. */
-  VelocitySelection
-  ingestWheel(const WheelVelocityMeasurement& sample, bool kistler_x_fused);
+  /// Only a preceding, still fresh optical X update can suppress a wheel event.
+  VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
+                                std::optional<double> prior_optical_vx);
   void confirmOpticalX(const OpticalVelocityMeasurement& z)
   {
     if (z.use_x && (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) &&
@@ -79,7 +78,6 @@ private:
   int64_t last_kistler_ns_ = 0;
   int64_t last_wheel_ns_ = 0;
   std::set<int64_t> fused_wheel_stamps_;
-  double last_kistler_vx_ = 0.0;
   double last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
   std::deque<OpticalVelocityMeasurement> pending_optical_x_;
   std::optional<WheelVelocityMeasurement> pending_wheel_;

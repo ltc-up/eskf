@@ -415,14 +415,24 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
   if (replay_.current().x.stamp_ns == 0) {
     recordSeedCandidate(sample);
   }
-  // Suppression follows the velocity observation that the filter actually
-  // fused, so a gated/deferred Kistler sample cannot blank the wheel fallback.
-  const bool kistler_x_fused =
-      fusion_.have_velocity && !fusion_.velocity_from_wheel && fusion_.velocity_stamp_ns > 0 &&
-      sample.stamp_ns > fusion_.velocity_stamp_ns &&
-      sample.stamp_ns - fusion_.velocity_stamp_ns <= VelocityInputManager::kWindowNs;
+  // Query the accepted prefix even if a newer optical sample has arrived.
+  // Equal headers must enter replay together so a revised gate can release X.
+  const auto t = sample.stamp_ns;
+  const auto optical = health_.recentAxisStamp("KISTLER_VX", t);
+  std::optional<double> prior_vx;
+  if (optical > 0 && optical < t && optical > health_.recentAxisStamp("WHEEL_VX", t)) {
+    if (fusion_.have_velocity && !fusion_.velocity_from_wheel &&
+        fusion_.velocity_stamp_ns == optical) {
+      prior_vx = fusion_.velocity.x();
+    } else {
+      const auto match = std::find_if(decisions_.rbegin(), decisions_.rend(), [&](const auto& d) {
+        return d.stamp_ns == optical && d.source == "KISTLER" && (d.fused_velocity_axes & 1);
+      });
+      if (match != decisions_.rend()) prior_vx = match->xy.x();
+    }
+  }
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestWheel(sample, kistler_x_fused);
+  const auto selected = velocity_input_.ingestWheel(sample, prior_vx);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
   if (reports.wheel_suppressed_by_kistler) {
     if (native_wheel) {
