@@ -36,13 +36,11 @@ rosidl_generate_interfaces(${PROJECT_NAME} "srv/SetSensorModes.srv" "srv/GetHist
   "srv/Relocalize.srv"
   DEPENDENCIES builtin_interfaces geometry_msgs)
 add_library(eskf_core STATIC
-  src/estimation/radar_motion.cpp
   src/estimation/output_predictor.cpp
   src/kalman_filter/eskf_state.cpp
   src/kalman_filter/imu_propagation.cpp
   src/kalman_filter/eskf_filter.cpp
   src/estimation/delayed_replay.cpp
-  src/estimation/radar_handoff.cpp
   src/manager/imu_input_manager.cpp
   src/manager/velocity_input_manager.cpp
   src/manager/initialization_manager.cpp
