@@ -1,3 +1,4 @@
+#include "eskf_localizer/estimation/rear_tracker.hpp"
 #include <gtest/gtest.h>
 #include <Eigen/Eigenvalues>
 #include "historical_directional.hpp"
@@ -348,4 +349,32 @@ TEST(StateMachine, VelocityDiagnosticsUseLatestAcceptedPrefixAcrossAxes)
   in.tracking.now_ns += 100000002;
   EXPECT_EQ(health.status(in).vx_source, "none");
   EXPECT_EQ(health.status(in).vy_source, "none");
+}
+
+TEST(RearTracker, RejectsUnexplainedStepsBeforeCommit)
+{
+  using T = eskf_localizer::RearTracker;
+  for (int ms : {10, 20, 25, 30, 50}) {
+    for (double speed : {0., .1, 55.}) {
+      const double dt = ms * .001;
+      for (double yaw : {0., .04}) {
+        T d;
+        const T::V start(speed, 0.);
+        const T::V end = std::max(0., speed - 12. * dt) * T::V(std::cos(yaw), std::sin(yaw));
+        const T::V displacement = .5 * dt * (start + end);
+        const int64_t step = ms * 1000000;
+        ASSERT_EQ(d.update(1, true, true, T::V::Zero(), start, 0.), T::Valid);
+        ASSERT_EQ(d.update(1 + step, false, true, displacement, end, yaw), T::Valid);
+        const auto before = d;
+        const T::V jump = displacement + dt * end + T::V(0., 1.);
+        EXPECT_EQ(d.update(1 + 2 * step, false, true, jump, end, yaw), T::Excess);
+        EXPECT_EQ(d.p, before.p);
+        EXPECT_EQ(d.velocity, before.velocity);
+        EXPECT_EQ(d.last, before.last);
+        EXPECT_EQ(d.integral, before.integral);
+        EXPECT_EQ(d.correction, before.correction);
+        EXPECT_EQ(d.update(1 + 3 * step, true, true, jump, end, yaw), T::Valid);
+      }
+    }
+  }
 }

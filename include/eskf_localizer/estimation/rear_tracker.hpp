@@ -37,9 +37,17 @@ struct RearTracker {
       double g=std::min(1.0,dt*bandwidth);
       return g*axis.dot(error)+0.1*g*g/dt*axis.dot(next);
     };
-    correction=forward*channel(forward,1/longitudinal)+lateral*channel(lateral,transverse);
-    if (!correction.allFinite() || !(predicted+correction).allFinite()) return status=BadInput;
-    if ((error-correction).norm()>0.30) return status=Excess;
+    const V candidate = forward * channel(forward, 1 / longitudinal) +
+                        lateral * channel(lateral, transverse);
+    if (!candidate.allFinite() || !next.allFinite() || !(predicted + candidate).allFinite())
+      return status = BadInput;
+    // Apply the residual budget before feedback as well. At long intervals
+    // unity gain can hide a discontinuity in the post-update residual.
+    constexpr double budget_m = .30;
+    if (error.norm() > budget_m || candidate.norm() > budget_m ||
+        (error - candidate).norm() > budget_m)
+      return status = Excess;
+    correction = candidate;
     p=predicted+correction; velocity=v; integral=next; last=ns;
     return status;
   }
