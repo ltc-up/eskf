@@ -629,7 +629,8 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
       const auto state = trackingState(t);
       if (active_) {
         const auto evidence = state == TrackingState::TRACKING && trust_.recoveryAfter() > 0
-                                  ? estimator_->recoveryPositionStamp(t, trust_.recoveryAfter())
+                                  ? estimator_->recoveryPositionStamp(
+                                        t, trust_.recoveryAfter(), plannerTrajectory(t), planner_s_)
                                   : 0;
         trust_.observe(slot.x.v.head<2>().norm(),
                        estimator_->opticalFresh(false, t),

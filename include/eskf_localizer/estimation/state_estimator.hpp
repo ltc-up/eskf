@@ -171,7 +171,8 @@ public:
     return replay_.mapHealth();
   }
 
-  int64_t recoveryPositionStamp(int64_t stamp, int64_t after) const;
+  int64_t
+  recoveryPositionStamp(int64_t stamp, int64_t after, double planner_traj, double planner_s) const;
 
   bool bridgeLost() const
   {

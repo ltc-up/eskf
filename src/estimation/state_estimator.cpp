@@ -490,9 +490,7 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
 
 bool StateEstimator::gnssEnabled(double planner_traj, double planner_s) const
 {
-  const auto sensor_modes = modes_.get();
-  return sensor_modes.use_gnss == 1 ||
-         (sensor_modes.use_gnss == 2 && modes_.gnssEnabled(planner_traj, planner_s, true));
+  return modes_.gnssEnabled(planner_traj, planner_s, true);
 }
 
 StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
@@ -514,7 +512,10 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
           replay_.horizontalLimited()};
 }
 
-int64_t StateEstimator::recoveryPositionStamp(int64_t t, int64_t after) const
+int64_t StateEstimator::recoveryPositionStamp(int64_t t,
+                                              int64_t after,
+                                              double planner_traj,
+                                              double planner_s) const
 {
   if (after <= 0 || !initialized() || bridgeLost() || imuDisagreement()) {
     return 0;
@@ -527,7 +528,7 @@ int64_t StateEstimator::recoveryPositionStamp(int64_t t, int64_t after) const
   const auto lidar = sensor_modes.use_lidar_pose && replay_.mapHealth().horizontalObserved()
                          ? accepted("LIDAR")
                          : int64_t{0};
-  const auto gnss = sensor_modes.use_gnss ? accepted("GNSS") : int64_t{0};
+  const auto gnss = gnssEnabled(planner_traj, planner_s) ? accepted("GNSS") : int64_t{0};
   const auto stamp = std::max(lidar, gnss);
   if (!stamp) {
     return 0;

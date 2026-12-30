@@ -486,6 +486,8 @@ protected:
     node.planner_s_ = 2640.;
     node.onGnss(fix);
     EXPECT_EQ(status().sources["GNSS"].events.last_good_ns, 1108000000LL);
+    EXPECT_EQ(filter.recoveryPositionStamp(1110000000, 1100000000, 4., 2640.), 1108000000);
+    EXPECT_EQ(filter.recoveryPositionStamp(1110000000, 1100000000, 4., 2641.), 0);
     const auto before = filter.current();
     ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 0)).successful);
     ASSERT_TRUE(node.set_parameter(rclcpp::Parameter("use_gnss", 2)).successful);
