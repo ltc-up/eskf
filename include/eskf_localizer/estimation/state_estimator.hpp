@@ -193,7 +193,8 @@ public:
 
   void updateStationaryEvidence();
   void clearStationaryEvidence();
-  void observeGlobalInitScan(int64_t stamp_ns);
+  void observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
+                             const Eigen::Matrix3d& rotation);
 
   auto mapHealth() const { return replay_.mapHealth(); }
   bool bridgeLost() const { return imu_input_.bridgeLost(); }
@@ -355,6 +356,8 @@ private:
   int64_t stationary_since_ns_ = 0;
   int64_t stationary_evidence_ns_ = 0;
   int64_t last_relocalized_pose_ns_ = 0;
+  Eigen::Vector3d scan_position_ = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d scan_rotation_ = Eigen::Matrix3d::Identity();
   int64_t last_global_init_scan_ns_ = 0;
   int64_t last_used_global_init_scan_ns_ = 0;
   uint64_t latest_legacy_raw_wheel_ns_ = 0;

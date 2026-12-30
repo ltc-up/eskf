@@ -979,9 +979,12 @@ void StateEstimator::updateStationaryEvidence()
   stationary_evidence_ns_ = evidence_ns;
 }
 
-void StateEstimator::observeGlobalInitScan(int64_t stamp_ns)
+void StateEstimator::observeGlobalInitScan(int64_t stamp_ns, const Eigen::Vector3d& position,
+                                           const Eigen::Matrix3d& rotation)
 {
-  if (stamp_ns > last_global_init_scan_ns_) {
+  if (stamp_ns > last_global_init_scan_ns_ && position.allFinite() && rotation.allFinite()) {
+    scan_position_ = position;
+    scan_rotation_ = rotation;
     last_global_init_scan_ns_ = stamp_ns;
   }
 }
@@ -1081,9 +1084,18 @@ bool StateEstimator::relocalize(const RelocalizationRequest& request, std::strin
     return false;
   }
   if (last_global_init_scan_ns_ <= last_used_global_init_scan_ns_ ||
+      last_global_init_scan_ns_ <= last_relocalized_pose_ns_ ||
+      request.now_ns - last_global_init_scan_ns_ > pose_fresh_ns ||
       last_global_init_scan_ns_ <= 0 || last_global_init_scan_ns_ > request.pose_stamp_ns ||
       request.pose_stamp_ns - last_global_init_scan_ns_ > pose_fresh_ns) {
     reason = "NO_NEW_GLOBAL_INIT_SCAN_RESULT";
+    return false;
+  }
+  // Both messages encode the same ENU transform. This tolerance is for
+  // serialization only, not a spatial search radius.
+  if (!((request.p_base - scan_position_).norm() <= 1e-6 &&
+        (request.R - scan_rotation_).norm() <= 1e-6)) {
+    reason = "GLOBAL_INIT_POSE_MISMATCH";
     return false;
   }
   if (stationary_since_ns_ <= 0 ||

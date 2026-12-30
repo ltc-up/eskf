@@ -812,35 +812,12 @@ void EskfNode::onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped
       return;
     }
     std::lock_guard<std::mutex> l(mutex_);
-    // global_init publishes only a successful result, with Header=publication
-    // time. Its transient-local sample initializes startup; a later, newer
-    // success is the existing operator retry path while stationary.
-    if (manual_current && estimator_->initialized()) {
+    // Transient-local startup data is never an operator authorization.
+    if (estimator_->initialized()) {
       RCLCPP_WARN(get_logger(), "INITIAL_POSE_IGNORED reason=ALREADY_INITIALIZED_USE_RELOCALIZE");
       return;
     }
-    if (!manual_current && pose_stamp_ns <= estimator_->lastRelocalizedPose()) {
-      RCLCPP_WARN(
-          get_logger(),
-          "INITIAL_POSE_IGNORED reason=RESULT_NOT_NEW pose_header_ns=%ld last_header_ns=%ld",
-          static_cast<long>(pose_stamp_ns),
-          static_cast<long>(estimator_->lastRelocalizedPose()));
-      return;
-    }
-    if (estimator_->initialized()) {
-      std::string reason;
-      if (!resetToPose(*m, true, reason)) {
-        RCLCPP_WARN(get_logger(),
-                    "GLOBAL_INIT_RETRY_REJECTED reason=%s pose_header_ns=%ld",
-                    reason.c_str(),
-                    static_cast<long>(pose_stamp_ns));
-        return;
-      }
-      RCLCPP_WARN(get_logger(),
-                  "GLOBAL_INIT_RETRY_ACCEPTED pose_header_ns=%ld",
-                  static_cast<long>(pose_stamp_ns));
-      return;
-    }
+    if (!manual_current && pose_stamp_ns <= estimator_->lastRelocalizedPose()) return;
     const auto serial = estimator_->initializationReport().serial;
     estimator_->acceptInitialPose(
         Eigen::Vector3d(m->pose.pose.position.x, m->pose.pose.position.y, m->pose.pose.position.z),
@@ -987,7 +964,15 @@ void EskfNode::onGlobalInitFinalPose(const geometry_msgs::msg::PoseStamped::Shar
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  estimator_->observeGlobalInitScan(scan_stamp_ns);
+  if (scan_stamp_ns > now().nanoseconds()) return;
+  const auto& p = message->pose.position;
+  const auto& q = message->pose.orientation;
+  try {
+    estimator_->observeGlobalInitScan(scan_stamp_ns, {p.x, p.y, p.z},
+                                      checkedQuaternion(q.x, q.y, q.z, q.w).toRotationMatrix());
+  } catch (const std::invalid_argument&) {
+    RCLCPP_WARN(get_logger(), "Invalid global initialization orientation");
+  }
 }
 
 /** @brief Convert EAV26 raw wheel rates and use them only as longitudinal fallback. */

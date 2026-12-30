@@ -1146,14 +1146,22 @@ TEST(OutputSnapshot, ActivationAndRelocalizationUseTheirOwnCommittedEpoch)
   EXPECT_EQ(activation.estimate.x.stamp_ns, wheel.stamp_ns);
   EXPECT_EQ(activation.held.stamp_ns, imu.stamp_ns);
 
-  estimator.observeGlobalInitScan(imu.stamp_ns);
+  estimator.observeGlobalInitScan(imu.stamp_ns, {2., 0., 0.}, identity);
   StateEstimator::RelocalizationRequest request;
   request.p_base.x() = 2.0;
   request.pose_stamp_ns = request.now_ns = wheel.stamp_ns;
   request.steady_now = now;
   request.stationary_confirmed = true;
   std::string reason;
+  request.stationary_confirmed = false;
+  EXPECT_FALSE(estimator.relocalize(request, reason));
+  request.stationary_confirmed = true;
+  request.p_base.x() = 3.;
+  EXPECT_FALSE(estimator.relocalize(request, reason));
+  EXPECT_EQ(reason, "GLOBAL_INIT_POSE_MISMATCH");
+  request.p_base.x() = 2.;
   ASSERT_TRUE(estimator.relocalize(request, reason)) << reason;
+  EXPECT_FALSE(estimator.relocalize(request, reason));
   const auto reset = estimator.outputSnapshot();
   EXPECT_TRUE(reset.matchesImuHeader(imu.stamp_ns));
   EXPECT_EQ(reset.held.omega, imu.omega);
