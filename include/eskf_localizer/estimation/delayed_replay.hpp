@@ -194,7 +194,7 @@ public:
     if (!events_.empty()) {
       throw std::logic_error("lidar policy requires empty replay epoch");
     }
-    if (config.mode != LidarObservationManager::Mode::LegacyFixed) {
+    if (config.mode != LidarObservationManager::Mode::LegacyFixed || config.reduced()) {
       throw std::invalid_argument("retired lidar replay policy");
     }
     lidar_manager_ = LidarObservationManager(config);

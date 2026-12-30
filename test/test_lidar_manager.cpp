@@ -423,7 +423,7 @@ TEST(LidarManager, NativeReplayDeterminismAndDuplicate)
   EXPECT_THROW(a.configureLidar(c), std::logic_error);
 }
 
-TEST(LidarManager, ReducedHeaderMismatchAndResetClearReplayDecision)
+TEST(LidarManager, RetiredReducedConfigurationAndNativeResetClearReplayDecision)
 {
   auto initial = estimate();
   ImuSample held;
@@ -435,9 +435,8 @@ TEST(LidarManager, ReducedHeaderMismatchAndResetClearReplayDecision)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  replay.configureLidar(legacyXyzYawConfig());
+  EXPECT_THROW(replay.configureLidar(legacyXyzYawConfig()), std::invalid_argument);
   auto z = good(initial.x.stamp_ns + 10000000);
-  EXPECT_EQ(replay.ingest({z.stamp_ns + 1, 1, z}).reason, "LIDAR_HEADER_MISMATCH");
   EXPECT_TRUE(replay.ingest({z.stamp_ns, 2, z}).accepted);
   ASSERT_TRUE(replay.finalDecision(2));
   replay.reset(initial, held);
@@ -1048,7 +1047,7 @@ TEST(LidarManager, XyzYawRejectsUnadaptedPolicyCombinations)
   EXPECT_THROW(Manager{c}, std::invalid_argument);
 }
 
-TEST(LidarManager, XyzYawLegacyReplayDeterministicOutOfOrderAndDefaultUnchanged)
+TEST(LidarManager, NativeSixAxisReplayDeterministicOutOfOrderAndNis)
 {
   auto initial = estimate();
   initial.x.R = so3Exp(Eigen::Vector3d(.13, -.21, .42));
@@ -1060,18 +1059,15 @@ TEST(LidarManager, XyzYawLegacyReplayDeterministicOutOfOrderAndDefaultUnchanged)
     return DelayedReplay(initial, held, ImuNoise{}, zero, zero, zero,
                          Eigen::Matrix3d::Identity());
   };
-  const auto config_yaw = legacyXyzYawConfig();
   auto a = make(), b = make();
-  a.configureLidar(config_yaw);
-  b.configureLidar(config_yaw);
   const int64_t t1 = initial.x.stamp_ns + 10000000LL;
   const int64_t t2 = initial.x.stamp_ns + 20000000LL;
   auto z1 = good(t1);
   z1.p_base = Eigen::Vector3d(.05, .02, 0.);
-  z1.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.2, 0., .02));
+  z1.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.02, 0., .02));
   auto z2 = good(t2);
   z2.p_base = Eigen::Vector3d(.12, -.01, 0.);
-  z2.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.15, 0., .04));
+  z2.R_base = initial.x.R * so3Exp(Eigen::Vector3d(.015, 0., .04));
 
   const auto later_first = a.ingest({t2, 2, z2});
   ASSERT_TRUE(later_first.accepted) << later_first.reason;
@@ -1092,42 +1088,29 @@ TEST(LidarManager, XyzYawLegacyReplayDeterministicOutOfOrderAndDefaultUnchanged)
   EXPECT_TRUE(a.finalDecision(2)->measurement_accepted);
 
   const auto& u = earlier_late.update;
-  EXPECT_EQ(u.observation_dimension, 4);
-  ASSERT_EQ(u.measurement_covariance.rows(), 4);
-  ASSERT_EQ(u.measurement_covariance.cols(), 4);
+  EXPECT_EQ(u.observation_dimension, 6);
+  ASSERT_EQ(u.measurement_covariance.rows(), 6);
   EXPECT_DOUBLE_EQ(u.measurement_covariance(0, 0), .25);
-  EXPECT_DOUBLE_EQ(u.measurement_covariance(3, 3), std::pow(M_PI / 180., 2));
-  ASSERT_EQ(u.reliable_projection.rows(), 4);
-  ASSERT_EQ(u.reliable_projection.cols(), 6);
-  EXPECT_TRUE(u.reliable_projection.isApprox(LidarPoseObservation::xyzYawProjection(), 0.));
-  ASSERT_EQ(u.base_measurement_covariance.rows(), 6);
-  EXPECT_NEAR(u.nis_limit, 18.466827, 1e-12);
+  EXPECT_DOUBLE_EQ(u.measurement_covariance(5, 5), std::pow(M_PI / 180., 2));
+  EXPECT_TRUE(u.reliable_projection.isApprox(
+      Eigen::Matrix<double, 6, 6>::Identity(), 0.));
+  EXPECT_NEAR(u.nis_limit, 22.457744, 1e-12);
   EXPECT_EQ(u.quality, "UNASSESSED_LEGACY");
   EXPECT_EQ(u.quality_reason, "LEGACY_FIXED");
   EXPECT_EQ(u.fusion_state, "LEGACY");
-  ASSERT_EQ(u.raw_innovation.size(), 4);
-  EXPECT_TRUE(std::isfinite(u.full_reference_nis));
-  EXPECT_EQ(u.gate_measurement_covariance.rows(), 4);
-
-  auto mismatch = make();
-  mismatch.configureLidar(config_yaw);
-  auto z_mismatch = good(t1);
-  EXPECT_EQ(mismatch.ingest({t1 + 1, 3, z_mismatch}).reason, "LIDAR_HEADER_MISMATCH");
+  EXPECT_EQ(u.raw_innovation.size(), 6);
 
   auto nis_replay = make();
-  nis_replay.configureLidar(config_yaw);
   auto z_nis = good(t1);
-  z_nis.p_base.x() = 2.4;
+  z_nis.p_base.x() = 2.5;
   z_nis.R_base = initial.x.R;
   const auto nis_result = nis_replay.ingest({t1, 5, z_nis});
   ASSERT_TRUE(nis_result.accepted);
   EXPECT_FALSE(nis_result.update.accepted);
   EXPECT_EQ(nis_result.reason, "LIDAR:NIS_GATE");
-  EXPECT_GT(nis_result.update.nis, 18.466827);
-  EXPECT_LT(nis_result.update.nis, 22.457744);
-  EXPECT_NEAR(nis_result.update.nis_limit, 18.466827, 1e-12);
-  EXPECT_EQ(nis_result.update.observation_dimension, 4);
-  EXPECT_NEAR(nis_result.update.raw_model_nis, nis_result.update.nis, 1e-12);
+  EXPECT_GT(nis_result.update.nis, 22.457744);
+  EXPECT_NEAR(nis_result.update.nis_limit, 22.457744, 1e-12);
+  EXPECT_EQ(nis_result.update.observation_dimension, 6);
 
   // Default xyz_rpy remains the exact historical 6D behavior.
   auto legacy = make();
@@ -1149,46 +1132,25 @@ TEST(LidarManager, XyzYawLegacyReplayDeterministicOutOfOrderAndDefaultUnchanged)
               LidarObservationManager::PoseObservation::XyzRpy);
 }
 
-TEST(LidarManager, XyzYawRejectsLegacyResearchControlsAndStationaryPolicies)
+TEST(LidarManager, ReplayRejectsEveryRetiredReducedConfiguration)
 {
   auto initial = estimate();
   ImuSample held;
   held.stamp_ns = initial.x.stamp_ns;
   held.force.z() = 9.81;
   const auto zero = Eigen::Vector3d::Zero();
-  auto make = [&] {
-    return DelayedReplay(initial, held, ImuNoise{}, zero, zero, zero,
-                         Eigen::Matrix3d::Identity());
-  };
-  const auto config_yaw = legacyXyzYawConfig();
-  {
-    auto replay = make();
-    replay.configureLidar(config_yaw);
-    auto z = good(initial.x.stamp_ns + 10000000LL);
-    SensorEvent robust{initial.x.stamp_ns + 10000000LL, 1, z};
-    robust.robust_mode = SensorEvent::RobustMode::FarReference;
-    robust.robust_bound_diagonal = {1., 1., 1., .01, .01, .01};
-    const auto result = replay.ingest(robust);
-    EXPECT_TRUE(result.accepted);
-    EXPECT_FALSE(result.update.accepted);
-    EXPECT_EQ(result.reason, "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED");
-    EXPECT_EQ(result.update.observation_dimension, 0);
+  DelayedReplay replay(initial, held, ImuNoise{}, zero, zero, zero,
+                       Eigen::Matrix3d::Identity());
+  using P = Manager::PoseObservation;
+  for (auto mode : {P::XyzYaw, P::XyzPitchYaw, P::XyzRollYaw}) {
+    Manager::Config cfg;
+    cfg.pose_observation = mode;
+    EXPECT_THROW(replay.configureLidar(cfg), std::invalid_argument);
   }
-  {
-    auto replay = make();
-    replay.configureLidar(config_yaw);
-    auto z = good(initial.x.stamp_ns + 10000000LL);
-    SensorEvent virtual_r{initial.x.stamp_ns + 10000000LL, 2, z};
-    virtual_r.covariance_scale = 2.;
-    const auto result = replay.ingest(virtual_r);
-    EXPECT_TRUE(result.accepted);
-    EXPECT_FALSE(result.update.accepted);
-    EXPECT_EQ(result.reason, "LIDAR_XYZ_YAW_RESEARCH_CONTROLS_UNSUPPORTED");
-  }
-
+  EXPECT_NO_THROW(replay.configureLidar(Manager::Config{}));
 }
 
-TEST(LidarManager, FiveAxisLeverJacobianWrapGatesAndReplay)
+TEST(LidarManager, FiveAxisLeverJacobianWrapGates)
 {
   using P = Manager::PoseObservation;
   using A = Eigen::AngleAxisd;
@@ -1228,44 +1190,6 @@ TEST(LidarManager, FiveAxisLeverJacobianWrapGatesAndReplay)
     auto bad = effective;
     bad.R_base = rotation(2.9, .4, M_PI);
     EXPECT_FALSE(model.physicalGate(x, bad, L));
-    ImuSample held;
-    held.stamp_ns = x.stamp_ns;
-    held.force.z() = 9.81;
-    auto make = [&] {
-      return DelayedReplay(initial, held, ImuNoise{}, lever, V::Zero(), V::Zero(),
-                           Eigen::Matrix3d::Identity());
-    };
-    auto a = make(), b = make();
-    a.configureLidar(cfg);
-    b.configureLidar(cfg);
-    auto late = z;
-    late.stamp_ns += 10000000;
-    ASSERT_TRUE(a.ingest({late.stamp_ns, 2, late}).update.accepted);
-    auto u = a.ingest({z.stamp_ns, 1, z}).update;
-    ASSERT_TRUE(u.accepted) << u.reason;
-    EXPECT_EQ(u.observation_dimension, 5);
-    EXPECT_DOUBLE_EQ(u.nis_limit, 20.515006);
-    EXPECT_FALSE(u.full_physical_gate_pass);
-    EXPECT_TRUE(u.measurement_covariance.isApprox(L * o.R * L.transpose(), 1e-10));
-    if (roll) {
-      EXPECT_GT(std::abs(u.measurement_covariance(3, 4)), 1e-6);
-    }
-    auto gap = held;
-    gap.stamp_ns += 120000000;
-    const auto snapshot = a.current();
-    const auto failed = a.ingest({gap.stamp_ns, 4, gap});
-    EXPECT_FALSE(failed.accepted);
-    EXPECT_EQ(failed.reason, "DEFERRED_IMU_GAP");
-    EXPECT_EQ(a.current().x.stamp_ns, snapshot.x.stamp_ns);
-    EXPECT_TRUE(a.current().P.isApprox(snapshot.P, 0.));
-    EXPECT_TRUE(a.current().x.R.isApprox(snapshot.x.R, 0.));
-    EXPECT_FALSE(a.finalDecision(4));
-    ASSERT_TRUE(b.ingest({z.stamp_ns, 1, z}).update.accepted);
-    ASSERT_TRUE(b.ingest({late.stamp_ns, 2, late}).update.accepted);
-    EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
-    EXPECT_TRUE(a.current().x.R.isApprox(b.current().x.R, 1e-12));
-    EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p, 1e-12));
-    EXPECT_FALSE(a.ingest({z.stamp_ns, 3, z}).accepted);
-    EXPECT_TRUE(a.current().P.isApprox(b.current().P, 1e-12));
+
   }
 }
