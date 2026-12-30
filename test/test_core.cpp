@@ -784,24 +784,21 @@ TEST(VelocityInputManager, PendingWheelUsesSensorTimeAndResetClearsHistory)
   EXPECT_TRUE(manager.drain(wheel.stamp_ns + 200000000LL, true, true).events.empty());
 }
 
-TEST(VelocityInputManager, ReliabilityFirstKeepsCheckedLowSpeedKistler)
+TEST(VelocityInputManager, LowSpeedKistlerUsesWheelPriority)
 {
   VelocityInputManager manager;
-  manager.setReliabilityFirstLowSpeed(true);
   OpticalVelocityMeasurement optical;
   optical.stamp_ns = 1000000000LL;
   optical.xy = Eigen::Vector2d(0.4, 0.1);
   const auto selected = manager.ingestOptical(optical);
   ASSERT_EQ(selected.events.size(), 1U);
-  const auto& both = std::get<OpticalVelocityMeasurement>(selected.events.front());
-  EXPECT_TRUE(both.use_x);
-  EXPECT_TRUE(both.use_y);
+  const auto& lateral = std::get<OpticalVelocityMeasurement>(selected.events.front());
+  EXPECT_FALSE(lateral.use_x);
+  EXPECT_TRUE(lateral.use_y);
   WheelVelocityMeasurement wheel;
   wheel.stamp_ns = optical.stamp_ns + 10000000LL;
   wheel.speed_m_s = 0.5;
-  const auto fallback = manager.ingestWheel(wheel, optical.xy.x());
-  EXPECT_TRUE(fallback.wheel_suppressed_by_kistler);
-  EXPECT_TRUE(fallback.events.empty());
+  EXPECT_FALSE(manager.ingestWheel(wheel, std::nullopt).wheel_suppressed_by_kistler);
 }
 
 TEST(Measurements, GnssTimeVarianceFollowsAntennaVelocity)

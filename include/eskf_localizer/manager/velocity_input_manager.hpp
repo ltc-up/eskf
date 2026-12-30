@@ -28,13 +28,19 @@ public:
   static constexpr int64_t kWindowNs = 100000000LL;
   static constexpr double kKistlerLowSpeedMps = 1.0;
 
-  /// Research option: a checked, actually fused Kistler sample may supply vx below 1 m/s.
-  void setReliabilityFirstLowSpeed(bool enabled)
-  {
-    reliability_first_low_speed_ = enabled;
-  }
-
   void reset();
+
+  // EAV25 compatibility: raw CAN identity and converted twist must agree.
+  // Return false only for a new invalid raw sample (caller retires eligibility).
+  bool observeLegacyRaw(uint64_t stamp_ns, double left_rad_s,
+                        std::chrono::steady_clock::time_point received);
+  const char* legacyRejection(const WheelVelocityMeasurement& sample, bool frame_valid,
+                              std::chrono::steady_clock::time_point received,
+                              int64_t frontier_ns) const;
+  void confirmLegacyInput(int64_t stamp_ns);
+  void invalidateLegacyRaw() { legacy_raw_wheel_valid_ = false; }
+  void resetLegacy();
+
   double wheelSpeedAt(int64_t stamp_ns) const;
   VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
   /// Only a preceding, still eligible optical X update can suppress a wheel event.
@@ -43,7 +49,7 @@ public:
                                 int64_t prior_optical_stamp = 0);
   void confirmOpticalX(const OpticalVelocityMeasurement& z)
   {
-    if (z.use_x && (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) &&
+    if (z.use_x && (z.xy.x() >= kKistlerLowSpeedMps) &&
         pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
       pending_wheel_.reset();
     }
@@ -54,7 +60,7 @@ public:
   bool wheelCovers(int64_t stamp_ns) const;
   bool isLowSpeedFallback(const OpticalVelocityMeasurement& sample) const
   {
-    return !reliability_first_low_speed_ && sample.use_x && !sample.use_y &&
+    return sample.use_x && !sample.use_y &&
            sample.xy.x() < kKistlerLowSpeedMps;
   }
   VelocitySelection drain(int64_t now_ns, bool use_kistler, bool use_wheel);
@@ -75,7 +81,11 @@ public:
   }
 
 private:
-  bool reliability_first_low_speed_ = false;
+  uint64_t latest_legacy_raw_wheel_ns_ = 0;
+  uint64_t last_legacy_fused_raw_wheel_ns_ = 0;
+  int64_t last_legacy_wheel_output_ns_ = 0;
+  bool legacy_raw_wheel_valid_ = false;
+  std::chrono::steady_clock::time_point last_legacy_raw_wheel_steady_{};
   int64_t last_kistler_ns_ = 0;
   int64_t last_wheel_ns_ = 0;
   std::set<int64_t> fused_wheel_stamps_;

@@ -307,82 +307,38 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
   return reports;
 }
 
-void StateEstimator::observeLegacyWheelRaw(uint64_t source_stamp_ns,
-                                           double left_rad_s,
+void StateEstimator::observeLegacyWheelRaw(uint64_t source_stamp_ns, double left_rad_s,
                                            std::chrono::steady_clock::time_point received)
 {
-  if (source_stamp_ns <= latest_legacy_raw_wheel_ns_) {
-    return;
-  }
-  latest_legacy_raw_wheel_ns_ = source_stamp_ns;
-  last_legacy_raw_wheel_steady_ = received;
-  legacy_raw_wheel_valid_ = std::isfinite(left_rad_s) && left_rad_s >= 0.0 && left_rad_s <= 409.5;
-  if (!legacy_raw_wheel_valid_ && fusion().velocity_from_wheel) {
+  if (!velocity_input_.observeLegacyRaw(source_stamp_ns, left_rad_s, received) &&
+      fusion().velocity_from_wheel) {
     health_.invalidateWheelVelocity();
     clearStationaryEvidence();
   }
 }
 
-StateEstimator::VelocityReports
-StateEstimator::processLegacyWheel(const WheelVelocityMeasurement& sample,
-                                   bool frame_valid,
-                                   std::chrono::steady_clock::time_point received)
+StateEstimator::VelocityReports StateEstimator::processLegacyWheel(
+    const WheelVelocityMeasurement& sample, bool frame_valid,
+    std::chrono::steady_clock::time_point received)
 {
-  constexpr int64_t kToleranceNs = 250000000LL;
-  constexpr int64_t kRawFreshNs = 100000000LL;
-  VelocityReports empty;
   const auto reject = [this, &sample](const char* reason) {
     health_.record("WHEEL", false, sample.stamp_ns, reason);
   };
-  if (!frame_valid) {
-    reject("LEGACY_FRAME_INVALID");
-    return empty;
+  const auto* reason = velocity_input_.legacyRejection(
+      sample, frame_valid, received, replay_.current().x.stamp_ns);
+  if (reason) {
+    reject(reason);
+    return {};
   }
-  if (!sample.valid) {
-    reject("LEGACY_FIELDS_INVALID");
-    return empty;
-  }
-  if (sample.stamp_ns <= last_legacy_wheel_output_ns_) {
-    reject("LEGACY_OUTPUT_DUPLICATE");
-    return empty;
-  }
-  if (latest_legacy_raw_wheel_ns_ == 0 || !legacy_raw_wheel_valid_ ||
-      last_legacy_raw_wheel_steady_.time_since_epoch().count() == 0 ||
-      received - last_legacy_raw_wheel_steady_ > std::chrono::nanoseconds(kRawFreshNs)) {
-    reject("LEGACY_RAW_SOURCE_UNSEEN");
-    return empty;
-  }
-  if (latest_legacy_raw_wheel_ns_ <= last_legacy_fused_raw_wheel_ns_) {
-    reject("LEGACY_RAW_SAMPLE_DUPLICATE");
-    return empty;
-  }
-  const int64_t raw_delta_ns = static_cast<int64_t>(latest_legacy_raw_wheel_ns_) - sample.stamp_ns;
-  if (std::abs(raw_delta_ns) > kToleranceNs) {
-    reject("LEGACY_CLOCK_OR_SOURCE_SKEW");
-    return empty;
-  }
-  // Keep a validated Wheel sample available for the initial velocity seed.
-  // The legacy publisher already provides the production-converted base_link vx;
-  // waiting for an initialized filter before recording it makes Wheel-only
-  // initialization impossible when Kistler is temporarily unavailable.
   if (!initialized()) {
     init_.recordSeedCandidate(sample);
+    return {};
   }
-  if (!initialized()) {
-    return empty;
-  }
-  if (std::abs(sample.stamp_ns - replay_.current().x.stamp_ns) > kToleranceNs) {
-    reject("LEGACY_FILTER_TIME_SKEW");
-    return empty;
-  }
-  last_legacy_wheel_output_ns_ = sample.stamp_ns;
-  last_legacy_fused_raw_wheel_ns_ = latest_legacy_raw_wheel_ns_;
+  velocity_input_.confirmLegacyInput(sample.stamp_ns);
   auto timed = sample;
   timed.received = received;
   auto reports = processWheel(timed, false);
-  if (reports.wheel_suppressed_by_kistler) {
-    reject("KISTLER_VX_SELECTED");
-  }
+  if (reports.wheel_suppressed_by_kistler) reject("KISTLER_VX_SELECTED");
   return reports;
 }
 
@@ -510,7 +466,7 @@ bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
   if (optical) init_.clearOpticalHistory();
   if (wheel) {
     init_.clearWheelHistory();
-    legacy_raw_wheel_valid_ = false;
+    velocity_input_.invalidateLegacyRaw();
   }
   return true;
 }
@@ -521,11 +477,7 @@ void StateEstimator::resetFusionCache()
   // the preceding epoch, even if all new measurements have been rejected.
   health_.resetObservationCache();
   clearStationaryEvidence();
-  latest_legacy_raw_wheel_ns_ = 0;
-  last_legacy_fused_raw_wheel_ns_ = 0;
-  last_legacy_wheel_output_ns_ = 0;
-  last_legacy_raw_wheel_steady_ = {};
-  legacy_raw_wheel_valid_ = false;
+  velocity_input_.resetLegacy();
 }
 
 void StateEstimator::complete(Submission& report,

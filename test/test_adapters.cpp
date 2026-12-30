@@ -497,11 +497,11 @@ protected:
     EXPECT_FALSE(std::isfinite(node.plannerTrajectory(500000101)));
     EXPECT_FALSE(std::isfinite(node.plannerTrajectory(99)));
     EXPECT_TRUE(node.formal_100hz_);
-    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
-    const auto lidar_pose_result = node.set_parameter(
-        rclcpp::Parameter("lidar.pose_observation", std::string("xyz_yaw")));
-    EXPECT_FALSE(lidar_pose_result.successful);
-    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
+    EXPECT_FALSE(node.has_parameter("lidar.pose_observation"));
+    EXPECT_FALSE(node.has_parameter("lidar.mode"));
+    EXPECT_FALSE(node.has_parameter("kistler.reliability_first_low_speed"));
+    EXPECT_THROW(node.set_parameter(rclcpp::Parameter("lidar.pose_observation", std::string("xyz_yaw"))),
+                 rclcpp::exceptions::ParameterNotDeclaredException);
     EXPECT_EQ(node.get_parameter("topics.pose_prediction").as_string(), "/localization/eskf/prediction");
     EXPECT_FALSE(node.has_parameter("output.mode"));
     EXPECT_FALSE(node.has_parameter("lidar.position_variance_m2"));
@@ -656,7 +656,7 @@ TEST_F(InputQueueTest, ReservedCapacityEpochIsolationAndAtomicModeFailure)
   rclcpp::shutdown();
 }
 
-TEST_F(InputQueueTest, LidarPoseObservationParameterControlsLegacyEntry)
+TEST_F(InputQueueTest, FixedLidarMigrationAndRetiredResearchModes)
 {
   rclcpp::init(0, nullptr);
   {
@@ -666,8 +666,22 @@ TEST_F(InputQueueTest, LidarPoseObservationParameterControlsLegacyEntry)
   }
   {
     EskfNode node;
-    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
+    EXPECT_FALSE(node.has_parameter("lidar.pose_observation"));
     checkLidarObservationParameter(node);
+  }
+  {
+    rclcpp::NodeOptions legacy;
+    legacy.append_parameter_override("lidar.mode", std::string("legacy_fixed"));
+    legacy.append_parameter_override("lidar.pose_observation", std::string("xyz_rpy"));
+    legacy.append_parameter_override("kistler.reliability_first_low_speed", false);
+    EskfNode node(legacy);
+    EXPECT_EQ(node.get_parameter("lidar.pose_observation").as_string(), "xyz_rpy");
+    EXPECT_FALSE(node.set_parameter(rclcpp::Parameter("lidar.pose_observation", std::string("xyz_yaw"))).successful);
+  }
+  {
+    rclcpp::NodeOptions retired;
+    retired.append_parameter_override("kistler.reliability_first_low_speed", true);
+    EXPECT_THROW(EskfNode{retired}, std::invalid_argument);
   }
   checkLidarParameterRejections();
   rclcpp::shutdown();

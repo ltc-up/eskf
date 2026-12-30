@@ -53,7 +53,7 @@ Seed 可选。禁止回灌本节点后验。启动时检查直接同名回路，
 协方差按 ROS 行优先 x,y,z,roll,pitch,yaw 表达，地图固定轴，单位 m、rad。
 必须有限，位置对角在 (0,100) m²，角度对角在 (0,50) rad²。仅作有效性标记与溯源，
 不使用输入矩阵定权，不宣称其正定或已标定。后端固定位置方差 0.25 m²、姿态标准差 1°，
-先全维门控再按运动证据投影。旧 lidar.mode 和 lidar.pose_observation 仅允许原固定值；
+先全维门控再按运动证据投影。旧 lidar.mode 和 lidar.pose_observation 只在旧YAML显式提供固定值时兼容；默认不再暴露为参数。低速 Kistler 研究开关已移除；原 false 值仅兼容旧YAML，true拒绝启动。
 旧 extrinsics.lidar_* 仅兼容旧参数文件，不查询激光 TF。
 
 前端失败应停发。局部 odom、帧间增量、map 到传感器、补零低维结果、未处理共享 IMU

@@ -33,7 +33,6 @@ void EskfNode::declareParameters()
   declare_startup("topics.kistler", std::string("/sensor/kistler/measurement"));
   declare_startup("topics.kistler_status", std::string("/sensor/kistler/status"));
   declare_startup("kistler.axis_variance_m2s2", std::vector<double>{0.26, 0.26});
-  declare_startup("kistler.reliability_first_low_speed", false);
   declare_startup("radar.enabled", false);
   declare_startup("radar.lateral_stddev_mps", .1);
   declare_startup("radar.sync_tolerance_ms", 5.0);
@@ -44,8 +43,6 @@ void EskfNode::declareParameters()
                     std::string("/flyeagle/a2rl/eav25_bsu/wheels_speed_01"));
   declare_startup("topics.steering", std::string("/vehicle/eav26_bsu/psa_status"));
   declare_startup("topics.gnss", std::string("/vectornav/raw/gps"));
-  declare_startup("lidar.mode", std::string("legacy_fixed"));
-  declare_startup("lidar.pose_observation", std::string("xyz_rpy"));
   declare_startup("topics.lidar_pose", std::string("/localization/ndt_pose"));
   declare_startup("topics.initial_pose", std::string("/initialpose3d"));
   declare_startup("topics.planner_s", std::string("/flyeagle/a2rl/planner/reference_s_distance"));
@@ -106,6 +103,22 @@ void EskfNode::declareParameters()
       declare_startup(key.c_str(), std::vector<double>{});
       continue;
     }
+    // Old YAML remains loadable at its original fixed values; erased research
+    // modes are rejected rather than silently substituting another algorithm.
+    if (key == "lidar.mode" || key == "lidar.pose_observation") {
+      const std::string expected = key == "lidar.mode" ? "legacy_fixed" : "xyz_rpy";
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_STRING ||
+          value.get<std::string>() != expected)
+        throw std::invalid_argument("retired LiDAR research parameter: " + key);
+      declare_startup(key.c_str(), expected);
+      continue;
+    }
+    if (key == "kistler.reliability_first_low_speed") {
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>())
+        throw std::invalid_argument("retired low-speed Kistler research mode");
+      declare_startup(key.c_str(), false);
+      continue;
+    }
     if (!has_parameter(key) && key != "use_sim_time")
       throw std::invalid_argument("Unknown ESKF parameter: " + key);
   }
@@ -164,11 +177,7 @@ void EskfNode::configureCore()
       radar_lateral_stddev_ > 1.) {
     throw std::invalid_argument("radar lateral stddev must be [0.05,1]");
   }
-  const bool directional_map = true;
-  if(directional_map && (get_parameter("lidar.mode").as_string()!="legacy_fixed" ||
-      get_parameter("lidar.pose_observation").as_string()!="xyz_rpy"))
-    throw std::invalid_argument("directional map requires directional contact and legacy full 6D lidar");
-  estimator_->configureDirectionalMap(directional_map,get_parameter("nhc.directional_sim_zero_bin").as_bool());
+  estimator_->configureDirectionalMap(true, get_parameter("nhc.directional_sim_zero_bin").as_bool());
   RadarHandoffConfig handoff_config;
   handoff_config.mode = radar_enabled_ ? RadarHandoffMode::Decoupled : RadarHandoffMode::Off;
   handoff_config.conservative_variance = radar_lateral_stddev_ * radar_lateral_stddev_;
@@ -187,8 +196,6 @@ void EskfNode::configureCore()
   }
   estimator_->configureRearModel(StateEstimator::RearModel::DirectionalContact);
   estimator_->configureHandoff(handoff_config);
-  estimator_->setReliabilityFirstLowSpeed(
-      get_parameter("kistler.reliability_first_low_speed").as_bool());
   const auto kistler_variance = get_parameter("kistler.axis_variance_m2s2").as_double_array();
   if (kistler_variance.size() != 2 || !std::isfinite(kistler_variance[0]) ||
       !std::isfinite(kistler_variance[1]) || kistler_variance[0] <= 0. ||

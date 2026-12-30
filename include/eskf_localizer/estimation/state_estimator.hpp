@@ -253,11 +253,6 @@ public:
     return velocity_input_.wheelSpeedAt(stamp_ns);
   }
 
-  void setReliabilityFirstLowSpeed(bool enabled)
-  {
-    velocity_input_.setReliabilityFirstLowSpeed(enabled);
-  }
-
   VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
   VelocityReports processWheel(const WheelVelocityMeasurement& sample, bool native_wheel);
   void observeLegacyWheelRaw(uint64_t source_stamp_ns,
@@ -336,11 +331,7 @@ private:
   Eigen::Matrix3d scan_rotation_ = Eigen::Matrix3d::Identity();
   int64_t last_global_init_scan_ns_ = 0;
   int64_t last_used_global_init_scan_ns_ = 0;
-  uint64_t latest_legacy_raw_wheel_ns_ = 0;
-  uint64_t last_legacy_fused_raw_wheel_ns_ = 0;
-  int64_t last_legacy_wheel_output_ns_ = 0;
-  bool legacy_raw_wheel_valid_ = false;
-  std::chrono::steady_clock::time_point last_legacy_raw_wheel_steady_{};
+
 
   struct PendingObservation
   {
