@@ -20,7 +20,6 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
   shadow_pose_epoch_ns_ = pose_epoch;
   if (pose_reset) {
     d_begin_ = true;
-    trust_ = {};
   }
   Estimate posterior;
   if (!estimator_->outputAt(imu.stamp_ns, posterior)) {
@@ -36,13 +35,6 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
     return;
   }
   const auto state = trackingState(imu.stamp_ns);
-  tracking_ok_ = state == TrackingState::TRACKING;
-  if (active_) {
-    const auto t = imu.stamp_ns;
-    trust_.observe(posterior.x.v.head<2>().norm(), estimator_->opticalFresh(false, t),
-                   estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
-                   state == TrackingState::LOST);
-  }
   if (!active_ || state == TrackingState::LOST) {
     if (d_status_ && d_.status != RearTracker::Inactive)
       reportD(imu.stamp_ns, RearTracker::Inactive);
@@ -185,6 +177,17 @@ void EskfNode::runStatusTick()
     report.lidar_enabled = modes.use_lidar_pose;
     report.gnss_mode = modes.use_gnss;
     report.odometry_ns = output_->lastOdometryStamp();
+    // Independent wall timer also supervises Raw-only deployments without IMU callbacks.
+    if (active_ && !sim_paused && report.health.state == TrackingState::LOST)
+      trust_.observe(0., false, false, false, true);
+    const bool fresh = report.odometry_ns > 0 && report.odometry_ns <= now_ns &&
+                       now_ns - report.odometry_ns <= 50000000LL;
+    if (restart_reason_) report.output_block = restart_reason_;
+    else if (trust_.reason()) report.output_block = trust_.reason();
+    else if (!active_) report.output_block = "DISABLED";
+    else if (!fresh || sim_paused) report.output_block = "DELIVERY_UNAVAILABLE";
+    else if (report.health.state != TrackingState::TRACKING || !tracking_ok_)
+      report.output_block = "TRACKING_UNAVAILABLE";
     report.rewinds = clock_rewinds_;
     {
       std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);

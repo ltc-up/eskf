@@ -54,6 +54,12 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   state_pub_->publish(state);
   diagnostic_msgs::msg::DiagnosticArray array;
   array.header.stamp = input.stamp;
+  auto& output = array.status.emplace_back();
+  output.name = "eskf_localizer/output_trust";
+  output.hardware_id = "a2rl";
+  output.level = input.output_block.empty() ? output.OK : output.ERROR;
+  output.message = input.output_block.empty() ? "TRACKING" : input.output_block;
+  value(output, "raw_header_ns", std::to_string(input.odometry_ns));
   diagnostic_msgs::msg::DiagnosticStatus lidar_policy;
   lidar_policy.name = "eskf_localizer/lidar_policy";
   lidar_policy.hardware_id = "a2rl";

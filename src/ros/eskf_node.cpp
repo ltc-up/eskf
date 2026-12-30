@@ -468,6 +468,8 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   velocity_adapter_ = {};
   if(radar_adapter_) radar_adapter_->resetFrames();
   pending_radar_.clear();
+  trust_ = {};
+  tracking_ok_ = false;
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -757,6 +759,14 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
         output_->publishEstimate(slot, historical ? held : snapshot.held);
         last_formal_output_ns_ = slot.x.stamp_ns;
         formal = &slot;
+      }
+      const auto t = selected.stamp_ns;
+      const auto state = trackingState(t);
+      tracking_ok_ = state == TrackingState::TRACKING;
+      if (active_) {
+        trust_.observe(slot.x.v.head<2>().norm(), estimator_->opticalFresh(false, t),
+                       estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
+                       state == TrackingState::LOST);
       }
       if (c20_shadow_) publishC20Shadow(step.selected, switch_pending, formal);
       switch_pending = false;

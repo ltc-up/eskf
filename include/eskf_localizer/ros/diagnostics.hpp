@@ -20,6 +20,7 @@ struct DiagnosticsInput
   builtin_interfaces::msg::Time stamp;
   int64_t now_ns = 0;
   int64_t odometry_ns = 0;
+  std::string output_block;
   uint64_t dropped_total = 0;
   uint64_t rewinds = 0;
   bool lidar_enabled = false;
