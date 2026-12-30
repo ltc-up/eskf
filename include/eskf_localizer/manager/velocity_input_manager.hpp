@@ -39,7 +39,7 @@ public:
   void confirmOpticalX(const OpticalVelocityMeasurement& z)
   {
     if (z.use_x && (z.xy.x() >= kKistlerLowSpeedMps) && pending_wheel_ &&
-        std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
+        std::abs(pending_wheel_->sample.stamp_ns - z.stamp_ns) <= kWindowNs) {
       pending_wheel_.reset();
     }
   }
@@ -77,7 +77,14 @@ private:
   std::set<int64_t> fused_wheel_stamps_;
   double last_wheel_speed_m_s_ = std::numeric_limits<double>::quiet_NaN();
   std::deque<OpticalVelocityMeasurement> pending_optical_x_;
-  std::optional<WheelVelocityMeasurement> pending_wheel_;
+
+  struct PendingWheel
+  {
+    WheelVelocityMeasurement sample;
+    bool suppressed;
+  };
+
+  std::optional<PendingWheel> pending_wheel_;
 };
 
 } // namespace eskf_localizer

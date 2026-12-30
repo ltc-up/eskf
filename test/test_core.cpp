@@ -2068,3 +2068,42 @@ TEST(VelocityInputManager, LowSpeedCandidateReleasesOpticalPrefixDuringBraking)
     }
   }
 }
+
+TEST(StateEstimator, BrakingWithSingleWheelIsIndependentOfArrival)
+{
+  Estimate reference;
+  for (bool wheel_first : {false, true}) {
+    const auto zero = Eigen::Vector3d::Zero();
+    StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+    initStationaryEstimator(e);
+    OpticalVelocityMeasurement k;
+    k.status_good = true;
+    k.variance_x = k.variance_y = .26;
+    k.xy << 1.1, .1;
+    k.stamp_ns = 2010000000;
+    e.processOptical(k);
+    ASSERT_TRUE(e.fusion().have_velocity);
+    k.stamp_ns = 2020000000;
+    k.xy.x() = .85;
+    WheelVelocityMeasurement w{.744, .01, k.stamp_ns, true};
+    if (wheel_first) e.processWheel(w);
+    e.processOptical(k);
+    if (!wheel_first) e.processWheel(w);
+    for (int64_t t = 2010000000; t <= 2160000000; t += 10000000) {
+      ImuSample imu;
+      imu.stamp_ns = t;
+      imu.force.z() = 9.80665;
+      ASSERT_TRUE(e.processSelectedImu(imu).processed);
+      e.retryDeferredAfterImu();
+      e.drainVelocity(t);
+    }
+    EXPECT_TRUE(e.fusion().velocity_from_wheel);
+    if (!wheel_first) {
+      reference = e.current();
+    } else {
+      EXPECT_EQ(reference.x.v, e.current().x.v);
+      EXPECT_EQ(reference.x.p, e.current().x.p);
+      EXPECT_EQ(reference.P, e.current().P);
+    }
+  }
+}

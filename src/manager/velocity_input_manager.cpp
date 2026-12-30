@@ -41,8 +41,15 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
     if (y.use_y) {
       selected.events.emplace_back(y);
     }
-    if (pending_wheel_ && std::abs(pending_wheel_->stamp_ns - z.stamp_ns) <= kWindowNs) {
-      selected.events.emplace_back(*pending_wheel_);
+    if (pending_wheel_ && pending_wheel_->suppressed) {
+      // Only a low optical X at this same Header can undo prefix suppression.
+      // Keep the normal wheel deadline, just as when optical arrived first.
+      if (pending_wheel_->sample.stamp_ns == z.stamp_ns) {
+        pending_wheel_->suppressed = false;
+      }
+    } else if (pending_wheel_ &&
+               std::abs(pending_wheel_->sample.stamp_ns - z.stamp_ns) <= kWindowNs) {
+      selected.events.emplace_back(pending_wheel_->sample);
       pending_wheel_.reset();
     }
     // Keep the fallback until its sensor-time arbitration deadline. A late
@@ -72,6 +79,7 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
                z.stamp_ns - x.stamp_ns <= kWindowNs;
       });
   if (prior_optical_vx && !low_speed_transition && (*prior_optical_vx >= kKistlerLowSpeedMps)) {
+    pending_wheel_ = PendingWheel{z, true};
     selected.wheel_suppressed_by_kistler = true;
     return selected;
   }
@@ -79,7 +87,7 @@ VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasureme
     selected.events.emplace_back(z);
     // Retain optical fallback candidates until the wheel actually fuses.
   } else {
-    pending_wheel_ = z;
+    pending_wheel_ = PendingWheel{z, false};
   }
   return selected;
 }
@@ -122,8 +130,10 @@ VelocitySelection VelocityInputManager::drain(int64_t now_ns, bool use_kistler, 
   if (!use_wheel) {
     pending_wheel_.reset();
   }
-  if (pending_wheel_ && now_ns - pending_wheel_->stamp_ns >= kWindowNs) {
-    selected.events.emplace_back(*pending_wheel_);
+  if (pending_wheel_ && now_ns - pending_wheel_->sample.stamp_ns >= kWindowNs) {
+    if (!pending_wheel_->suppressed) {
+      selected.events.emplace_back(pending_wheel_->sample);
+    }
     pending_wheel_.reset();
   }
   while (!pending_optical_x_.empty() && now_ns - pending_optical_x_.front().stamp_ns >= kWindowNs) {
