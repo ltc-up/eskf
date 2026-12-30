@@ -415,6 +415,29 @@ protected:
   void checkRewind(EskfNode& node)
   {
     ASSERT_NE(node.restart_reason_, nullptr);
+    const auto epoch = node.input_epoch_.load();
+    node.enqueueImu(ImuSample{}, true, epoch);
+    node.enqueueInput(epoch, [] {}, false, "LIDAR");
+    node.enqueueInput(epoch, [] {}, false, nullptr, true);
+    bool lost = false;
+    bool failed = false;
+    auto sub = node.create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
+        "diagnostics", 10, [&](diagnostic_msgs::msg::DiagnosticArray::SharedPtr msg) {
+          for (const auto& item : msg->status) {
+            if (item.name == "eskf_localizer/state" && item.level == item.ERROR &&
+                item.message.find("LOST") != std::string::npos) lost = true;
+            if (item.name == "eskf_localizer/sensor_health" && item.level == item.ERROR &&
+                item.message == node.restart_reason_) failed = true;
+          }
+        });
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node.get_node_base_interface());
+    for (int i = 0; i < 100 && !(lost && failed); ++i) {
+      executor.spin_some();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(lost);
+    EXPECT_TRUE(failed);
     EXPECT_FALSE(node.activation_requested_);
     EXPECT_FALSE(node.active_);
     EXPECT_TRUE(node.imu_queue_.empty());

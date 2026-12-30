@@ -126,6 +126,8 @@ void EskfNode::runStatusTick()
     if (restart_reason_) {
       report.health.state = TrackingState::LOST;
       report.health.sensor_message = restart_reason_;
+      report.health.overall_level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+      report.health.sensor_level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
     }
     const auto modes = estimator_->modes();
     report.lidar_enabled = modes.use_lidar_pose;

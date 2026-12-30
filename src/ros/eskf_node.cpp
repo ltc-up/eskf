@@ -446,6 +446,9 @@ void EskfNode::enqueueInput(
   // A callback queued before a pose reset belongs to the previous estimator epoch.
   {
     std::lock_guard<std::mutex> lock(imu_queue_mutex_);
+    if (restart_reason_) {
+      return;
+    }
     if (epoch != input_epoch_.load(std::memory_order_acquire)) {
       ++input_queue_dropped_window_;
       ++input_queue_dropped_total_;
@@ -477,18 +480,20 @@ void EskfNode::enqueueInput(
   }
 }
 
-/** @brief Process bounded input batches in one mutually exclusive callback group. */
 void EskfNode::requireRestart(const char* reason)
 {
   if (restart_reason_) {
     return;
   }
-  restart_reason_ = reason;
   active_ = activation_requested_ = false;
   output_->setPublishingEnabled(false);
-  std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
-  ++input_epoch_;
-  imu_queue_.clear();
+  {
+    // Caller owns mutex_. Publish under both locks so enqueue only needs the FIFO lock.
+    std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
+    restart_reason_ = reason;
+    ++input_epoch_;
+    imu_queue_.clear();
+  }
   RCLCPP_ERROR(get_logger(), "%s", reason);
 }
 
