@@ -225,29 +225,6 @@ bool DelayedReplay::step(Snapshot& s,
       }
       return true;
     }
-    if (lidar_config.mode != LidarObservationManager::Mode::LegacyFixed) {
-      // Production policy ignores all virtual/robust research event controls.
-      const auto before = s.estimate;
-      auto r = lidar_manager_.update(s.estimate, *p, lidar_, s.lidar_state);
-      if (rear_stddev_mps_ > 0. && r.accepted) s.rear.scan(e.stamp_ns, p->p_base.head<2>());
-      if (update) {
-        *update = r;
-      }
-      if (update_trace) {
-        update_trace->available = true;
-        update_trace->before = before;
-        update_trace->after = s.estimate;
-        update_trace->observation = lidar_.linearize(before.x, *p);
-        update_trace->observation.R = r.measurement_covariance;
-        if (r.reliable_projection.rows() > 0) {
-          const auto A = r.reliable_projection;
-          update_trace->observation.residual = A * update_trace->observation.residual.eval();
-          update_trace->observation.H = A * update_trace->observation.H.eval();
-        }
-      }
-      reason = "LIDAR:" + r.reason;
-      return true;
-    }
     LidarPoseMeasurement effective = *p;
     if (lidar_reduced_pose) {
       lidar_config.selectChart(effective);

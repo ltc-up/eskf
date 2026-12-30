@@ -207,10 +207,6 @@ TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
 namespace {
 void initStationaryEstimator(StateEstimator& estimator)
 {
-  LidarObservationManager::Config lidar;
-  lidar.mode = LidarObservationManager::Mode::CalibratedFixed;
-  lidar.fitness_backend.clear();
-  estimator.configureLidar(lidar);
   ImuSample imu;
   imu.stamp_ns = 2000000000LL;
   imu.force = Eigen::Vector3d(0.0, 0.0, 9.80665);

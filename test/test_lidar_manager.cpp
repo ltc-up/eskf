@@ -385,7 +385,7 @@ TEST(LidarManager, JosephRejectsInvalidFullCovariance)
   EXPECT_FALSE(josephUpdate(e, o).accepted);
 }
 
-TEST(LidarManager, ReplayDeterminismDuplicateAndResearchIsolation)
+TEST(LidarManager, NativeReplayDeterminismAndDuplicate)
 {
   auto initial = estimate();
   ImuSample held;
@@ -401,18 +401,14 @@ TEST(LidarManager, ReplayDeterminismDuplicateAndResearchIsolation)
                          Eigen::Matrix3d::Identity());
   };
   auto a = make(), b = make();
-  auto c = config();
-  c.recovery_confirmations = 2;
+  const Manager::Config c;
+  EXPECT_THROW(a.configureLidar(config()), std::invalid_argument);
   a.configureLidar(c);
   b.configureLidar(c);
   auto z1 = good(initial.x.stamp_ns + 10000000);
   auto z2 = good(initial.x.stamp_ns + 20000000);
   z2.p_base.x() = .1;
   SensorEvent e1{z1.stamp_ns, 1, z1}, e2{z2.stamp_ns, 2, z2};
-  // Even malicious research inflation/clipping cannot affect production policy.
-  e2.covariance_scale = 1e9;
-  e2.robust_mode = SensorEvent::RobustMode::FarReference;
-  e2.robust_bound_diagonal = {1e-9};
   EXPECT_TRUE(a.ingest(e1).accepted);
   auto ra = a.ingest(e2);
   EXPECT_TRUE(b.ingest(e2).accepted);
@@ -427,7 +423,7 @@ TEST(LidarManager, ReplayDeterminismDuplicateAndResearchIsolation)
   EXPECT_THROW(a.configureLidar(c), std::logic_error);
 }
 
-TEST(LidarManager, HeaderMismatchAndResetClearLifecycle)
+TEST(LidarManager, ReducedHeaderMismatchAndResetClearReplayDecision)
 {
   auto initial = estimate();
   ImuSample held;
@@ -439,14 +435,14 @@ TEST(LidarManager, HeaderMismatchAndResetClearLifecycle)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  replay.configureLidar(config());
+  replay.configureLidar(legacyXyzYawConfig());
   auto z = good(initial.x.stamp_ns + 10000000);
   EXPECT_EQ(replay.ingest({z.stamp_ns + 1, 1, z}).reason, "LIDAR_HEADER_MISMATCH");
   EXPECT_TRUE(replay.ingest({z.stamp_ns, 2, z}).accepted);
-  EXPECT_GT(replay.lidarState().last_stamp_ns, 0);
+  ASSERT_TRUE(replay.finalDecision(2));
   replay.reset(initial, held);
-  EXPECT_EQ(replay.lidarState().last_stamp_ns, 0);
-  EXPECT_FALSE(replay.lidarState().recovery_requested);
+  EXPECT_FALSE(replay.finalDecision(2));
+  EXPECT_TRUE(replay.ingest({z.stamp_ns, 2, z}).accepted);
 }
 
 TEST(LidarManager, LateObservationRevisesEarlierReportedAcceptance)
@@ -463,10 +459,6 @@ TEST(LidarManager, LateObservationRevisesEarlierReportedAcceptance)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  auto c = config();
-  c.mode = Manager::Mode::CalibratedFixed;
-  c.fitness_backend.clear();
-  replay.configureLidar(c);
   for (int i = 1; i <= 2; ++i) {
     auto imu = held;
     imu.stamp_ns += i * 10000000LL;
@@ -487,7 +479,7 @@ TEST(LidarManager, LateObservationRevisesEarlierReportedAcceptance)
   ASSERT_TRUE(inserted.update.accepted) << inserted.reason;
   ASSERT_TRUE(replay.finalDecision(10));
   EXPECT_FALSE(replay.finalDecision(10)->measurement_accepted);
-  EXPECT_EQ(replay.finalDecision(10)->reason, "LIDAR:PHYSICAL_GATE");
+  EXPECT_EQ(replay.finalDecision(10)->reason, "LIDAR_PHYSICAL_GATE");
   ASSERT_EQ(inserted.revised_decisions.size(), 1u);
   EXPECT_EQ(inserted.revised_decisions[0].id, 10u);
   EXPECT_FALSE(inserted.revised_decisions[0].measurement_accepted);
@@ -507,10 +499,6 @@ TEST(LidarManager, LateObservationCanFlipEarlierRejectionToAcceptance)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  auto c = config();
-  c.mode = Manager::Mode::CalibratedFixed;
-  c.fitness_backend.clear();
-  replay.configureLidar(c);
   for (int i = 1; i <= 2; ++i) {
     auto imu = held;
     imu.stamp_ns += i * 10000000LL;
@@ -521,7 +509,7 @@ TEST(LidarManager, LateObservationCanFlipEarlierRejectionToAcceptance)
   const auto first = replay.ingest({later.stamp_ns, 20, later});
   ASSERT_TRUE(first.accepted) << first.reason;
   ASSERT_FALSE(first.update.accepted);
-  ASSERT_EQ(first.reason, "LIDAR:PHYSICAL_GATE");
+  ASSERT_EQ(first.reason, "LIDAR_PHYSICAL_GATE");
   ASSERT_TRUE(replay.finalDecision(20));
   EXPECT_FALSE(replay.finalDecision(20)->measurement_accepted);
 
