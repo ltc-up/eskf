@@ -28,7 +28,7 @@
     <path d="M506 257L557 257" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
     <rect x="560" y="225" width="209" height="64" rx="12" fill="#e8f3fa" stroke="#afc8db"/>
     <text x="574" y="251" font-size="16" font-weight="700" fill="#162b3c">StateEstimator</text>
-    <text x="574" y="274" font-size="13" font-weight="400" fill="#486278">Init and source selection</text>
+    <text x="574" y="274" font-size="13" font-weight="400" fill="#486278">Event coordination</text>
     <path d="M663 289L663 322" stroke="#45627a" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
     <rect x="560" y="324" width="209" height="64" rx="12" fill="#dff3ee" stroke="#afc8db"/>
     <text x="574" y="350" font-size="16" font-weight="700" fill="#162b3c">DelayedReplay</text>
