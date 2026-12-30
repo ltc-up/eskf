@@ -697,8 +697,6 @@ TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
 
   input.wheel_enabled = true;
   input.legacy_wheel_input = true;
-  input.fused_vx_ns = input.tracking.now_ns;
-  input.fused_vx_from_wheel = true;
   machine.record("WHEEL_VX", true, input.tracking.now_ns, "ACCEPT");
   machine.expectSource("WHEEL");
   machine.recordReceived("LEGACY_WHEEL_TWIST", steady_now);

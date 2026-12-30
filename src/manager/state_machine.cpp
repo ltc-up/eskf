@@ -310,25 +310,14 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
   out.lidar_fresh = input.lidar_enabled && accepted_fresh("LIDAR", 3000000000LL);
   const bool position_fresh =
       out.lidar_fresh || (input.gnss_enabled && accepted_fresh("GNSS", 3000000000LL));
-  const bool kistler_y_fresh = input.kistler_enabled && acceptedBy("KISTLER_VY", input.tracking.now_ns);
-  const auto radar_fresh=[&](int64_t t){
-    const auto age=input.tracking.now_ns-t;
-    return input.radar_enabled&&t>0&&age>=0&&age<=120000000LL;
-  };
-  const bool radar_y_fresh=radar_fresh(input.radar_y_ns);
-  const auto vx_age = input.tracking.now_ns - input.fused_vx_ns;
-  const bool vx_fresh = input.fused_vx_ns > 0 && vx_age >= 0 && vx_age <= 100000000LL;
-  const bool vx_enabled = input.fused_vx_from_wheel ? input.wheel_enabled : input.kistler_enabled;
-  out.vx_source =
-      vx_fresh && vx_enabled &&
-              accepted_fresh(input.fused_vx_from_wheel ? "WHEEL_VX" : "KISTLER_VX", 100000000LL)
-          ? (input.fused_vx_from_wheel ? "Wheel" : "Kistler")
-          : "none";
-  const auto vy_age = input.tracking.now_ns - input.fused_vy_ns;
-  out.vy_source = kistler_y_fresh && input.fused_vy_ns > 0 &&
-                          vy_age >= 0 && vy_age <= 100000000LL
-                      ? "Kistler"
-                      : radar_y_fresh ? "Radar" : "none";
+  const auto now = input.tracking.now_ns;
+  const auto optical_x = input.kistler_enabled ? recentAxisStamp("KISTLER_VX", now) : 0;
+  const auto wheel_x = input.wheel_enabled ? recentAxisStamp("WHEEL_VX", now) : 0;
+  const bool optical_y = input.kistler_enabled && recentAxisStamp("KISTLER_VY", now) != 0;
+  const bool radar_y_fresh = input.radar_enabled && input.radar_y_ns > 0 &&
+      input.radar_y_ns <= now && now - input.radar_y_ns <= 120000000LL;
+  out.vx_source = wheel_x > optical_x ? "Wheel" : optical_x ? "Kistler" : "none";
+  out.vy_source = optical_y ? "Kistler" : radar_y_fresh ? "Radar" : "none";
   out.vy_fresh = out.vy_source != "none";
   out.sensor_message = input.simulation_clock_paused                 ? "SIM_CLOCK_PAUSED"
                        : !out.imu_fresh                              ? "IMU_UNAVAILABLE"

@@ -1175,9 +1175,6 @@ StateEstimator::status(int64_t now_ns,
   input.lidar_enabled = modes.use_lidar_pose;
   input.bosch_selected = imu_input_.source() == ImuSource::BOSCH;
   input.vectornav_selected = imu_input_.source() == ImuSource::VECTORNAV;
-  input.fused_vx_ns = fusion_.have_velocity ? fusion_.velocity_stamp_ns : 0;
-  input.fused_vx_from_wheel = fusion_.velocity_from_wheel;
-  input.fused_vy_ns = fusion_.have_lateral ? fusion_.lateral_stamp_ns : 0;
   input.vectornav_calibration_pairs = imu_input_.calibrationPairs();
   return health_.status(input);
 }

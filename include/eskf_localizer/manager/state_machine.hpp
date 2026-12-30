@@ -35,16 +35,16 @@ struct ReceiveHealth
 class StateMachine
 {
 public:
-  bool acceptedBy(const char* axis, int64_t stamp) const
+  int64_t recentAxisStamp(const char* axis, int64_t stamp) const
   {
     // An observation can arrive before an older IMU callback. Query the
     // accepted prefix after replay revisions, never the future frontier.
     const auto it = accepted_stamps_.find(axis);
-    if (it == accepted_stamps_.end()) return false;
+    if (it == accepted_stamps_.end()) return 0;
     auto end = it->second.upper_bound(stamp);
-    if (end == it->second.begin()) return false;
+    if (end == it->second.begin()) return 0;
     const auto last = *--end;
-    return last > 0 && stamp - last <= 100000000LL;
+    return last > 0 && stamp - last <= 100000000LL ? last : 0;
   }
   struct ActivationInputs
   {
@@ -126,16 +126,13 @@ public:
     std::string activation_wait_reason;
     bool kistler_enabled = true;
     bool radar_enabled = false;
-    int64_t radar_x_ns=0, radar_y_ns=0;
+    int64_t radar_y_ns = 0;
     bool wheel_enabled = true;
     bool legacy_wheel_input = false;
     bool gnss_enabled = false;
     bool lidar_enabled = true;
     bool vectornav_selected = false;
     bool bosch_selected = false;
-    int64_t fused_vx_ns = 0;
-    bool fused_vx_from_wheel = false;
-    int64_t fused_vy_ns = 0;
     int vectornav_calibration_pairs = 0;
   };
 

@@ -307,13 +307,13 @@ TEST(OutputTrust, HeaderBoundaryAndRevocation)
 {
   StateMachine health;
   health.record("KISTLER_VY", true, 1000000000, "OK");
-  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 999999999));
-  EXPECT_TRUE(health.acceptedBy("KISTLER_VY", 1100000000));
-  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000001));
+  EXPECT_FALSE(health.recentAxisStamp("KISTLER_VY", 999999999));
+  EXPECT_TRUE(health.recentAxisStamp("KISTLER_VY", 1100000000));
+  EXPECT_FALSE(health.recentAxisStamp("KISTLER_VY", 1100000001));
   health.record("KISTLER_VY", true, 1100000001, "OK");
-  EXPECT_TRUE(health.acceptedBy("KISTLER_VY", 1100000000));
+  EXPECT_TRUE(health.recentAxisStamp("KISTLER_VY", 1100000000));
   health.revise("KISTLER_VY", true, false, 1000000000, "REPLAY");
-  EXPECT_FALSE(health.acceptedBy("KISTLER_VY", 1100000000));
+  EXPECT_FALSE(health.recentAxisStamp("KISTLER_VY", 1100000000));
 }
 
 TEST(OutputTrust, SustainedGyroConflictButNotLeverArmAcceleration)
@@ -329,4 +329,23 @@ TEST(OutputTrust, SustainedGyroConflictButNotLeverArmAcceleration)
     manager.ingestBosch(u);
     EXPECT_EQ(manager.disagreement(), i == 40);
   }
+}
+
+TEST(StateMachine, VelocityDiagnosticsUseLatestAcceptedPrefixAcrossAxes)
+{
+  StateMachine health;
+  StateMachine::StatusInputs in;
+  in.tracking.now_ns = 1000000000;
+  health.record("WHEEL_VX", true, 980000000, "OK");
+  health.record("KISTLER_VX", true, 990000000, "OK");
+  health.record("KISTLER_VY", true, 990000000, "OK");
+  health.record("WHEEL_VX", true, 1000000001, "OK");
+  health.record("KISTLER_VY", true, 1000000001, "OK");
+  EXPECT_EQ(health.status(in).vx_source, "Kistler");
+  EXPECT_EQ(health.status(in).vy_source, "Kistler");
+  health.revise("KISTLER_VX", true, false, 990000000, "REPLAY");
+  EXPECT_EQ(health.status(in).vx_source, "Wheel");
+  in.tracking.now_ns += 100000002;
+  EXPECT_EQ(health.status(in).vx_source, "none");
+  EXPECT_EQ(health.status(in).vy_source, "none");
 }

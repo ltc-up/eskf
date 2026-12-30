@@ -237,7 +237,7 @@ public:
   bool imuDisagreement() const { return imu_input_.disagreement(); }
   bool opticalFresh(bool lateral, int64_t t) const
   {
-    return modes_.get().use_kistler && health_.acceptedBy(lateral ? "KISTLER_VY" : "KISTLER_VX", t);
+    return modes_.get().use_kistler && health_.recentAxisStamp(lateral ? "KISTLER_VY" : "KISTLER_VX", t) != 0;
   }
 
   int64_t lastRelocalizedPose() const
