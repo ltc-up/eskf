@@ -75,7 +75,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
                              const Eigen::Vector3d& gnss_in_imu,
                              const Eigen::Vector3d& optical_in_imu,
                              const Eigen::Matrix3d& R_imu_optical)
-    : base_{e, held, {}}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
+    : base_{e, held}, noise_(noise), lidar_(imu_in_base), gnss_(gnss_in_imu),
       optical_(optical_in_imu, R_imu_optical), wheel_(imu_in_base),
       imu_offset_(imu_in_base), optical_offset_(imu_in_base + optical_in_imu)
 {
@@ -84,7 +84,7 @@ DelayedReplay::DelayedReplay(const Estimate& e,
 /** @brief Clear events, snapshots and duplicate identities at a new initialization. */
 void DelayedReplay::reset(const Estimate& e, const ImuSample& held)
 {
-  base_ = {e, held, {}};
+  base_ = {e, held};
   events_.clear();
   snapshots_.clear();
   decisions_.clear();
@@ -196,10 +196,8 @@ bool DelayedReplay::step(Snapshot& s,
   }
   LinearizedObservation o;
   uint8_t velocity_axes = 0;
-  const auto& lidar_config = lidar_manager_.config();
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
     o = lidar_.linearize(s.estimate.x, *p);
-    o.capture_update_matrices = lidar_config.capture_update_matrices;
     const bool physical_gate_pass = lidar_.physicalGate(s.estimate.x, *p);
     if (!physical_gate_pass) {
       if (directional_map_) s.map_gate.rejectScan();
@@ -216,10 +214,6 @@ bool DelayedReplay::step(Snapshot& s,
         raw.nis_limit = o.nis_limit;
         raw.projected_state_covariance = o.H * s.estimate.P * o.H.transpose();
         raw.innovation_covariance = raw.projected_state_covariance + o.R;
-        if (o.capture_update_matrices) {
-          raw.prior_state_covariance = s.estimate.P;
-          raw.observation_jacobian = o.H;
-        }
         raw.nis = raw.raw_nis = o.residual.dot(raw.innovation_covariance.ldlt().solve(o.residual));
         raw.reliable_projection = Eigen::Matrix<double, 6, 6>::Identity();
         raw.observation_dimension = 6;

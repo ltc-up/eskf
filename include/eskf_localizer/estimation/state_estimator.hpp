@@ -32,11 +32,6 @@ public:
     modes_.configureGnssAutoRegion(region);
   }
 
-  void configureLidar(const LidarObservationManager::Config& c)
-  {
-    replay_.configureLidar(c);
-  }
-
   using RearModel = DelayedReplay::RearModel;
   void configureRearModel(RearModel model, double sigma = 0., bool independent = false)
   {
@@ -55,16 +50,6 @@ public:
   }
   RadarHandoffState handoffState() const { return replay_.handoffState(); }
   RadarOwnership ownershipState() const { return replay_.ownershipState(); }
-
-  LidarObservationManager::State lidarObservationState() const
-  {
-    return replay_.lidarState();
-  }
-
-  LidarObservationManager::Phase lidarObservationPhaseAt(int64_t now_ns) const
-  {
-    return replay_.lidarPhaseAt(now_ns);
-  }
 
   Estimate current() const
   {

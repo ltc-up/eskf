@@ -3,6 +3,7 @@
 #include <Eigen/Eigenvalues>
 #include <cmath>
 #include "eskf_localizer/estimation/delayed_replay.hpp"
+#include "eskf_localizer/manager/lidar_observation_manager.hpp"
 using namespace eskf_localizer;
 
 namespace {
@@ -401,10 +402,6 @@ TEST(LidarManager, NativeReplayDeterminismAndDuplicate)
                          Eigen::Matrix3d::Identity());
   };
   auto a = make(), b = make();
-  const Manager::Config c;
-  EXPECT_THROW(a.configureLidar(config()), std::invalid_argument);
-  a.configureLidar(c);
-  b.configureLidar(c);
   auto z1 = good(initial.x.stamp_ns + 10000000);
   auto z2 = good(initial.x.stamp_ns + 20000000);
   z2.p_base.x() = .1;
@@ -420,10 +417,9 @@ TEST(LidarManager, NativeReplayDeterminismAndDuplicate)
   EXPECT_FALSE(a.ingest(e2).accepted);
   e2.id = 3;
   EXPECT_FALSE(a.ingest(e2).accepted);
-  EXPECT_THROW(a.configureLidar(c), std::logic_error);
 }
 
-TEST(LidarManager, RetiredReducedConfigurationAndNativeResetClearReplayDecision)
+TEST(LidarManager, NativeResetClearReplayDecision)
 {
   auto initial = estimate();
   ImuSample held;
@@ -435,7 +431,6 @@ TEST(LidarManager, RetiredReducedConfigurationAndNativeResetClearReplayDecision)
                        Eigen::Vector3d::Zero(),
                        Eigen::Vector3d::Zero(),
                        Eigen::Matrix3d::Identity());
-  EXPECT_THROW(replay.configureLidar(legacyXyzYawConfig()), std::invalid_argument);
   auto z = good(initial.x.stamp_ns + 10000000);
   EXPECT_TRUE(replay.ingest({z.stamp_ns, 2, z}).accepted);
   ASSERT_TRUE(replay.finalDecision(2));
@@ -1130,24 +1125,6 @@ TEST(LidarManager, NativeSixAxisReplayDeterministicOutOfOrderAndNis)
   EXPECT_EQ(legacy_result.update.raw_innovation.size(), 6);
   EXPECT_TRUE(LidarObservationManager::Config{}.pose_observation ==
               LidarObservationManager::PoseObservation::XyzRpy);
-}
-
-TEST(LidarManager, ReplayRejectsEveryRetiredReducedConfiguration)
-{
-  auto initial = estimate();
-  ImuSample held;
-  held.stamp_ns = initial.x.stamp_ns;
-  held.force.z() = 9.81;
-  const auto zero = Eigen::Vector3d::Zero();
-  DelayedReplay replay(initial, held, ImuNoise{}, zero, zero, zero,
-                       Eigen::Matrix3d::Identity());
-  using P = Manager::PoseObservation;
-  for (auto mode : {P::XyzYaw, P::XyzPitchYaw, P::XyzRollYaw}) {
-    Manager::Config cfg;
-    cfg.pose_observation = mode;
-    EXPECT_THROW(replay.configureLidar(cfg), std::invalid_argument);
-  }
-  EXPECT_NO_THROW(replay.configureLidar(Manager::Config{}));
 }
 
 TEST(LidarManager, FiveAxisLeverJacobianWrapGates)
