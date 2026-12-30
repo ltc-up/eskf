@@ -345,9 +345,6 @@ private:
   uint64_t next_id_ = 1;
   ImuSample last_imu_;
   bool have_imu_ = false;
-  std::vector<ImuSample> imu_history_;
-  std::deque<OpticalVelocityMeasurement> optical_history_;
-  std::deque<WheelVelocityMeasurement> wheel_history_;
   InitializationReport init_report_;
   uint64_t init_serial_ = 0;
   std::chrono::steady_clock::time_point last_selected_imu_steady_{};
@@ -411,21 +408,6 @@ private:
   void selectImu(const ImuSample& sample, std::chrono::steady_clock::time_point received);
   void restoreSelectedImu(const ImuSample& sample, bool had_imu);
 
-  struct VelocitySeed
-  {
-    bool valid = false;
-    Eigen::Vector3d v_map = Eigen::Vector3d::Zero();
-    double variance = 0.0;
-    int64_t stamp_ns = 0;
-    std::string source = "none";
-    double vx = 0.0;
-  };
-
-  VelocitySeed velocitySeedAt(int64_t target_ns) const;
-  const ImuSample* imuNear(int64_t target_ns) const;
-  void recordSeedCandidate(const OpticalVelocityMeasurement& sample);
-  void recordSeedCandidate(const WheelVelocityMeasurement& sample);
-  void clearInitializationHistory();
   bool repropagateFromPose(const InitializationManager::InitTiming& timing,
                            const Estimate& initial,
                            const ImuSample& held,

@@ -3,6 +3,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <deque>
+#include "eskf_localizer/measurements/optical_velocity.hpp"
+#include "eskf_localizer/measurements/wheel_velocity.hpp"
 
 #include "eskf_localizer/kalman_filter/eskf_state.hpp"
 #include "eskf_localizer/kalman_filter/imu_propagation.hpp"
@@ -100,6 +103,30 @@ public:
    * @param imu_history Chronological valid IMU samples retained before init.
    */
   InitTiming resolveTiming(const std::vector<ImuSample>& imu_history) const;
+  InitTiming resolveTiming() const { return resolveTiming(imu_history_); }
+
+  // Candidate histories exist only for initialization; running replay owns
+  // all committed observations. The coordinator may read the replay suffix.
+  void recordImuHistory(const ImuSample& sample);
+  void recordSeedCandidate(const OpticalVelocityMeasurement& sample);
+  void recordSeedCandidate(const WheelVelocityMeasurement& sample);
+  const std::vector<ImuSample>& imuHistory() const { return imu_history_; }
+  void clearHistory();
+  void clearOpticalHistory() { optical_history_.clear(); }
+  void clearWheelHistory() { wheel_history_.clear(); }
+
+  struct VelocitySeed
+  {
+    bool valid = false;
+    Eigen::Vector3d v_map = Eigen::Vector3d::Zero();
+    std::string source = "none";
+    double vx = 0.;
+  };
+  VelocitySeed velocitySeedAt(int64_t target_ns, const ImuSample* latest,
+                              const Eigen::Vector3d& imu_in_base,
+                              const Eigen::Vector3d& optical_in_imu,
+                              const Eigen::Matrix3d& R_imu_optical) const;
+
 
   /** @brief Construct initial state and frozen initial covariance.
    *  @param lever IMU origin expressed in base_link coordinates, metres.
@@ -112,6 +139,10 @@ public:
                    const Eigen::Vector3d& position_offset_map = Eigen::Vector3d::Zero()) const;
 
 private:
+  const ImuSample* imuNear(int64_t target_ns, const ImuSample* latest) const;
+  std::vector<ImuSample> imu_history_;
+  std::deque<OpticalVelocityMeasurement> optical_history_;
+  std::deque<WheelVelocityMeasurement> wheel_history_;
   /// Cached map/base pose, position in metres and base-to-map rotation.
   Eigen::Vector3d p_base_ = Eigen::Vector3d::Zero();
   Eigen::Matrix3d R_ = Eigen::Matrix3d::Identity();

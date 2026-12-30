@@ -1,8 +1,15 @@
 #include <algorithm>
+#include <limits>
+#include <cmath>
 
 #include "eskf_localizer/manager/initialization_manager.hpp"
 
 namespace eskf_localizer {
+namespace {
+constexpr int64_t kInitializationHistoryNs = 6000000000LL;
+constexpr size_t kMaxInitializationImuHistory = 4096;
+constexpr int64_t kSeedImuMaxAgeNs = 50000000LL;
+}
 
 /** @brief Cache a map-to-base pose and preserve the pose message Header time. */
 void InitializationManager::setPose(const Eigen::Vector3d& p, const Eigen::Matrix3d& R, int64_t t)
@@ -111,4 +118,143 @@ Estimate InitializationManager::initial(const Eigen::Vector3d& lever,
   e.P = initialCovariance();
   return e;
 }
+void InitializationManager::recordImuHistory(const ImuSample& sample)
+{
+  if (sample.stamp_ns > 0 &&
+      (imu_history_.empty() || sample.stamp_ns > imu_history_.back().stamp_ns)) {
+    imu_history_.push_back(sample);
+    const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+    while (!imu_history_.empty() && imu_history_.front().stamp_ns < cutoff) {
+      imu_history_.erase(imu_history_.begin());
+    }
+    if (imu_history_.size() > kMaxInitializationImuHistory) {
+      imu_history_.erase(imu_history_.begin(),
+                         imu_history_.begin() +
+                             (imu_history_.size() - kMaxInitializationImuHistory));
+    }
+  }
+}
+
+/** @brief Nearest valid IMU sample for a seed time, within 50 ms. */
+const ImuSample* InitializationManager::imuNear(int64_t target_ns, const ImuSample* latest) const
+{
+  const ImuSample* best = latest;
+  int64_t best_dt =
+      best ? std::abs(best->stamp_ns - target_ns) : std::numeric_limits<int64_t>::max();
+  for (const auto& sample : imu_history_) {
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < best_dt) {
+      best = &sample;
+      best_dt = dt;
+    }
+  }
+  return best_dt <= kSeedImuMaxAgeNs ? best : nullptr;
+}
+
+/**
+ * @brief Select a planar velocity seed at the initialization time.
+ *
+ * The nearest adapter-valid Kistler sample is preferred, with Wheel as the
+ * fallback. Seeds use the same lever-arm physics and observation variance as
+ * the running filter; no synthetic lateral velocity is introduced.
+ */
+InitializationManager::VelocitySeed InitializationManager::velocitySeedAt(int64_t target_ns, const ImuSample* latest,
+                                      const Eigen::Vector3d& imu_in_base,
+                                      const Eigen::Vector3d& optical_in_imu,
+                                      const Eigen::Matrix3d& R_imu_optical) const
+{
+  const OpticalVelocityMeasurement* optical = nullptr;
+  int64_t optical_dt = std::numeric_limits<int64_t>::max();
+  for (const auto& sample : optical_history_) {
+    if (!sample.use_x) {
+      continue;
+    }
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < optical_dt) {
+      optical = &sample;
+      optical_dt = dt;
+    }
+  }
+  const WheelVelocityMeasurement* wheel = nullptr;
+  int64_t wheel_dt = std::numeric_limits<int64_t>::max();
+  for (const auto& sample : wheel_history_) {
+    const int64_t dt = std::abs(sample.stamp_ns - target_ns);
+    if (dt < wheel_dt) {
+      wheel = &sample;
+      wheel_dt = dt;
+    }
+  }
+  const bool use_optical = optical && optical_dt <= InitializationManager::kVelocitySeedWindowNs;
+  const bool use_wheel = wheel && wheel_dt <= InitializationManager::kVelocitySeedWindowNs;
+  if (!use_optical && !use_wheel) {
+    return {};
+  }
+
+  const ImuSample* imu = imuNear(target_ns, latest);
+  if (!imu) {
+    return {};
+  }
+
+  const Eigen::Vector3d omega = imu->omega;
+  VelocitySeed seed;
+  // Kistler is the primary vx source; Wheel only seeds when no usable Kistler
+  // sample covers the window, matching the running Fx arbitration.
+  if (use_optical) {
+    const Eigen::Vector3d v_body =
+        R_imu_optical * Eigen::Vector3d(optical->xy.x(), optical->xy.y(), 0.0) -
+        omega.cross(optical_in_imu);
+    seed.v_map = rotation() * v_body;
+    seed.source = "kistler";
+    seed.vx = optical->xy.x();
+  } else {
+    const Eigen::Vector3d v_body =
+        Eigen::Vector3d(wheel->speed_m_s, 0.0, 0.0) + omega.cross(imu_in_base);
+    seed.v_map = rotation() * v_body;
+    seed.source = "wheel";
+    seed.vx = wheel->speed_m_s;
+  }
+  seed.valid = true;
+  return seed;
+}
+
+/** @brief Retain adapter-valid Kistler samples for later seed selection. */
+void InitializationManager::recordSeedCandidate(const OpticalVelocityMeasurement& sample)
+{
+  if (!sample.status_good || !sample.xy.allFinite() || sample.stamp_ns <= 0 || !sample.use_x) {
+    return;
+  }
+  if (!optical_history_.empty() && sample.stamp_ns < optical_history_.back().stamp_ns) {
+    return;
+  }
+  optical_history_.push_back(sample);
+  const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+  while (!optical_history_.empty() && optical_history_.front().stamp_ns < cutoff) {
+    optical_history_.pop_front();
+  }
+}
+
+/** @brief Retain valid Wheel samples for later seed selection. */
+void InitializationManager::recordSeedCandidate(const WheelVelocityMeasurement& sample)
+{
+  if (!sample.valid || !std::isfinite(sample.speed_m_s) || sample.stamp_ns <= 0) {
+    return;
+  }
+  if (!wheel_history_.empty() && sample.stamp_ns < wheel_history_.back().stamp_ns) {
+    return;
+  }
+  wheel_history_.push_back(sample);
+  const int64_t cutoff = sample.stamp_ns - kInitializationHistoryNs;
+  while (!wheel_history_.empty() && wheel_history_.front().stamp_ns < cutoff) {
+    wheel_history_.pop_front();
+  }
+}
+
+/** @brief Release pre-initialization history once an epoch exists. */
+void InitializationManager::clearHistory()
+{
+  imu_history_.clear();
+  optical_history_.clear();
+  wheel_history_.clear();
+}
+
 } // namespace eskf_localizer
