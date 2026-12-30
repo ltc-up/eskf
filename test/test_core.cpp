@@ -1948,3 +1948,28 @@ TEST(DelayedReplay, OffGridWheelPreservesFreeMotionAndReset)
   EXPECT_EQ(b.current().x.stamp_ns,e.x.stamp_ns);
 }
 }
+
+TEST(StateEstimator, DisableOpticalImmediatelyReleasesWheel)
+{
+  const auto zero = Eigen::Vector3d::Zero();
+  StateEstimator e({}, {}, zero, zero, zero, Eigen::Matrix3d::Identity());
+  initStationaryEstimator(e);
+  OpticalVelocityMeasurement k;
+  k.status_good = true;
+  k.stamp_ns = 2005000000;
+  k.xy << 1.1, .1;
+  e.processOptical(k);
+  ASSERT_TRUE(e.fusion().have_velocity);
+  auto modes = e.modes();
+  modes.use_kistler = false;
+  std::string reason;
+  const auto before = e.current();
+  ASSERT_TRUE(e.setModes(modes, reason));
+  EXPECT_EQ(e.current().P, before.P);
+  EXPECT_EQ(e.current().x.v, before.x.v);
+  EXPECT_FALSE(e.rawMotion(k.stamp_ns).velocity_valid);
+  WheelVelocityMeasurement w{.8, .01, k.stamp_ns + 1000000, true};
+  EXPECT_FALSE(e.processWheel(w, true).wheel_suppressed_by_kistler);
+  EXPECT_TRUE(e.fusion().velocity_from_wheel);
+  EXPECT_FALSE(e.fusion().have_lateral);
+}

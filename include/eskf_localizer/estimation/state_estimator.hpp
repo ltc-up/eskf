@@ -99,10 +99,7 @@ public:
     return modes_.get();
   }
 
-  bool setModes(const SensorModes& modes, std::string& reason)
-  {
-    return modes_.set(modes, reason);
-  }
+  bool setModes(const SensorModes& modes, std::string& reason);
 
   ImuSource imuSource() const
   {

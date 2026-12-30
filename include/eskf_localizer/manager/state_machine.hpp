@@ -35,6 +35,12 @@ struct ReceiveHealth
 class StateMachine
 {
 public:
+  void retireSource(const std::string& name)
+  {
+    accepted_stamps_.erase(name);
+    sources_.erase(name);
+  }
+
   int64_t recentAxisStamp(const char* axis, int64_t stamp) const
   {
     // An observation can arrive before an older IMU callback. Query the

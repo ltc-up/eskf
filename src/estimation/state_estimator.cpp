@@ -394,6 +394,7 @@ StateEstimator::VelocityReports StateEstimator::drainVelocity(int64_t now_ns)
 StateEstimator::VelocityReports
 StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
 {
+  if (!modes_.get().use_kistler) return {};
   if (replay_.current().x.stamp_ns == 0) {
     recordSeedCandidate(sample);
   }
@@ -410,6 +411,7 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
 StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocityMeasurement& sample,
                                                              bool native_wheel)
 {
+  if (!modes_.get().use_wheel_fallback) return {};
   if (replay_.current().x.stamp_ns == 0) {
     recordSeedCandidate(sample);
   }
@@ -611,6 +613,46 @@ void StateEstimator::retryPending(Submission& report)
              result);
     it = pending_observations_.erase(it);
   }
+}
+
+bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
+{
+  const auto old = modes_.get();
+  if (!modes_.set(modes, reason)) return false;
+  const bool optical = old.use_kistler != modes.use_kistler;
+  const bool wheel = old.use_wheel_fallback != modes.use_wheel_fallback;
+  if (!optical && !wheel) return true;
+
+  // Keep the posterior and physical replay events. Retire only live eligibility
+  // and decision records that could resurrect it on a later replay revision.
+  const auto retired = [&](const auto& item) {
+    return (optical && item.source == "KISTLER") || (wheel && item.source == "WHEEL");
+  };
+  decisions_.erase(std::remove_if(decisions_.begin(), decisions_.end(), retired), decisions_.end());
+  pending_observations_.erase(
+      std::remove_if(pending_observations_.begin(), pending_observations_.end(), retired),
+      pending_observations_.end());
+  velocity_input_.reset();
+  clearStationaryEvidence();
+  if (optical) {
+    optical_history_.clear();
+    health_.retireSource("KISTLER");
+    health_.retireSource("KISTLER_VX");
+    health_.retireSource("KISTLER_VY");
+    fusion_.have_lateral = false;
+    fusion_.lateral_stamp_ns = 0;
+  }
+  if (wheel) {
+    wheel_history_.clear();
+    legacy_raw_wheel_valid_ = false;
+    health_.retireSource("WHEEL");
+    health_.retireSource("WHEEL_VX");
+  }
+  if (fusion_.velocity_from_wheel ? wheel : optical) {
+    fusion_.have_velocity = false;
+    fusion_.velocity_stamp_ns = 0;
+  }
+  return true;
 }
 
 void StateEstimator::resetFusionCache()
