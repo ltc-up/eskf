@@ -122,6 +122,10 @@ void EskfNode::createSubscriptions()
         const auto epoch = input_epoch_.load(std::memory_order_acquire);
         enqueueInput(epoch, [this, x] { onLidar(x); }, false, "LIDAR");
       });
+  const auto own_pose = get_node_topics_interface()->resolve_topic_name(
+      get_parameter("topics.pose_with_covariance").as_string());
+  if (own_pose == lidar_sub_->get_topic_name())
+    throw std::invalid_argument("Map input cannot consume this node's posterior");
   gnss_sub_ = create_subscription<vectornav_msgs::msg::GpsGroup>(
       get_parameter("topics.gnss").as_string(),
       10,

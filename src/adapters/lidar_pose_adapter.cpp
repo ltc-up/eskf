@@ -33,18 +33,17 @@ bool LidarPoseAdapter::convert(const geometry_msgs::msg::PoseWithCovarianceStamp
     const double c = m.pose.covariance[i * 7];
     const double invalid_sentinel =
         i < 3 ? kMaximumPositionCovarianceSentinel : kMaximumAngleCovarianceSentinel;
-    if (!std::isfinite(c) || c <= 0.) {
+    if (!std::isfinite(c) || c <= 0. || c >= invalid_sentinel) {
       std::ostringstream message;
       message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c
               << " sentinel=" << invalid_sentinel;
       reason = message.str();
       return false;
     }
-    if (c >= invalid_sentinel) {
-      std::ostringstream message;
-      message << "COVARIANCE_DIAGONAL_INVALID index=" << i << " value=" << c
-              << " sentinel=" << invalid_sentinel;
-      reason = message.str();
+  }
+  for (double entry : m.pose.covariance) {
+    if (!std::isfinite(entry)) {
+      reason = "NONFINITE_COVARIANCE";
       return false;
     }
   }

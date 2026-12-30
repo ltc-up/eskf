@@ -41,3 +41,36 @@ ros2 launch eskf_localizer eskf_localizer.launch.py start_ahrs:=false
 ## 参数原则
 
 保留部署需要的源开关、话题、GNSS 时间与 AUTO 区域、IMU 超时、硬件能力、TF 回退；算法内部门槛不再通过场景 YAML 扫描。legacy_fixed NDT 原 0.25 m²、姿态 1°，移除 ROS 层无效的 position_variance/attitude_stddev 入口及已经退役的自适应模式。旧实验需使用原 commit/config。未完成的控制阻塞详见历史 FA82 报告。
+
+## 单活地图前端
+
+通过 topics.lidar_pose 或 remap 接入一个可靠、volatile、深度 10 的
+geometry_msgs/msg/PoseWithCovarianceStamped 发布者。默认仍用 /localization/ndt_pose。
+Header 为扫描物理时刻，frame_id 必须为 map，完整六自由度位姿表示 map 中的
+base_link，平移为米，姿态为单位四元数。前端负责地图原点、时间同步和传感器换点。
+Seed 可选。禁止回灌本节点后验。启动时检查直接同名回路，转发回路和多个发布者需在部署时排除。
+
+协方差按 ROS 行优先 x,y,z,roll,pitch,yaw 表达，地图固定轴，单位 m、rad。
+必须有限，位置对角在 (0,100) m²，角度对角在 (0,50) rad²。仅作有效性标记与溯源，
+不使用输入矩阵定权，不宣称其正定或已标定。后端固定位置方差 0.25 m²、姿态标准差 1°，
+先全维门控再按运动证据投影。旧 lidar.mode 和 lidar.pose_observation 仅允许原固定值；
+旧 extrinsics.lidar_* 仅兼容旧参数文件，不查询激光 TF。
+
+前端失败应停发。局部 odom、帧间增量、map 到传感器、补零低维结果、未处理共享 IMU
+相关性的后验均不可接入。消息本身不含 child frame、搜索代次或相关性，部署方必须验证。
+
+## 故障与恢复
+
+- 双路 Header 已越过可桥接区间、时钟回拨或运行中切换时钟域时，停发并锁止。
+  停车确认后结束旧进程，清除上游旧队列及保留初值，重新启动并用本代真值证据初始化与激活。
+  不支持行驶中跨缺口复位。失联期间即使未确定永久断档也必须检查输出年龄。
+- 初值话题只用于首次初始化。运行中只接受显式 relocalize 服务，需确认静止、
+  新鲜运动证据、新扫描及与扫描调试结果一致的 ENU 位姿。先等扫描结果再调用。
+  上游没有搜索 ID，重复同位姿无法证明唯一对应关系。
+- /diagnostics 的 eskf_localizer/output_trust 报告共用资格。Raw 仍可作为隔离诊断流，
+  不得以收到 Raw 判定可用。暂停或超过 50 ms 未更新时不可用。下游必须独立检查
+  Header 和接收超时，100 ms 周期诊断不能代替实时看门狗。高速缺任一光学轴、
+  持续 IMU 冲突、LOST 会锁止信任，停发再启动不会清锁。D 还需逐帧检查 D_health。
+- 同 Header 先评估选中的光学行，再评估 Wheel，最终按重放修订归属。已发布历史不补发。
+  地图策略诊断报告最近全权重水平观测、当前行数和两轴信息。低速受限时用速度和
+  XY 方差和判断降级，门限仍待整车验证。

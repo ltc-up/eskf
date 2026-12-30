@@ -119,6 +119,17 @@ TEST(Adapters, LidarRejectedSentinel)
   EXPECT_TRUE(adapter.convert(m, out, reason));
   EXPECT_EQ(reason, "VALID");
   EXPECT_EQ(out.stamp_ns, 1000000000LL);
+  m.header.frame_id = "odom";
+  EXPECT_FALSE(adapter.convert(m, out, reason));
+  m.header.frame_id = "map";
+  m.header.stamp.sec = 0;
+  EXPECT_FALSE(adapter.convert(m, out, reason));
+  m.header.stamp.sec = 1;
+  m.pose.pose.orientation.w = 0.;
+  EXPECT_FALSE(adapter.convert(m, out, reason));
+  m.pose.pose.orientation.w = 1.;
+  m.pose.covariance[1] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(adapter.convert(m, out, reason));
 }
 
 TEST(Adapters, LidarWholeFrameSentinelAndFinitePosition)
@@ -375,6 +386,34 @@ TEST(MessageTime, MalformedTimeCannotAliasManualZero)
 class InputQueueTest : public ::testing::Test
 {
 protected:
+  void publishMapPose(EskfNode& node)
+  {
+    auto& filter = *node.estimator_;
+    ImuSample u;
+    u.force.z() = 9.80665;
+    u.stamp_ns = 2000000000;
+    filter.processSelectedImu(u);
+    ASSERT_TRUE(filter.acceptInitialPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 0));
+    ASSERT_TRUE(filter.initializeIfReady());
+    using Pose = geometry_msgs::msg::PoseWithCovarianceStamped;
+    auto frontend = std::make_shared<rclcpp::Node>("independent_matcher");
+    auto writer = frontend->create_publisher<Pose>("/test/map_match", 10);
+    Pose pose;
+    pose.header.frame_id = "map";
+    pose.header.stamp.sec = 2;
+    pose.header.stamp.nanosec = 1000000;
+    pose.pose.pose.orientation.w = 1.;
+    for (int i = 0; i < 6; ++i) pose.pose.covariance[7 * i] = .25;
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node.get_node_base_interface());
+    for (int i = 0; i < 200 && !filter.fusion().lidar_stamp_ns; ++i) {
+      if (writer->get_subscription_count()) writer->publish(pose);
+      executor.spin_some();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_EQ(filter.fusion().lidar_stamp_ns, 2001000000);
+  }
+
   void checkRewind(EskfNode& node)
   {
     ASSERT_NE(node.restart_reason_, nullptr);
@@ -578,6 +617,18 @@ protected:
     expect_rejected(unknown);
   }
 };
+
+TEST_F(InputQueueTest, SingleIndependentMapFrontendWithoutSeed)
+{
+  rclcpp::init(0, nullptr);
+  {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("topics.lidar_pose", std::string("/test/map_match"));
+    EskfNode node(options);
+    publishMapPose(node);
+  }
+  rclcpp::shutdown();
+}
 
 TEST_F(InputQueueTest, GnssIsolationDelayAndReentry)
 {

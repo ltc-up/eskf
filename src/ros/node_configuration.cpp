@@ -98,19 +98,14 @@ void EskfNode::declareParameters()
   declare_startup("extrinsics.vectornav_ant1",
                     std::vector<double>{3.247, 0., 0.583, 0., 0., 0., 1.});
   declare_startup("extrinsics.vectornav", std::vector<double>{1.677, 0., 0.056, 1., 0., 0., 0.});
-  declare_startup(
-      "extrinsics.lidar_front",
-      std::vector<double>{
-          2.308, 0., 0.666, -0.7019102036, -0.0008611177, -0.7122609284, 0.0023862871});
-  declare_startup(
-      "extrinsics.lidar_left",
-      std::vector<double>{
-          1.640, 0.190, 0.737, -0.3516801814, -0.6105421494, -0.3522360302, 0.6160268767});
-  declare_startup(
-      "extrinsics.lidar_right",
-      std::vector<double>{
-          1.640, -0.190, 0.737, 0.3546162544, -0.6098349929, 0.3542029976, 0.6139127219});
   for (const auto& [key, value] : get_node_parameters_interface()->get_parameter_overrides()) {
+    // Older parameter dumps include front-end transforms. Accept the keys
+    // only for migration; a base_link observation never uses lidar TF.
+    if (key == "extrinsics.lidar_front" || key == "extrinsics.lidar_left" ||
+        key == "extrinsics.lidar_right") {
+      declare_startup(key.c_str(), std::vector<double>{});
+      continue;
+    }
     if (!has_parameter(key) && key != "use_sim_time")
       throw std::invalid_argument("Unknown ESKF parameter: " + key);
   }
@@ -126,9 +121,6 @@ void EskfNode::configureCore()
   const auto& optical = extrinsics_->get("kistler").T_base_sensor;
   const auto& antenna = extrinsics_->get("vectornav_ant1").T_base_sensor;
   const auto& vn = extrinsics_->get("vectornav").T_base_sensor;
-  extrinsics_->get("lidar_front");
-  extrinsics_->get("lidar_left");
-  extrinsics_->get("lidar_right");
   imu_in_base_ = imu.translation();
   bosch_adapter_ = std::make_unique<ImuAdapter>(imu.rotation());
   vectornav_adapter_ = std::make_unique<ImuAdapter>(vn.rotation());
