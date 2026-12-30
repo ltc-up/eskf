@@ -62,7 +62,6 @@
       vectornav_imu: /flyeagle/vectornav/raw/imu
     use_gnss: 0
     use_kistler: true
-    use_legacy_wheel_twist: false
     use_lidar_pose: true
     use_vectornav_fallback: true
     use_wheel_fallback: true

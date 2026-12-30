@@ -657,8 +657,7 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
                    input.wheel_enabled,
                    out.vx_source == "Wheel",
                    true,
-                   100000000LL,
-                   input.legacy_wheel_input ? "LEGACY_WHEEL_TWIST" : "WHEEL");
+                   100000000LL);
   out.sources["LIDAR"].status = source_state(
       "LIDAR", input.lidar_enabled, accepted_fresh("LIDAR", 1000000000LL), false, 1000000000LL);
   if(input.radar_enabled) out.sources["RADAR"].status = source_state(

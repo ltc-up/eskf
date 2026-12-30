@@ -40,9 +40,6 @@ void EskfNode::declareParameters()
   declare_startup("radar.sync_tolerance_ms", 5.0);
   declare_startup("nhc.directional_sim_zero_bin", false);
   declare_startup("topics.wheel", std::string("/vehicle/eav26_bsu/wheels_speed"));
-  declare_startup("topics.legacy_wheel_twist", std::string("/localization/wheel_velocity"));
-  declare_startup("topics.legacy_wheel_source",
-                    std::string("/flyeagle/a2rl/eav25_bsu/wheels_speed_01"));
   declare_startup("topics.steering", std::string("/vehicle/eav26_bsu/psa_status"));
   declare_startup("topics.gnss", std::string("/vectornav/raw/gps"));
   declare_startup("topics.lidar_pose", std::string("/localization/ndt_pose"));
@@ -83,7 +80,6 @@ void EskfNode::declareParameters()
   declare_startup("gnss.auto_region.maximum_station_m", 0.0);
   declare_parameter("use_kistler", true);
   declare_parameter("use_wheel_fallback", true);
-  declare_parameter("use_legacy_wheel_twist", false);
   declare_startup("use_vectornav_fallback", true);
   declare_startup("imu.bosch_timeout_ms", 50.0);
   declare_startup("imu.pair_window_ms", 10.0);
@@ -119,6 +115,19 @@ void EskfNode::declareParameters()
       if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>())
         throw std::invalid_argument("retired low-speed Kistler research mode");
       declare_startup(key.c_str(), false);
+      continue;
+    }
+    if (key == "use_legacy_wheel_twist") {
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_BOOL || value.get<bool>())
+        throw std::invalid_argument("EAV25 wheel input retired; use EAV26 native wheel input");
+      declare_startup(key.c_str(), false);
+      continue;
+    }
+    if (key == "topics.legacy_wheel_twist" || key == "topics.legacy_wheel_source") {
+      if (value.get_type() != rclcpp::ParameterType::PARAMETER_STRING)
+        throw std::invalid_argument("invalid retired wheel topic setting");
+      // Respect old archived YAML schema without creating a subscription.
+      declare_startup(key.c_str(), value.get<std::string>());
       continue;
     }
     if (!has_parameter(key) && key != "use_sim_time")
@@ -223,7 +232,6 @@ void EskfNode::configureCore()
   m.use_gnss = static_cast<int>(gnss_mode);
   m.use_kistler = get_parameter("use_kistler").as_bool();
   m.use_wheel_fallback = get_parameter("use_wheel_fallback").as_bool();
-  use_legacy_wheel_twist_.store(get_parameter("use_legacy_wheel_twist").as_bool());
   std::string why;
   if (!estimator_->setModes(m, why)) {
     throw std::runtime_error(why);
@@ -260,8 +268,6 @@ void EskfNode::registerParameterCallback()
         m.use_kistler = x.as_bool();
       } else if (x.get_name() == "use_wheel_fallback") {
         m.use_wheel_fallback = x.as_bool();
-      } else if (x.get_name() == "use_legacy_wheel_twist") {
-        use_legacy_wheel_twist_.store(x.as_bool());
       } else if (x.get_name() == "use_sim_time") {
         if (simulation_time_ != x.as_bool()) requireRestart("CLOCK_DOMAIN_RESTART_REQUIRED");
         simulation_time_ = x.as_bool();
@@ -271,7 +277,7 @@ void EskfNode::registerParameterCallback()
     for (const auto& x : p) {
       const auto name = x.get_name();
       if (name == "use_lidar_pose" || name == "use_gnss" || name == "use_kistler" ||
-          name == "use_wheel_fallback" || name == "use_legacy_wheel_twist" ||
+          name == "use_wheel_fallback" ||
           name == "use_sim_time") {
         pending_radar_.clear();
         break;
@@ -300,8 +306,7 @@ typename rclcpp::Subscription<Msg>::SharedPtr EskfNode::subscribeQueued(
 void EskfNode::createSubscriptions()
 {
   for (const char* source : {"IMU_BOSCH", "IMU_VECTORNAV", "LIDAR", "GNSS",
-                             "KISTLER", "KISTLER_STATUS", "WHEEL",
-                             "LEGACY_WHEEL_TWIST", "LEGACY_WHEEL_RAW"}) {
+                             "KISTLER", "KISTLER_STATUS", "WHEEL"}) {
     estimator_->expectSource(source);
   }
   const auto topic = [this](const char* key) { return get_parameter(key).as_string(); };
@@ -345,10 +350,6 @@ void EskfNode::createSubscriptions()
   }
   wheel_sub_ = subscribeQueued<eav26_bsu_msgs::msg::WheelSpeed>(
       topic("topics.wheel"), reliable, &EskfNode::onWheel, "WHEEL");
-  legacy_wheel_sub_ = subscribeQueued<geometry_msgs::msg::TwistWithCovarianceStamped>(
-      topic("topics.legacy_wheel_twist"), reliable, &EskfNode::onLegacyWheelTwist, "LEGACY_WHEEL_TWIST");
-  legacy_wheel_source_sub_ = subscribeQueued<eav25_bsu_msgs::msg::Wheels_Speed_01>(
-      topic("topics.legacy_wheel_source"), sensor, &EskfNode::onLegacyWheelSource, "LEGACY_WHEEL_RAW");
   steering_sub_ = subscribeQueued<eav26_bsu_msgs::msg::PsaStatus>(
       topic("topics.steering"), reliable, &EskfNode::onSteering, "STEERING");
   planner_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(

@@ -128,49 +128,4 @@ VelocitySelection VelocityInputManager::drain(int64_t now_ns, bool use_kistler, 
   return selected;
 }
 
-bool VelocityInputManager::observeLegacyRaw(uint64_t stamp_ns, double left_rad_s,
-                                              std::chrono::steady_clock::time_point received)
-{
-  if (stamp_ns <= latest_legacy_raw_wheel_ns_) return true;
-  latest_legacy_raw_wheel_ns_ = stamp_ns;
-  last_legacy_raw_wheel_steady_ = received;
-  legacy_raw_wheel_valid_ = std::isfinite(left_rad_s) && left_rad_s >= 0.0 && left_rad_s <= 409.5;
-  return legacy_raw_wheel_valid_;
-}
-
-const char* VelocityInputManager::legacyRejection(const WheelVelocityMeasurement& sample, bool frame_valid,
-                                                    std::chrono::steady_clock::time_point received,
-                                                    int64_t frontier_ns) const
-{
-  constexpr int64_t kToleranceNs = 250000000LL;
-  constexpr int64_t kRawFreshNs = 100000000LL;
-  if (!frame_valid) return "LEGACY_FRAME_INVALID";
-  if (!sample.valid) return "LEGACY_FIELDS_INVALID";
-  if (sample.stamp_ns <= last_legacy_wheel_output_ns_) return "LEGACY_OUTPUT_DUPLICATE";
-  if (latest_legacy_raw_wheel_ns_ == 0 || !legacy_raw_wheel_valid_ ||
-      last_legacy_raw_wheel_steady_.time_since_epoch().count() == 0 ||
-      received - last_legacy_raw_wheel_steady_ > std::chrono::nanoseconds(kRawFreshNs))
-    return "LEGACY_RAW_SOURCE_UNSEEN";
-  if (latest_legacy_raw_wheel_ns_ <= last_legacy_fused_raw_wheel_ns_) return "LEGACY_RAW_SAMPLE_DUPLICATE";
-  const int64_t raw_delta_ns = static_cast<int64_t>(latest_legacy_raw_wheel_ns_) - sample.stamp_ns;
-  if (std::abs(raw_delta_ns) > kToleranceNs) return "LEGACY_CLOCK_OR_SOURCE_SKEW";
-  if (frontier_ns > 0 && std::abs(sample.stamp_ns - frontier_ns) > kToleranceNs)
-    return "LEGACY_FILTER_TIME_SKEW";
-  return nullptr;
-}
-
-void VelocityInputManager::confirmLegacyInput(int64_t stamp_ns)
-{
-  last_legacy_wheel_output_ns_ = stamp_ns;
-  last_legacy_fused_raw_wheel_ns_ = latest_legacy_raw_wheel_ns_;
-}
-
-void VelocityInputManager::resetLegacy()
-{
-  latest_legacy_raw_wheel_ns_ = 0;
-  last_legacy_fused_raw_wheel_ns_ = 0;
-  last_legacy_wheel_output_ns_ = 0;
-  last_legacy_raw_wheel_steady_ = {};
-  legacy_raw_wheel_valid_ = false;
-}
 } // namespace eskf_localizer

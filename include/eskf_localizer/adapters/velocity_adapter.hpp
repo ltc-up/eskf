@@ -5,7 +5,7 @@
 
 #include <eav25_bsu_msgs/msg/kistler.hpp>
 #include <eav26_bsu_msgs/msg/wheel_speed.hpp>
-#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
+#include <eav26_bsu_msgs/msg/psa_status.hpp>
 
 #include "eskf_localizer/measurements/optical_velocity.hpp"
 #include "eskf_localizer/measurements/wheel_velocity.hpp"
@@ -17,7 +17,7 @@ inline constexpr double kWheelRadiusM = 0.30672;
  *
  * Kistler velocities are consumed from raw `velocity_raw` fields in m/s;
  * WheelSpeed angular rates are converted using the production radius and
- * steering correction. Arbitration is applied by `EskfNode`, so each velocity
+ * steering correction. Arbitration is applied by `VelocityInputManager`, so each velocity
  * source enters the filter at most once for a given comparison window.
  */
 class VelocityAdapter
@@ -50,15 +50,15 @@ public:
   WheelVelocityMeasurement wheel(const eav26_bsu_msgs::msg::WheelSpeed& msg,
                                  double steering_rad) const;
 
-  /**
-   * @brief Copy legacy wheel node's already converted base_link vx and variance.
-   * @param msg 100 Hz legacy output; its Header stamp is publication time, not raw CAN time.
-   * @return Direct longitudinal observation; no wheel, steering, or lever-arm conversion occurs.
-   */
-  WheelVelocityMeasurement
-  legacyTwist(const geometry_msgs::msg::TwistWithCovarianceStamped& msg) const;
+  // ROS protocol fields are mapped here, never in the estimator.
+  void setSteering(const eav26_bsu_msgs::msg::PsaStatus& msg);
+  WheelVelocityMeasurement wheel(const eav26_bsu_msgs::msg::WheelSpeed& msg) const
+  {
+    return wheel(msg, steering_input_);
+  }
 
 private:
+  double steering_input_ = 0.;
   /// Newest KistlerStatus sample; `stst == 0` is healthy, -1 means unseen.
   int64_t status_stamp_ns_ = 0;
   /// Latest Kistler data timestamp examined, including invalid packets.

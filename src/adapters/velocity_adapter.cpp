@@ -1,4 +1,6 @@
 #include <cmath>
+#include <algorithm>
+#include <array>
 
 #include "eskf_localizer/adapters/velocity_adapter.hpp"
 #include "eskf_localizer/adapters/message_utils.hpp"
@@ -93,19 +95,20 @@ WheelVelocityMeasurement VelocityAdapter::wheel(const eav26_bsu_msgs::msg::Wheel
   const double steering_angle_rad = kSteeringScaleRadPerUnit * steering;
   z.speed_m_s = mean_rear_wheel_rate_rad_s * kWheelRadiusM * std::cos(steering_angle_rad);
   z.valid = z.stamp_ns > 0 && std::isfinite(z.speed_m_s);
+  std::array<double, 4> rates{{m.fl_rad_s, m.fr_rad_s, m.rl_rad_s, m.rr_rad_s}};
+  const bool raw_ok = std::all_of(rates.begin(), rates.end(), [](double x) {
+    return std::isfinite(x) && std::abs(x) <= 409.5;
+  });
+  if (raw_ok) {
+    std::sort(rates.begin(), rates.end());
+    z.raw_median_mps = kWheelRadiusM * (rates[1] + rates[2]) * .5;
+    z.raw_max_mps = kWheelRadiusM * std::max(std::abs(rates.front()), std::abs(rates.back()));
+  }
   return z;
 }
 
-/** @brief Preserve the legacy node's base_link vx, covariance, and publication Header time. */
-WheelVelocityMeasurement
-VelocityAdapter::legacyTwist(const geometry_msgs::msg::TwistWithCovarianceStamped& msg) const
+void VelocityAdapter::setSteering(const eav26_bsu_msgs::msg::PsaStatus& msg)
 {
-  WheelVelocityMeasurement measurement;
-  measurement.stamp_ns = stampNs(msg.header.stamp);
-  measurement.speed_m_s = msg.twist.twist.linear.x;
-  measurement.variance = msg.twist.covariance[0];
-  measurement.valid = measurement.stamp_ns > 0 && std::isfinite(measurement.speed_m_s) &&
-                      std::isfinite(measurement.variance) && measurement.variance >= 0.0;
-  return measurement;
+  steering_input_ = msg.actual_pos_rad;
 }
 } // namespace eskf_localizer

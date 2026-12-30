@@ -195,7 +195,7 @@ TEST(Initialization, KistlerSeedPreferredOverNearerWheelSample)
   wheel.stamp_ns = 1999000000LL; // Closer to the IMU time than the Kistler sample.
   wheel.speed_m_s = 13.0;
   wheel.valid = true;
-  estimator.processWheel(wheel, true);
+  estimator.processWheel(wheel);
 
   ASSERT_TRUE(estimator.acceptInitialPose(Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), 0));
   ASSERT_TRUE(estimator.initializeIfReady());
@@ -248,7 +248,7 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   ASSERT_TRUE(first.completed[0].fused);
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kLater);
   const auto before =
-      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, 0.0, 0.0);
   ASSERT_EQ(before.sources.at("LIDAR").events.accepted, 1u);
   ASSERT_EQ(before.sources.at("LIDAR").events.rejected, 0u);
 
@@ -262,7 +262,7 @@ TEST(Replay, RevisionRepairsLidarHealthAndFusionCache)
   EXPECT_EQ(estimator.fusion().lidar_stamp_ns, kEarlier);
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
   const auto after =
-      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, 0.0, 0.0);
   EXPECT_EQ(after.sources.at("LIDAR").events.accepted, 1u);
   EXPECT_EQ(after.sources.at("LIDAR").events.rejected, 1u);
   EXPECT_EQ(after.sources.at("LIDAR").events.last_good_ns, kEarlier);
@@ -297,7 +297,7 @@ TEST(Replay, RevisionRestoresEarlierRejectedLidarObservation)
   EXPECT_TRUE(std::isfinite(estimator.fusion().lidar_nis));
   EXPECT_NEAR(estimator.fusion().lidar_covariance.x(), 0.25, 1e-12);
   const auto after =
-      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, false, 0.0, 0.0);
+      estimator.status(kLater, std::chrono::steady_clock::now(), false, 0, false, 0.0, 0.0);
   EXPECT_EQ(after.sources.at("LIDAR").events.accepted, 2u);
   EXPECT_EQ(after.sources.at("LIDAR").events.rejected, 0u);
   EXPECT_EQ(after.sources.at("LIDAR").events.last_good_ns, kLater);
@@ -341,7 +341,7 @@ TEST(Replay, VelocityAxisHealthAndActivationFollowRevisedDecision)
       const auto inserted = estimator.submit({earlier, 101, pose}, "LIDAR");
       ASSERT_EQ(inserted.completed.size(), 1u);
       ASSERT_TRUE(inserted.completed.front().fused);
-      const auto after = estimator.status(later, now, false, 0, false, false, 0.0, 0.0);
+      const auto after = estimator.status(later, now, false, 0, false, 0.0, 0.0);
       const auto check = [&](const char* source) {
         const auto& health = after.sources.at(source).events;
         EXPECT_EQ(health.accepted, restore ? 1u : 0u);
@@ -479,7 +479,7 @@ TEST(Initialization, HistoricalPoseRejectedOnImuHistoryHoleAndCleared)
   EXPECT_NEAR(estimator.current().x.p.x(), 1.0, 1e-9);
 }
 
-TEST(Initialization, ValidatedLegacyWheelCanSeedBeforeKistlerIsAvailable)
+TEST(Initialization, NativeWheelCanSeedBeforeKistlerIsAvailable)
 {
   StateEstimator estimator(ImuInputManager::Config{},
                            ImuNoise{},
@@ -499,8 +499,8 @@ TEST(Initialization, ValidatedLegacyWheelCanSeedBeforeKistlerIsAvailable)
   wheel.speed_m_s = 2.0;
   wheel.variance = 0.04;
   wheel.valid = true;
-  estimator.observeLegacyWheelRaw(wheel.stamp_ns, 2.0, received);
-  estimator.processLegacyWheel(wheel, true, received);
+  wheel.received = received;
+  estimator.processWheel(wheel);
 
   ASSERT_TRUE(estimator.acceptInitialPose(
       Eigen::Vector3d(10.0, 20.0, 0.0), Eigen::Matrix3d::Identity(), wheel.stamp_ns));
@@ -671,7 +671,7 @@ TEST(StateMachine, PausedSimClockKeepsHeaderFreshAndResumesOnAdvance)
   EXPECT_FALSE(machine.activation(input, t0 + std::chrono::milliseconds(400)).allowed);
 }
 
-TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
+TEST(StateMachine, WarnSeverityAndNativeWheelReceiveChannelAreConsistent)
 {
   StateMachine machine;
   const auto steady_now = std::chrono::steady_clock::now();
@@ -688,15 +688,13 @@ TEST(StateMachine, WarnSeverityAndLegacyWheelReceiveChannelAreConsistent)
   EXPECT_EQ(snapshot.sources.at("LIDAR").ros_level, 2U);
 
   input.wheel_enabled = true;
-  input.legacy_wheel_input = true;
   machine.record("WHEEL_VX", true, input.tracking.now_ns, "ACCEPT");
   machine.expectSource("WHEEL");
-  machine.recordReceived("LEGACY_WHEEL_TWIST", steady_now);
+  machine.recordReceived("WHEEL", steady_now);
   snapshot = machine.status(input);
   EXPECT_EQ(snapshot.vx_source, "Wheel");
   EXPECT_EQ(snapshot.sources.at("WHEEL").status, "ACTIVE");
-  EXPECT_EQ(snapshot.receives.at("WHEEL").status, "NO_RX");
-  EXPECT_EQ(snapshot.receives.at("LEGACY_WHEEL_TWIST").status, "RX");
+  EXPECT_EQ(snapshot.receives.at("WHEEL").status, "RX");
 }
 
 TEST(VelocityInputManager, HighKistlerSuppressesWheelAndLowKistlerKeepsVy)
@@ -1796,12 +1794,12 @@ TEST(StateEstimator, OpticalOwnsExactHeaderAndWheelRemainsReplayable)
     k.stamp_ns = w.stamp_ns = 2005000000;
     k.xy.x() = w.speed_m_s = 1.1;
     if (wheel_first) {
-      e.processWheel(w, true);
+      e.processWheel(w);
       ASSERT_TRUE(e.fusion().have_velocity);
     }
     e.processOptical(k);
     if (!wheel_first) {
-      const auto wheel = e.processWheel(w, true);
+      const auto wheel = e.processWheel(w);
       ASSERT_EQ(wheel.reports.size(), 1u);
       ASSERT_EQ(wheel.reports[0].completed.size(), 1u);
       EXPECT_EQ(wheel.reports[0].completed[0].result.reason, "VELOCITY_X_ALREADY_FUSED");
@@ -1994,7 +1992,7 @@ TEST(StateEstimator, DisableOpticalImmediatelyReleasesWheel)
   EXPECT_EQ(e.current().x.v, before.x.v);
   EXPECT_FALSE(e.rawMotion(k.stamp_ns).velocity_valid);
   WheelVelocityMeasurement w{.8, .01, k.stamp_ns + 1000000, true};
-  EXPECT_FALSE(e.processWheel(w, true).wheel_suppressed_by_kistler);
+  EXPECT_FALSE(e.processWheel(w).wheel_suppressed_by_kistler);
   EXPECT_TRUE(e.fusion().velocity_from_wheel);
   EXPECT_FALSE(e.fusion().have_lateral);
 }
@@ -2011,9 +2009,9 @@ TEST(StateEstimator, EqualHeaderIsIndependentOfArrival)
     k.stamp_ns = 2005000000;
     k.xy << 1.1, .1;
     WheelVelocityMeasurement w{.8, .01, k.stamp_ns, true};
-    if (wheel_first) e.processWheel(w, true);
+    if (wheel_first) e.processWheel(w);
     e.processOptical(k);
-    if (!wheel_first) e.processWheel(w, true);
+    if (!wheel_first) e.processWheel(w);
     EXPECT_FALSE(e.fusion().velocity_from_wheel);
     if (!wheel_first) first = e.current();
     else {
@@ -2038,7 +2036,7 @@ TEST(StateEstimator, DelayedWheelUsesOnlyPrecedingOpticalEvidence)
     k.stamp_ns = 2011000000;
     e.processOptical(k);
     WheelVelocityMeasurement w{.8, .01, 2005000000, true};
-    EXPECT_EQ(e.processWheel(w, true).wheel_suppressed_by_kistler, previous);
+    EXPECT_EQ(e.processWheel(w).wheel_suppressed_by_kistler, previous);
   }
 }
 

@@ -84,7 +84,7 @@ void EskfNode::onKistlerStatus(eav25_bsu_msgs::msg::KistlerStatus::SharedPtr msg
 void EskfNode::onSteering(eav26_bsu_msgs::msg::PsaStatus::SharedPtr msg)
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  steering_rad_ = msg->actual_pos_rad;
+  velocity_adapter_.setSteering(*msg);
 }
 
 void EskfNode::receivePlanner(std_msgs::msg::Float32MultiArray::SharedPtr msg)
@@ -821,60 +821,21 @@ void EskfNode::onGlobalInitFinalPose(const geometry_msgs::msg::PoseStamped::Shar
 /** @brief Convert EAV26 raw wheel rates and use them only as longitudinal fallback. */
 void EskfNode::onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr m)
 {
-  if (use_legacy_wheel_twist_.load()) {
-    return;
-  }
   if (!estimator_->modes().use_wheel_fallback) {
     return;
   }
   std::lock_guard<std::mutex> l(mutex_);
-  auto z = velocity_adapter_.wheel(*m, steering_rad_);
-  {
-    std::array<double, 4> rates{{m->fl_rad_s, m->fr_rad_s, m->rl_rad_s, m->rr_rad_s}};
-    const bool raw_ok = std::all_of(rates.begin(), rates.end(), [](double x) {
-      return std::isfinite(x) && std::abs(x) <= 409.5;
-    });
-    if (raw_ok) {
-      auto sorted = rates;
-      std::sort(sorted.begin(), sorted.end());
-      z.raw_median_mps = kWheelRadiusM * (sorted[1] + sorted[2]) * .5;
-      z.raw_max_mps = kWheelRadiusM * std::max(std::abs(sorted.front()), std::abs(sorted.back()));
-    }
-  }
+  auto z = velocity_adapter_.wheel(*m);
   if (!z.valid) {
     estimator_->record("WHEEL", false, z.stamp_ns, "MESSAGE_INVALID");
     return;
   }
   z.received = event_received_;
-  const auto primary = estimator_->processWheel(z, true);
+  const auto primary = estimator_->processWheel(z);
   publishVelocityReports(primary);
   const auto primary_drain = estimator_->drainVelocity(z.stamp_ns);
   publishVelocityReports(primary_drain);
 }
-
-/**
- * @brief Consume the old EAV25 node's base_link longitudinal velocity without reconversion.
- * @note The Twist Header is the legacy node publication time; raw CAN identity is checked
- *       against the separately observed EAV25 timestamp before one fusion per source packet.
- */
-void EskfNode::onLegacyWheelTwist(
-    const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr message)
-{
-  if (!use_legacy_wheel_twist_.load() || !estimator_->modes().use_wheel_fallback) {
-    return;
-  }
-  std::lock_guard<std::mutex> lock(mutex_);
-  const auto measurement = velocity_adapter_.legacyTwist(*message);
-  const auto callback_steady = event_received_;
-  const auto reports = estimator_->processLegacyWheel(
-      measurement, message->header.frame_id == "base_link", callback_steady);
-  publishVelocityReports(reports);
-  if (reports.should_drain) {
-    const auto primary_drain = estimator_->drainVelocity(measurement.stamp_ns);
-    publishVelocityReports(primary_drain);
-  }
-}
-
 
 /** Accept only a complete, unique, low-speed synchronized radar velocity observation.
  * Header is the latest of the four physical headers, never arrival time. */
@@ -970,18 +931,6 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     addEvent({t, estimator_->nextEventId(), z}, "RADAR");
     return;
   }
-}
-
-/** Track EAV25 raw packet identity; conversion remains in the legacy node. */
-void EskfNode::onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::SharedPtr message)
-{
-  if (!use_legacy_wheel_twist_.load()) {
-    return;
-  }
-  std::lock_guard<std::mutex> lock(mutex_);
-  const auto callback_steady = event_received_;
-  estimator_->observeLegacyWheelRaw(
-      message->timestamp.nanoseconds, message->wss_speed_fl_rad_s, callback_steady);
 }
 
 } // namespace eskf_localizer

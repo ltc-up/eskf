@@ -7,7 +7,6 @@
     use_gnss: 0  # 0=OFF, 1=ON, 2=AUTO
     use_kistler: true
     use_wheel_fallback: true
-    use_legacy_wheel_twist: false  # EAV26 native rear-wheel CAN
     use_vectornav_fallback: true
     gnss:
       # Retain the FA82 measured real-car timing calibration; OFF by default.

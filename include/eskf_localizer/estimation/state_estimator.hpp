@@ -217,7 +217,6 @@ public:
                                       bool active,
                                       int64_t active_elapsed_ns,
                                       bool sim_paused,
-                                      bool legacy_wheel_input,
                                       double planner_traj,
                                       double planner_s,
                                       bool activation_requested = false,
@@ -254,13 +253,7 @@ public:
   }
 
   VelocityReports processOptical(const OpticalVelocityMeasurement& sample);
-  VelocityReports processWheel(const WheelVelocityMeasurement& sample, bool native_wheel);
-  void observeLegacyWheelRaw(uint64_t source_stamp_ns,
-                             double left_rad_s,
-                             std::chrono::steady_clock::time_point received);
-  VelocityReports processLegacyWheel(const WheelVelocityMeasurement& sample,
-                                     bool frame_valid,
-                                     std::chrono::steady_clock::time_point received);
+  VelocityReports processWheel(const WheelVelocityMeasurement& sample);
   VelocityReports drainVelocity(int64_t now_ns);
 
   struct ImuStep

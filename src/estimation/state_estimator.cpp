@@ -283,8 +283,7 @@ StateEstimator::processOptical(const OpticalVelocityMeasurement& sample)
   return reports;
 }
 
-StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocityMeasurement& sample,
-                                                             bool native_wheel)
+StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocityMeasurement& sample)
 {
   if (!modes_.get().use_wheel_fallback) return {};
   if (replay_.current().x.stamp_ns == 0) {
@@ -297,48 +296,11 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
   const auto selected = velocity_input_.ingestWheel(sample, prefix.vx, prefix.stamp_ns);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
   if (reports.wheel_suppressed_by_kistler) {
-    if (native_wheel) {
-      health_.record("WHEEL_VX", false, sample.stamp_ns, "KISTLER_VX_SELECTED");
-    }
+    health_.record("WHEEL_VX", false, sample.stamp_ns, "KISTLER_VX_SELECTED");
     return reports;
   }
   dispatchVelocity(selected, reports);
   reports.should_drain = true;
-  return reports;
-}
-
-void StateEstimator::observeLegacyWheelRaw(uint64_t source_stamp_ns, double left_rad_s,
-                                           std::chrono::steady_clock::time_point received)
-{
-  if (!velocity_input_.observeLegacyRaw(source_stamp_ns, left_rad_s, received) &&
-      fusion().velocity_from_wheel) {
-    health_.invalidateWheelVelocity();
-    clearStationaryEvidence();
-  }
-}
-
-StateEstimator::VelocityReports StateEstimator::processLegacyWheel(
-    const WheelVelocityMeasurement& sample, bool frame_valid,
-    std::chrono::steady_clock::time_point received)
-{
-  const auto reject = [this, &sample](const char* reason) {
-    health_.record("WHEEL", false, sample.stamp_ns, reason);
-  };
-  const auto* reason = velocity_input_.legacyRejection(
-      sample, frame_valid, received, replay_.current().x.stamp_ns);
-  if (reason) {
-    reject(reason);
-    return {};
-  }
-  if (!initialized()) {
-    init_.recordSeedCandidate(sample);
-    return {};
-  }
-  velocity_input_.confirmLegacyInput(sample.stamp_ns);
-  auto timed = sample;
-  timed.received = received;
-  auto reports = processWheel(timed, false);
-  if (reports.wheel_suppressed_by_kistler) reject("KISTLER_VX_SELECTED");
   return reports;
 }
 
@@ -466,7 +428,6 @@ bool StateEstimator::setModes(const SensorModes& modes, std::string& reason)
   if (optical) init_.clearOpticalHistory();
   if (wheel) {
     init_.clearWheelHistory();
-    velocity_input_.invalidateLegacyRaw();
   }
   return true;
 }
@@ -477,7 +438,6 @@ void StateEstimator::resetFusionCache()
   // the preceding epoch, even if all new measurements have been rejected.
   health_.resetObservationCache();
   clearStationaryEvidence();
-  velocity_input_.resetLegacy();
 }
 
 void StateEstimator::complete(Submission& report,
@@ -765,7 +725,6 @@ StateEstimator::status(int64_t now_ns,
                        bool active,
                        int64_t active_elapsed_ns,
                        bool sim_paused,
-                       bool legacy_wheel_input,
                        double planner_traj,
                        double planner_s,
                        bool activation_requested,
@@ -785,7 +744,6 @@ StateEstimator::status(int64_t now_ns,
   if (radar_enabled_ && replay_.ownershipState().radarOwnsVy(now_ns))
     input.radar_y_ns = replay_.radarStamps().second;
   input.wheel_enabled = modes.use_wheel_fallback;
-  input.legacy_wheel_input = legacy_wheel_input;
   input.gnss_enabled = gnss_enabled;
   input.lidar_enabled = modes.use_lidar_pose;
   input.bosch_selected = imu_input_.source() == ImuSource::BOSCH;

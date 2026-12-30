@@ -18,7 +18,6 @@
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <eav25_bsu_msgs/msg/kistler.hpp>
 #include <eav25_bsu_msgs/msg/kistler_status.hpp>
-#include <eav25_bsu_msgs/msg/wheels__speed_01.hpp>
 #include <eav26_bsu_msgs/msg/psa_status.hpp>
 #include <eav26_bsu_msgs/msg/wheel_speed.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
@@ -113,8 +112,6 @@ private:
   void onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr message);
   void onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr message);
   void onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr message);
-  void onLegacyWheelTwist(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr message);
-  void onLegacyWheelSource(const eav25_bsu_msgs::msg::Wheels_Speed_01::SharedPtr message);
   void onInitialPose(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
   void onGlobalInitFinalPose(const geometry_msgs::msg::PoseStamped::SharedPtr message);
   void onRelocalize(const std::shared_ptr<eskf_localizer::srv::Relocalize::Request> request,
@@ -207,10 +204,8 @@ private:
   std::map<std::string, uint64_t> lidar_reject_reasons_window_;
 
   /// Latest EAV26 steering value used by wheel conversion, radians.
-  double steering_rad_ = 0.0;
   std::array<double, 2> kistler_axis_variance_m2s2_{{0.26, 0.26}};
   /// Selects the legacy EAV25-derived Twist input instead of the native EAV26 subscription.
-  std::atomic_bool use_legacy_wheel_twist_{false};
 
   // Cached planner context used only by the production-compatible GNSS AUTO rule.
   /// Planner trajectory selector and along-track distance; distance uses metres.
@@ -262,8 +257,6 @@ private:
   rclcpp::Subscription<eav25_bsu_msgs::msg::Kistler>::SharedPtr kistler_sub_;
   rclcpp::Subscription<eav25_bsu_msgs::msg::KistlerStatus>::SharedPtr kistler_status_sub_;
   rclcpp::Subscription<eav26_bsu_msgs::msg::WheelSpeed>::SharedPtr wheel_sub_;
-  rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr legacy_wheel_sub_;
-  rclcpp::Subscription<eav25_bsu_msgs::msg::Wheels_Speed_01>::SharedPtr legacy_wheel_source_sub_;
   rclcpp::Subscription<eav26_bsu_msgs::msg::PsaStatus>::SharedPtr steering_sub_;
   rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr planner_sub_;
 

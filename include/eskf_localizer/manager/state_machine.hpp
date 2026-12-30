@@ -85,7 +85,6 @@ public:
   std::vector<WheelRevision> reconcileReplay(const std::vector<ReplayDecision>& revised);
   void retireVelocity(bool optical, bool wheel);
   void resetObservationCache();
-  void invalidateWheelVelocity() { if (fusion_.velocity_from_wheel) fusion_.have_velocity = false; }
   void clearLateral() { fusion_.have_lateral = false; }
 
   int64_t lastAccepted(const char* source) const;
@@ -184,7 +183,6 @@ public:
     bool radar_enabled = false;
     int64_t radar_y_ns = 0;
     bool wheel_enabled = true;
-    bool legacy_wheel_input = false;
     bool gnss_enabled = false;
     bool lidar_enabled = true;
     bool vectornav_selected = false;

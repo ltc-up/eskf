@@ -6,10 +6,10 @@ import time
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray
-from eav25_bsu_msgs.msg import Kistler, KistlerStatus, Wheels_Speed_01
+from eav25_bsu_msgs.msg import Kistler, KistlerStatus
+from eav26_bsu_msgs.msg import WheelSpeed
 from eskf_localizer.srv import Relocalize
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
-from geometry_msgs.msg import TwistWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -41,10 +41,7 @@ class Probe(Node):
         self.speed_pub = self.create_publisher(Kistler, "/sensor/kistler/measurement",
                                                qos_profile_sensor_data)
         self.raw_wheel_pub = self.create_publisher(
-            Wheels_Speed_01, "/flyeagle/a2rl/eav25_bsu/wheels_speed_01",
-            qos_profile_sensor_data)
-        self.legacy_wheel_pub = self.create_publisher(
-            TwistWithCovarianceStamped, "/localization/wheel_velocity", 10)
+            WheelSpeed, "/vehicle/eav26_bsu/wheels_speed", 10)
         self.odom_sub = self.create_subscription(
             Odometry, "/localization/pose_twist_fusion_filter/kinematic_state",
             self.on_odom, 10)
@@ -93,21 +90,15 @@ class Probe(Node):
         speed.resultant_velocity_raw.x = self.speed_mps
         if self.publish_kistler:
             self.speed_pub.publish(speed)
-        raw_wheel = Wheels_Speed_01()
-        raw_wheel.timestamp.nanoseconds = now_ns
+        raw_wheel = WheelSpeed()
+        stamp(raw_wheel, now_ns)
         wheel_rate = self.wheel_speed_mps / 0.30672
-        raw_wheel.wss_speed_fl_rad_s = wheel_rate
-        raw_wheel.wss_speed_fr_rad_s = wheel_rate
-        raw_wheel.wss_speed_rl_rad_s = wheel_rate
-        raw_wheel.wss_speed_rr_rad_s = wheel_rate
+        raw_wheel.fl_rad_s = wheel_rate
+        raw_wheel.fr_rad_s = wheel_rate
+        raw_wheel.rl_rad_s = wheel_rate
+        raw_wheel.rr_rad_s = wheel_rate
         if self.raw_wheel_enabled:
             self.raw_wheel_pub.publish(raw_wheel)
-        legacy_wheel = TwistWithCovarianceStamped()
-        stamp(legacy_wheel, now_ns)
-        legacy_wheel.header.frame_id = "base_link"
-        legacy_wheel.twist.twist.linear.x = self.wheel_speed_mps
-        legacy_wheel.twist.covariance[0] = 0.01
-        self.legacy_wheel_pub.publish(legacy_wheel)
         if self.allow_initial_pose and not self.initial_sent and self.imu_count >= 2:
             pose = PoseWithCovarianceStamped()
             pose.header.frame_id = "map"
@@ -170,7 +161,7 @@ def main():
                                       prefix="relocalize-", suffix=".log", delete=False)
     proc = subprocess.Popen([BINARY, "--ros-args", "-r", "__ns:=/eskf_test",
                             "--params-file", CONFIG, "-p", "use_sim_time:=false",
-                            "-p", "use_legacy_wheel_twist:=true"],
+                            "-p", "use_legacy_wheel_twist:=false"],
                            stdout=log, stderr=subprocess.STDOUT,
                            env=os.environ.copy())
     rclpy.init()
@@ -282,7 +273,7 @@ def main():
         assert response.success and response.reason == "RELOCALIZED", response
         response = call(executor, node, recovery_scan_stamp, True)
         assert not response.success, response
-        print("PASS: EAV25 fresh-wheel static evidence without valid Kistler, service guards, stale result, /initialpose3d retry, duplicate pose, LOST recovery")
+        print("PASS: EAV26 fresh-wheel static evidence without valid Kistler, service guards, stale result, /initialpose3d retry, duplicate pose, LOST recovery")
     finally:
         executor.remove_node(node)
         node.destroy_node()

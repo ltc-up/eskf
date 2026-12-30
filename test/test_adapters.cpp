@@ -62,16 +62,12 @@ TEST(Adapters, ImuAndVelocityFrames)
   w.rr_rad_s = 10.;
   EXPECT_NEAR(velocity.wheel(w, 0.).speed_m_s, 3.0672, 1e-12);
 
-  geometry_msgs::msg::TwistWithCovarianceStamped legacy;
-  legacy.header.stamp.sec = 3;
-  legacy.header.frame_id = "base_link";
-  legacy.twist.twist.linear.x = 4.25;
-  legacy.twist.covariance[0] = 0.01;
-  const auto direct = velocity.legacyTwist(legacy);
-  EXPECT_TRUE(direct.valid);
-  EXPECT_DOUBLE_EQ(direct.speed_m_s, 4.25);
-  EXPECT_DOUBLE_EQ(direct.variance, 0.01);
-  EXPECT_EQ(direct.stamp_ns, 3000000000LL);
+  w.fl_rad_s = 4.;
+  w.fr_rad_s = 6.;
+  const auto native = velocity.wheel(w, 0.);
+  EXPECT_NEAR(native.raw_median_mps, 8. * kWheelRadiusM, 1e-12);
+  EXPECT_NEAR(native.raw_max_mps, 10. * kWheelRadiusM, 1e-12);
+
 }
 
 TEST(Adapters, KistlerWheelArbitrationNeedsRecentAcceptedSample)
@@ -451,7 +447,7 @@ protected:
     node.planner_traj_ = 4.;
     auto status = [&]() {
       return filter.status(imu.stamp_ns, std::chrono::steady_clock::now(),
-                           true, 0, false, false, node.planner_traj_, node.planner_s_);
+                           true, 0, false, node.planner_traj_, node.planner_s_);
     };
     auto unchanged = [&]() {
       const auto before = filter.current();
@@ -535,9 +531,9 @@ protected:
     node.processQueuedInputs();
     EXPECT_EQ(called, 1);
     const auto result = node.set_parameters_atomically(
-        {rclcpp::Parameter("use_legacy_wheel_twist", true), rclcpp::Parameter("use_gnss", 3)});
+        {rclcpp::Parameter("use_wheel_fallback", false), rclcpp::Parameter("use_gnss", 3)});
     EXPECT_FALSE(result.successful);
-    EXPECT_FALSE(node.use_legacy_wheel_twist_.load());
+    EXPECT_TRUE(node.estimator_->modes().use_wheel_fallback);
     EXPECT_EQ(node.estimator_->modes().use_gnss, 0);
 
     node.last_compute_ros_ns_ = node.now().nanoseconds() + 1000000000LL;
@@ -682,6 +678,9 @@ TEST_F(InputQueueTest, FixedLidarMigrationAndRetiredResearchModes)
     rclcpp::NodeOptions retired;
     retired.append_parameter_override("kistler.reliability_first_low_speed", true);
     EXPECT_THROW(EskfNode{retired}, std::invalid_argument);
+    rclcpp::NodeOptions old_wheel;
+    old_wheel.append_parameter_override("use_legacy_wheel_twist", true);
+    EXPECT_THROW(EskfNode{old_wheel}, std::invalid_argument);
   }
   checkLidarParameterRejections();
   rclcpp::shutdown();

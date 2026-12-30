@@ -163,7 +163,6 @@ void EskfNode::runStatusTick()
                                        active_,
                                        active_elapsed,
                                        sim_paused,
-                                       use_legacy_wheel_twist_.load(),
                                        plannerTrajectory(now_ns),
                                        planner_s_,
                                        activation_requested_,
