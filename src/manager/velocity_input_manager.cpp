@@ -51,12 +51,23 @@ VelocitySelection VelocityInputManager::ingestOptical(const OpticalVelocityMeasu
 }
 
 VelocitySelection VelocityInputManager::ingestWheel(const WheelVelocityMeasurement& z,
-                                                    std::optional<double> prior_optical_vx)
+                                                    std::optional<double> prior_optical_vx,
+                                                    int64_t prior_optical_stamp)
 {
   VelocitySelection selected;
   last_wheel_ns_ = z.stamp_ns;
   last_wheel_speed_m_s_ = z.speed_m_s;
-  if (prior_optical_vx &&
+  // A checked low-speed Kistler candidate is evidence for the existing wheel
+  // priority policy, not a fused X measurement. Do not let the previous
+  // high-speed optical owner mask braking wheels for the full freshness window.
+  // A future/older candidate cannot release a historical wheel event.
+  const bool low_speed_transition = !reliability_first_low_speed_ &&
+      prior_optical_stamp > 0 && std::any_of(pending_optical_x_.begin(),
+          pending_optical_x_.end(), [&](const auto& x) {
+            return x.stamp_ns > prior_optical_stamp && x.stamp_ns <= z.stamp_ns &&
+                   z.stamp_ns - x.stamp_ns <= kWindowNs;
+          });
+  if (prior_optical_vx && !low_speed_transition &&
       (reliability_first_low_speed_ || *prior_optical_vx >= kKistlerLowSpeedMps)) {
     selected.wheel_suppressed_by_kistler = true;
     return selected;

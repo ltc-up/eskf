@@ -37,9 +37,10 @@ public:
   void reset();
   double wheelSpeedAt(int64_t stamp_ns) const;
   VelocitySelection ingestOptical(const OpticalVelocityMeasurement& sample);
-  /// Only a preceding, still fresh optical X update can suppress a wheel event.
+  /// Only a preceding, still eligible optical X update can suppress a wheel event.
   VelocitySelection ingestWheel(const WheelVelocityMeasurement& sample,
-                                std::optional<double> prior_optical_vx);
+                                std::optional<double> prior_optical_vx,
+                                int64_t prior_optical_stamp = 0);
   void confirmOpticalX(const OpticalVelocityMeasurement& z)
   {
     if (z.use_x && (reliability_first_low_speed_ || z.xy.x() >= kKistlerLowSpeedMps) &&

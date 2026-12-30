@@ -432,7 +432,7 @@ StateEstimator::VelocityReports StateEstimator::processWheel(const WheelVelocity
     }
   }
   VelocityReports reports;
-  const auto selected = velocity_input_.ingestWheel(sample, prior_vx);
+  const auto selected = velocity_input_.ingestWheel(sample, prior_vx, prior_vx ? optical : 0);
   reports.wheel_suppressed_by_kistler = selected.wheel_suppressed_by_kistler;
   if (reports.wheel_suppressed_by_kistler) {
     if (native_wheel) {

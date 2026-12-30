@@ -2041,3 +2041,32 @@ TEST(StateEstimator, DelayedWheelUsesOnlyPrecedingOpticalEvidence)
     EXPECT_EQ(e.processWheel(w, true).wheel_suppressed_by_kistler, previous);
   }
 }
+
+TEST(VelocityInputManager, LowSpeedCandidateReleasesOpticalPrefixDuringBraking)
+{
+  for (bool low_precedes_wheel : {false, true}) {
+    VelocityInputManager m;
+    OpticalVelocityMeasurement k;
+    k.status_good = true;
+    k.use_x = true;
+    k.use_y = false;
+    k.xy.x() = 1.08;
+    k.stamp_ns = 1000000000;
+    ASSERT_EQ(m.ingestOptical(k).events.size(), 1u);
+    const auto prefix = k.stamp_ns;
+    k.xy.x() = .85;
+    k.stamp_ns = prefix + (low_precedes_wheel ? 10000000 : 30000000);
+    EXPECT_TRUE(m.ingestOptical(k).events.empty());
+    WheelVelocityMeasurement w{.744,.01,prefix+20000000,true};
+    const auto r = m.ingestWheel(w, 1.08, prefix);
+    EXPECT_EQ(r.wheel_suppressed_by_kistler, !low_precedes_wheel);
+    if (low_precedes_wheel) {
+      k.stamp_ns = prefix+30000000;
+      k.xy.x() = .62;
+      const auto next = m.ingestOptical(k);
+      ASSERT_EQ(next.events.size(), 1u);
+      ASSERT_TRUE(std::holds_alternative<WheelVelocityMeasurement>(next.events.front()));
+      EXPECT_EQ(std::get<WheelVelocityMeasurement>(next.events.front()).stamp_ns,w.stamp_ns);
+    }
+  }
+}
