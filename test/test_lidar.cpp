@@ -386,10 +386,10 @@ TEST(LidarPose, FullPhysicalGateBounds)
   auto z = good();
   z.p_base.x() = 4.99;
   z.R_base = so3Exp(Eigen::Vector3d(4.9 * M_PI / 180., 0., 0.));
-  EXPECT_TRUE(model.physicalGate(e.x, z));
+  EXPECT_TRUE(model.physicalGate(model.linearize(e.x, z).residual));
   z.p_base.x() = 5.01;
-  EXPECT_FALSE(model.physicalGate(e.x, z));
+  EXPECT_FALSE(model.physicalGate(model.linearize(e.x, z).residual));
   z.p_base.x() = 0.;
   z.R_base = so3Exp(Eigen::Vector3d(5.1 * M_PI / 180., 0., 0.));
-  EXPECT_FALSE(model.physicalGate(e.x, z));
+  EXPECT_FALSE(model.physicalGate(model.linearize(e.x, z).residual));
 }

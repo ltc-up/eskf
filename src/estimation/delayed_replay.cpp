@@ -193,7 +193,7 @@ bool DelayedReplay::step(Snapshot& s,
   uint8_t velocity_axes = 0;
   if (auto p = std::get_if<LidarPoseMeasurement>(&e.data)) {
     o = lidar_.linearize(s.estimate.x, *p);
-    const bool physical_gate_pass = lidar_.physicalGate(s.estimate.x, *p);
+    const bool physical_gate_pass = lidar_.physicalGate(o.residual);
     if (!physical_gate_pass) {
       if (directional_map_) s.map_gate.rejectScan();
       if (update) {

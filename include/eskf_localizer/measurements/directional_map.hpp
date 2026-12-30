@@ -48,9 +48,9 @@ struct DirectionalMapGate {
   // Expiring this ticket never extends velocity ownership or creates an update.
   Time radar_support=0;
   bool horizontal=false;
-  void observeRadar(Time t, double lateral, bool strong) {
-    observeSide(t, lateral);
-    if (strong && std::abs(lateral)<.06) radar_support=t;
+  void observeRadar(Time t, double side_speed, bool strong) {
+    observeSide(t, side_speed);
+    if (strong && std::abs(side_speed)<.06) radar_support=t;
   }
   bool repeatedHorizontalView(Time t) const {
     if (left_view) return false;

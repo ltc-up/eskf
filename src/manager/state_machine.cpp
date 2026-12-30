@@ -498,21 +498,6 @@ StateMachine::StatusSnapshot StateMachine::status(const StatusInputs& input) con
     out.receive_level[item.first] = item.second == "PAUSED" || item.second == "NO_RX" ? 3
                                     : item.second == "STALE"                          ? 1
                                                                                       : 0;
-    const auto timeout = [](const std::string& name) {
-      if (name.rfind("IMU_", 0) == 0) {
-        return 0.10;
-      }
-      if (name == "LIDAR" || name == "RADAR") {
-        return 0.25;
-      }
-      if (name == "GNSS") {
-        return 1.50;
-      }
-      if (name.find("WHEEL") != std::string::npos || name.find("KISTLER") != std::string::npos) {
-        return 0.25;
-      }
-      return 1.0;
-    };
     out.receive_timeout_s[item.first] = timeout(item.first);
   }
   out.overall_level = out.state == TrackingState::TRACKING ? 0

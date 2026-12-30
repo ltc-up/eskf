@@ -246,7 +246,7 @@ void EskfNode::registerParameterCallback()
       if (x.get_name() == "use_lidar_pose") {
         m.use_lidar_pose = x.as_bool();
       } else if (x.get_name() == "use_gnss") {
-        m.use_gnss = x.as_int();
+        m.use_gnss = static_cast<int>(x.as_int());  // validated in the pre-set callback
       } else if (x.get_name() == "use_kistler") {
         m.use_kistler = x.as_bool();
       } else if (x.get_name() == "use_wheel_fallback") {

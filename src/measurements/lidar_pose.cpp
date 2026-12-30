@@ -13,10 +13,9 @@ constexpr double kOrientationStdDevRad = M_PI / 180.0;
 } // namespace
 
 /** @brief Reject a full LiDAR pose outside the fixed translation and rotation bounds. */
-bool LidarPoseObservation::physicalGate(const EskfState& x,
-                                        const LidarPoseMeasurement& z) const
+bool LidarPoseObservation::physicalGate(const Eigen::VectorXd& r)
 {
-  const Eigen::VectorXd r = linearize(x, z).residual;
+  if (r.size() != 6) return false;
   double dp2 = 0., da2 = 0.;
   for (Eigen::Index i = 0; i < 3; ++i) {
     dp2 += r[i] * r[i];
