@@ -72,6 +72,12 @@ target_link_libraries(eskf_node eskf_ros)
 # Research-only D consumer validation. The normal production build has no
 # pairing executable; unit tests still exercise the same implementation.
 option(ESKF_BUILD_RESEARCH_D_PAIR_GATE "Build isolated D pairing validator" OFF)
+# Install explicit capability metadata even when OFF. An incremental
+# installation may leave an old research executable in the prefix.
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/research_d_pair_gate.enabled"
+  CONTENT "$<IF:$<BOOL:${ESKF_BUILD_RESEARCH_D_PAIR_GATE}>,ON,OFF>\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/research_d_pair_gate.enabled"
+  DESTINATION share/${PROJECT_NAME})
 if(ESKF_BUILD_RESEARCH_D_PAIR_GATE)
   ament_auto_add_executable(eskf_d_pair_gate test/research/d_pair_gate_node.cpp)
   target_link_libraries(eskf_d_pair_gate Eigen3::Eigen)
@@ -83,6 +89,9 @@ foreach(target eskf_core eskf_ros eskf_node)
 endforeach()
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME test_research_gate_launch
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_research_gate_launch.py")
   ament_add_gtest(test_startup test/test_startup.cpp APPEND_LIBRARY_DIRS "${CMAKE_CURRENT_BINARY_DIR}" ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
   target_compile_definitions(test_startup PRIVATE CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
   target_link_libraries(test_startup eskf_ros)

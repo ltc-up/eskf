@@ -27,13 +27,15 @@ def _start_nodes(context):
     ros_args = ["--ros-args", "--log-level", log_level]
     common_params = [{"use_sim_time": use_sim_time}]
 
-    if LaunchConfiguration("start_research_d_pair_gate").perform(context).lower() == "true":
+    start_gate = IfCondition(LaunchConfiguration("start_research_d_pair_gate")).evaluate(context)
+    if start_gate:
+        marker = Path(get_package_share_directory("eskf_localizer")) / "research_d_pair_gate.enabled"
         gate = Path(get_package_prefix("eskf_localizer")) / "lib" / "eskf_localizer" / "eskf_d_pair_gate"
-        if not gate.is_file():
+        if not marker.is_file() or marker.read_text().strip() != "ON" or not gate.is_file():
             raise RuntimeError("D pairing validator is research-only; build with "
                                "-DESKF_BUILD_RESEARCH_D_PAIR_GATE=ON before enabling it.")
 
-    return [
+    nodes = [
         Node(
             condition=IfCondition(LaunchConfiguration("start_ahrs")),
             package="a2rl_ahrs",
@@ -44,14 +46,18 @@ def _start_nodes(context):
             parameters=common_params,
             arguments=ros_args,
         ),
-        Node(
-            condition=IfCondition(LaunchConfiguration("start_research_d_pair_gate")),
-            package="eskf_localizer", executable="eskf_d_pair_gate", namespace=namespace,
-            output="screen", prefix=prefix,
-            parameters=[{"use_sim_time": use_sim_time,
-                         "raw_topic": LaunchConfiguration("research_raw_topic")}],
-            arguments=ros_args,
-        ),
+    ]
+    if start_gate:
+        nodes.append(
+            Node(
+                package="eskf_localizer", executable="eskf_d_pair_gate", namespace=namespace,
+                output="screen", prefix=prefix,
+                parameters=[{"use_sim_time": use_sim_time,
+                             "raw_topic": LaunchConfiguration("research_raw_topic")}],
+                arguments=ros_args,
+            )
+        )
+    nodes.append(
         Node(
             package="eskf_localizer",
             executable="eskf_node",
@@ -61,8 +67,9 @@ def _start_nodes(context):
             prefix=prefix,
             parameters=[param_file, {"use_sim_time": use_sim_time}],
             arguments=ros_args,
-        ),
-    ]
+        )
+    )
+    return nodes
 
 
 def generate_launch_description():
