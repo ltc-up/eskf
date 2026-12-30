@@ -204,7 +204,6 @@ void EskfNode::configureCore()
     throw std::invalid_argument("kistler.axis_variance_m2s2 requires two positive finite values");
   }
   kistler_axis_variance_m2s2_ = {kistler_variance[0], kistler_variance[1]};
-  LidarObservationManager::Config lc;
   const auto gnss_auto_region =
       get_parameter("gnss.auto_region.enabled").as_bool()
           ? std::optional<GnssAutoRegion>(
@@ -213,10 +212,6 @@ void EskfNode::configureCore()
                                get_parameter("gnss.auto_region.maximum_station_m").as_double()})
           : std::nullopt;
   estimator_->configureGnssAutoRegion(gnss_auto_region);
-  estimator_->configureLidar(lc);
-  lidar_adapter_.setHorizontalYawOnly(
-      lc.pose_observation == LidarObservationManager::PoseObservation::XyzYaw);
-  lidar_preserve_invalid_ = lc.mode != LidarObservationManager::Mode::LegacyFixed;
   formal_100hz_ = get_parameter("output.formal_100hz").as_bool();
   SensorModes m;
   m.use_lidar_pose = get_parameter("use_lidar_pose").as_bool();

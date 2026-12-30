@@ -186,10 +186,7 @@ void EskfNode::runStatusTick()
       std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
       report.dropped_total = input_queue_dropped_total_;
     }
-    report.lidar_policy_phase =
-        lidar_preserve_invalid_
-            ? LidarObservationManager::name(estimator_->lidarObservationPhaseAt(now_ns))
-            : "LEGACY";
+    report.lidar_policy_phase = "LEGACY";
     report.lidar_recovery_requested = estimator_->lidarObservationState().recovery_requested;
     report.summary_ready = last_diagnostics_summary_.time_since_epoch().count() == 0 ||
                            steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);

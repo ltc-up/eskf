@@ -95,7 +95,6 @@ private:
                     bool control = false);
   void processQueuedInputs();
   void onLidar(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr message);
-  bool lidar_preserve_invalid_ = false;
   void onGnss(const vectornav_msgs::msg::GpsGroup::SharedPtr message);
   void onKistler(const eav25_bsu_msgs::msg::Kistler::SharedPtr message);
   void onWheel(const eav26_bsu_msgs::msg::WheelSpeed::SharedPtr message);
