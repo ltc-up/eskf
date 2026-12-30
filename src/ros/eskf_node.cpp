@@ -473,7 +473,6 @@ bool EskfNode::resetToPose(const geometry_msgs::msg::PoseWithCovarianceStamped& 
   if(radar_adapter_) radar_adapter_->resetFrames();
   pending_radar_.clear();
   trust_ = {};
-  tracking_ok_ = false;
   // Drop queued callbacks from the old epoch only after a successful reset.
   {
     std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
@@ -766,13 +765,14 @@ void EskfNode::onImu(const ImuSample& sample, bool bosch)
       }
       const auto t = selected.stamp_ns;
       const auto state = trackingState(t);
-      tracking_ok_ = state == TrackingState::TRACKING;
       if (active_) {
+        const auto evidence = state == TrackingState::TRACKING && trust_.recoveryAfter() > 0
+            ? estimator_->recoveryPositionStamp(t, trust_.recoveryAfter()) : 0;
         trust_.observe(slot.x.v.head<2>().norm(), estimator_->opticalFresh(false, t),
                        estimator_->opticalFresh(true, t), estimator_->imuDisagreement(),
-                       state == TrackingState::LOST);
+                       state == TrackingState::LOST, t, evidence);
       }
-      if (c20_shadow_) publishC20Shadow(step.selected, switch_pending, formal);
+      if (c20_shadow_) publishC20Shadow(step.selected, switch_pending, formal, state);
       switch_pending = false;
       if (!available && d_status_) reportD(selected.stamp_ns, RearTracker::BadInput);
     }

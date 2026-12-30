@@ -197,6 +197,7 @@ public:
                              const Eigen::Matrix3d& rotation);
 
   auto mapHealth() const { return replay_.mapHealth(); }
+  int64_t recoveryPositionStamp(int64_t stamp, int64_t after) const;
   bool bridgeLost() const { return imu_input_.bridgeLost(); }
   bool imuDisagreement() const { return imu_input_.disagreement(); }
   bool opticalFresh(bool lateral, int64_t t) const

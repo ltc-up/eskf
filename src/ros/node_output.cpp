@@ -9,7 +9,7 @@ namespace eskf_localizer {
 /** Internal first-order velocity predictor for rear tracking.
  *  Advance only from selected IMU and its aligned posterior; do not modify posterior.
  */
-void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal)
+void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, const Estimate* formal, TrackingState state)
 {
 
   const bool gap = shadow_last_imu_ns_ > 0 &&
@@ -34,18 +34,17 @@ void EskfNode::publishC20Shadow(const ImuSample& imu, bool source_switched, cons
     c20_shadow_->reset(Estimate{}, ImuSample{});
     return;
   }
-  const auto state = trackingState(imu.stamp_ns);
   if (!active_ || state == TrackingState::LOST) {
     if (d_status_ && d_.status != RearTracker::Inactive)
       reportD(imu.stamp_ns, RearTracker::Inactive);
     c20_shadow_->reset(posterior, imu);
     return;
   }
-  if (d_status_ && formal) trackD(imu, *formal, posterior, source_switched);
+  if (d_status_ && formal) trackD(imu, *formal, posterior, source_switched, state);
 }
 
 
-void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual, bool stale)
+void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residual, bool stale, TrackingState state)
 {
   if (!stale) d_.status = status;
   if (status == RearTracker::Inactive) d_begin_ = true;
@@ -56,7 +55,7 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
   s.hardware_id = "research";
   static constexpr const char* names[] = {"VALID", "BAD_INPUT", "GAP", "EXCESS", "INACTIVE"};
   const auto block = trust_.reason() ? trust_.reason() :
-                     tracking_ok_ ? nullptr : "TRACKING_UNAVAILABLE";
+                     state == TrackingState::TRACKING ? nullptr : "TRACKING_UNAVAILABLE";
   const bool valid = !stale && status == RearTracker::Valid && !block;
   s.message = stale ? "DELIVERY_TIMEOUT" :
               status == RearTracker::Valid && block ? block : names[status];
@@ -76,7 +75,7 @@ void EskfNode::reportD(int64_t stamp, RearTracker::Status status, double residua
 }
 
 void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
-                      const Estimate& aligned, bool switched)
+                      const Estimate& aligned, bool switched, TrackingState state)
 {
   const auto t = imu.stamp_ns;
   const auto slot = formal.x.stamp_ns;
@@ -108,7 +107,7 @@ void EskfNode::trackD(const ImuSample& imu, const Estimate& formal,
   const auto status = update(formal, d_begin_);
   d_begin_ = false;
   d_input_ns_ = now().nanoseconds();
-  reportD(slot, status, (rear(formal) - d_.p).norm());
+  reportD(slot, status, (rear(formal) - d_.p).norm(), false, state);
   if (status != RearTracker::Valid) return;
   shadow.x.p.head<2>() = d_.p + (shadow.x.R * imu_in_base_).head<2>();
   output_->publishD(shadow, u);
@@ -179,14 +178,14 @@ void EskfNode::runStatusTick()
     report.odometry_ns = output_->lastOdometryStamp();
     // Independent wall timer also supervises Raw-only deployments without IMU callbacks.
     if (active_ && !sim_paused && report.health.state == TrackingState::LOST)
-      trust_.observe(0., false, false, false, true);
+      trust_.markLost(now_ns);
     const bool fresh = report.odometry_ns > 0 && report.odometry_ns <= now_ns &&
                        now_ns - report.odometry_ns <= 50000000LL;
     if (restart_reason_) report.output_block = restart_reason_;
     else if (trust_.reason()) report.output_block = trust_.reason();
     else if (!active_) report.output_block = "DISABLED";
     else if (!fresh || sim_paused) report.output_block = "DELIVERY_UNAVAILABLE";
-    else if (report.health.state != TrackingState::TRACKING || !tracking_ok_)
+    else if (report.health.state != TrackingState::TRACKING)
       report.output_block = "TRACKING_UNAVAILABLE";
     report.rewinds = clock_rewinds_;
     {

@@ -1,4 +1,5 @@
 #include "eskf_localizer/kalman_filter/nominal_validity.hpp"
+#include "eskf_localizer/kalman_filter/covariance.hpp"
 #include "eskf_localizer/estimation/state_estimator.hpp"
 
 #include <algorithm>
@@ -1163,6 +1164,25 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
           imu_input_.bothUnavailable(now_ns),
           init_.poseReady() && !initialized(),
           replay_.horizontalLimited()};
+}
+
+int64_t StateEstimator::recoveryPositionStamp(int64_t t, int64_t after) const
+{
+  if (after <= 0 || !initialized() || bridgeLost() || imuDisagreement()) return 0;
+  const auto modes = modes_.get();
+  const auto accepted = [&](const char* source) {
+    const auto stamp = health_.lastAccepted(source);
+    return stamp > after && stamp <= t && t - stamp <= 100000000LL ? stamp : int64_t{0};
+  };
+  const auto lidar = modes.use_lidar_pose && replay_.mapHealth().horizontalObserved()
+      ? accepted("LIDAR") : int64_t{0};
+  const auto gnss = modes.use_gnss ? accepted("GNSS") : int64_t{0};
+  const auto stamp = std::max(lidar, gnss);
+  if (!stamp) return 0;
+  const auto& e = replay_.current();
+  if (!validNominal(e.x) || !validCovariance(e.P) ||
+      e.P.topLeftCorner<2, 2>().trace() > .5) return 0;
+  return stamp;
 }
 
 TrackingState StateEstimator::trackingState(int64_t now_ns,

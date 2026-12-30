@@ -41,6 +41,8 @@ public:
     sources_.erase(name);
   }
 
+  int64_t lastAccepted(const char* source) const;
+
   int64_t recentAxisStamp(const char* axis, int64_t stamp) const
   {
     // An observation can arrive before an older IMU callback. Query the
@@ -187,7 +189,6 @@ public:
   }
 
 private:
-  int64_t lastAccepted(const char* source) const;
   bool acceptedFresh(const char* source, int64_t now_ns, int64_t max_age_ns) const;
   int64_t last_clock_ros_ns_ = 0;
   std::chrono::steady_clock::time_point last_clock_advance_steady_{};

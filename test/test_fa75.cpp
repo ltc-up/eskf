@@ -243,6 +243,24 @@ TEST(DirectionalMap, CausalQualificationRecoveryAndWheelFault) {
   EXPECT_EQ(g.factor(t+6000000000LL),1.);
   g.rejectScan();EXPECT_FALSE(g.qualified(t+6000000000LL));
 }
+TEST(DirectionalMap, BoundedRecoveringInformationIsNotMissingPosition)
+{
+  DelayedReplay::MapHealth m;
+  m.full_ns = start;
+  m.rows = 5;
+  m.forward = 1.;
+  EXPECT_TRUE(m.limited(.2,.05));
+  EXPECT_FALSE(m.limited(0.,.05));
+  m.rows = 6;
+  m.lateral = .01;
+  EXPECT_TRUE(m.horizontalObserved());
+  EXPECT_FALSE(m.limited(.2,.05));
+  EXPECT_FALSE(m.limited(9.,.05));
+  EXPECT_TRUE(m.limited(.2,.51));
+  EXPECT_TRUE(m.limited(0., std::numeric_limits<double>::quiet_NaN()));
+  m.full_ns=0;
+  EXPECT_TRUE(m.limited(.2,.05));
+}
 TEST(DirectionalMap, ReplayProjectsOnlyMapLateralRowAndIsOrderInvariant) {
   Estimate e;e.x.stamp_ns=start;e.P=initialCovariance();
   ImuSample u;u.stamp_ns=start;u.force={0,0,9.80665};

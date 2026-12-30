@@ -290,18 +290,29 @@ TEST(OutputTrust, EachAxisAndEpoch)
 {
   for (int mask = 0; mask < 4; ++mask) {
     OutputTrust trust;
-    trust.observe(24., false, false, false, false);
+    trust.observe(24., false, false, false, false, 1);
     EXPECT_EQ(trust.reason(), nullptr);
-    trust.observe(25., true, true, false, false);
-    trust.observe(21., mask & 1, mask & 2, false, false);
-    trust.observe(0., true, true, false, false);
+    trust.observe(25., true, true, false, false, 2);
+    trust.observe(21., mask & 1, mask & 2, false, false, 3);
+    trust.observe(0., true, true, false, false, 4, 3);
     EXPECT_EQ(trust.reason() != nullptr, mask != 3);
-    trust = {};
+    trust.observe(0., true, true, false, false, 5, 6); // future evidence
+    EXPECT_EQ(trust.reason() != nullptr, mask != 3);
+    trust.observe(0., true, true, false, false, 6, 5);
     EXPECT_EQ(trust.reason(), nullptr);
   }
   OutputTrust trust;
-  trust.observe(0., true, true, false, true);
+  trust.markLost(10);
   EXPECT_NE(trust.reason(), nullptr);
+  trust.observe(0., true, true, false, false, 11, 9);
+  EXPECT_NE(trust.reason(), nullptr);
+  trust.observe(0., true, true, false, false, 12, 11);
+  EXPECT_EQ(trust.reason(), nullptr);
+  trust.observe(0., true, true, true, false, 13);
+  trust.observe(0., true, true, false, false, 14, 14);
+  EXPECT_STREQ(trust.reason(), "IMU_DISAGREEMENT_RELOCALIZE");
+  trust = {};
+  EXPECT_EQ(trust.reason(), nullptr);
 }
 
 TEST(OutputTrust, HeaderBoundaryAndRevocation)

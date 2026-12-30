@@ -225,6 +225,13 @@ public:
     double forward = 0.;
     double lateral = 0.;
     double heading = 0.;
+    bool horizontalObserved() const { return rows == 6 && forward > 0. && lateral > 0.; }
+    bool limited(double speed, double variance) const
+    {
+      if (!rows || (forward >= 1. && lateral >= 1.)) return false;
+      return !full_ns || !std::isfinite(variance) || variance > .5 ||
+             (!horizontalObserved() && speed >= .1);
+    }
   };
 
   MapHealth mapHealth() const
@@ -235,12 +242,10 @@ public:
   bool horizontalLimited() const
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
-    const auto& m = s.map_health;
-    if (!m.rows || (m.forward >= 1. && m.lateral >= 1.)) return false;
-    // Keep a bounded stationary hold in tracking. Use the existing low-speed
-    // envelope and fixed map position variance as conservative limits.
-    return !m.full_ns || s.estimate.x.v.head<2>().norm() >= .1 ||
-           s.estimate.P.topLeftCorner<2, 2>().trace() > .5;
+    // Positive information on both axes is an actual map update; do not
+    // confuse recovery scaling with an absent horizontal observation.
+    return s.map_health.limited(s.estimate.x.v.head<2>().norm(),
+                                s.estimate.P.topLeftCorner<2, 2>().trace());
   }
 
   RadarOwnership ownershipState() const
