@@ -198,6 +198,7 @@ public:
   void clearStationaryEvidence();
   void observeGlobalInitScan(int64_t stamp_ns);
 
+  auto mapHealth() const { return replay_.mapHealth(); }
   bool bridgeLost() const { return imu_input_.bridgeLost(); }
   bool imuDisagreement() const { return imu_input_.disagreement(); }
   bool opticalFresh(bool lateral, int64_t t) const

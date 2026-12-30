@@ -276,6 +276,11 @@ TrackingState StateMachine::trackingState(const TrackingInputs& input) const
     propagation = TrackingState::DEGRADED;
   }
   auto aggregate = observation;
+  if (aggregate == TrackingState::TRACKING && input.use_lidar_pose &&
+      input.horizontal_limited &&
+      !(input.use_gnss && acceptedFresh("GNSS", input.now_ns, kObservationDegradedAfterNs))) {
+    aggregate = TrackingState::DEGRADED;
+  }
   if (severity(propagation) > severity(aggregate)) {
     aggregate = propagation;
   }

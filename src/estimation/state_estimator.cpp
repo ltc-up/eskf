@@ -1096,7 +1096,8 @@ StateMachine::TrackingInputs StateEstimator::trackingInputs(int64_t now_ns,
           active_elapsed_ns,
           replay_.currentImu().stamp_ns,
           imu_input_.bothUnavailable(now_ns),
-          init_.poseReady() && !initialized()};
+          init_.poseReady() && !initialized(),
+          replay_.horizontalLimited()};
 }
 
 TrackingState StateEstimator::trackingState(int64_t now_ns,

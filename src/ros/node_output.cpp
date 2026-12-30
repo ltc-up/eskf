@@ -190,9 +190,12 @@ void EskfNode::runStatusTick()
       std::lock_guard<std::mutex> queue_lock(imu_queue_mutex_);
       report.dropped_total = input_queue_dropped_total_;
     }
-    report.lidar_policy_phase = "LEGACY";
-    // Compatibility diagnostics: retired manager no longer requests recovery.
-    report.lidar_recovery_requested = false;
+    const auto map = estimator_->mapHealth();
+    report.full_map_ns = map.full_ns;
+    report.map_rows = map.rows;
+    report.forward_information = map.forward;
+    report.lateral_information = map.lateral;
+    report.map_heading = map.heading;
     report.summary_ready = last_diagnostics_summary_.time_since_epoch().count() == 0 ||
                            steady_now - last_diagnostics_summary_ >= std::chrono::seconds(1);
     if (report.summary_ready) {

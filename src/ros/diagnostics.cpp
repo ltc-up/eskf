@@ -57,10 +57,13 @@ void Diagnostics::publish(const DiagnosticsInput& input)
   diagnostic_msgs::msg::DiagnosticStatus lidar_policy;
   lidar_policy.name = "eskf_localizer/lidar_policy";
   lidar_policy.hardware_id = "a2rl";
-  lidar_policy.level = input.lidar_recovery_requested ? 1 : 0;
-  lidar_policy.message = input.lidar_policy_phase;
-  value(lidar_policy, "recovery_requested", input.lidar_recovery_requested ? "true" : "false");
-  value(lidar_policy, "semantics", "observation_lifecycle_only_not_global_localization_validity");
+  lidar_policy.level = input.map_rows == 6 ? 0 : 1;
+  lidar_policy.message = "MAP_INFORMATION";
+  value(lidar_policy, "last_full_ns", std::to_string(input.full_map_ns));
+  value(lidar_policy, "rows", std::to_string(input.map_rows));
+  value(lidar_policy, "forward", std::to_string(input.forward_information));
+  value(lidar_policy, "lateral", std::to_string(input.lateral_information));
+  value(lidar_policy, "heading_rad", std::to_string(input.map_heading));
   array.status.push_back(std::move(lidar_policy));
   for (const auto& item : h.sources) {
     diagnostic_msgs::msg::DiagnosticStatus status;

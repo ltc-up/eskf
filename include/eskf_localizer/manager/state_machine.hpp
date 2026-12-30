@@ -110,6 +110,7 @@ public:
     int64_t committed_imu_ns = 0;
     bool both_imu_unavailable = false;
     bool waiting_for_imu = false;
+    bool horizontal_limited = false;
   };
 
   /** @brief Combine accepted position and committed IMU health; velocity stays an admission input.

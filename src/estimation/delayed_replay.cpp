@@ -325,6 +325,7 @@ bool DelayedReplay::step(Snapshot& s,
   Eigen::MatrixXd map_projection;
   Eigen::VectorXd map_raw;
   Eigen::MatrixXd map_R;
+  double map_heading = 0.;
   double map_f=1., map_nis=0., map_gate_limit=0.;
   const bool repeated_view = !project_map && rear_model_ == RearModel::DirectionalContact &&
       o.source == "LIDAR" && o.R.rows() == 6 &&
@@ -375,6 +376,7 @@ bool DelayedReplay::step(Snapshot& s,
     const double heading=s.map_gate.scans.empty()?std::atan2(s.estimate.x.R(1,0),s.estimate.x.R(0,0)):
       s.map_gate.scans.back().yaw;
     const Eigen::Vector2d u(std::cos(heading),std::sin(heading)),n(-u.y(),u.x());
+    map_heading = heading;
     const double fx = s.map_gate.forward.information;
     const double fy = s.map_gate.lateral.information;
     if (fy == 0.) {
@@ -442,6 +444,12 @@ bool DelayedReplay::step(Snapshot& s,
   }
   if (directional_map_ && r.accepted) {
     if (const auto* z=std::get_if<LidarPoseMeasurement>(&e.data)) {
+      auto& health = s.map_health;
+      health.rows = static_cast<int>(o.H.rows());
+      health.heading = map_heading;
+      health.forward = s.map_gate.forward.information;
+      health.lateral = s.map_gate.lateral.information;
+      if (health.rows == 6 && map_f >= 1.) health.full_ns = e.stamp_ns;
       s.map_gate.observeScan(e.stamp_ns,z->p_base.head<2>(),std::atan2(z->R_base(1,0),z->R_base(0,0)));
     } else if (const auto* z=std::get_if<OpticalVelocityMeasurement>(&e.data)) {
       if (velocity_axes&2) {
@@ -654,7 +662,10 @@ ReplayResult DelayedReplay::ingest(const SensorEvent& e, ObservationUpdateTrace*
   size_t revised_index = start + 1;
   for (const auto& old : displaced_decisions) {
     const auto& updated = decisions_[revised_index++];
-    if (updated.reason != old.reason ||
+    // Replayed map weights, basis and NIS can change even on acceptance.
+    if ((updated.measurement_accepted &&
+         std::holds_alternative<LidarPoseMeasurement>(events_[revised_index - 1].data)) ||
+        updated.reason != old.reason ||
         updated.measurement_accepted != old.measurement_accepted ||
         updated.fused_velocity_axes != old.fused_velocity_axes) {
       revised_decisions.push_back(updated);

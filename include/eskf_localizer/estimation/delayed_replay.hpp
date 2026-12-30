@@ -218,6 +218,31 @@ public:
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
     return s.handoff;
   }
+  struct MapHealth
+  {
+    int64_t full_ns = 0;
+    int rows = 0;
+    double forward = 0.;
+    double lateral = 0.;
+    double heading = 0.;
+  };
+
+  MapHealth mapHealth() const
+  {
+    return (snapshots_.empty() ? base_ : snapshots_.back()).map_health;
+  }
+
+  bool horizontalLimited() const
+  {
+    const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
+    const auto& m = s.map_health;
+    if (!m.rows || (m.forward >= 1. && m.lateral >= 1.)) return false;
+    // Keep a bounded stationary hold in tracking. Use the existing low-speed
+    // envelope and fixed map position variance as conservative limits.
+    return !m.full_ns || s.estimate.x.v.head<2>().norm() >= .1 ||
+           s.estimate.P.topLeftCorner<2, 2>().trace() > .5;
+  }
+
   RadarOwnership ownershipState() const
   {
     const auto& s = snapshots_.empty() ? base_ : snapshots_.back();
@@ -238,6 +263,7 @@ private:
     ImuSample held;
     LowSpeedGate rear{};
     DirectionalMapGate map_gate{};
+    MapHealth map_health{};
     int64_t velocity_x_owner_ns = 0;  // actual accepted Wheel or Kistler X, exact Header only
     int64_t radar_last_kistler_y_ns = 0;
     int64_t radar_last_kistler_x_ns = 0, radar_x_ns=0, radar_y_ns=0;

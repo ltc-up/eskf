@@ -24,8 +24,11 @@ struct DiagnosticsInput
   uint64_t rewinds = 0;
   bool lidar_enabled = false;
   int gnss_mode = 0;
-  std::string lidar_policy_phase;
-  bool lidar_recovery_requested = false;
+  int64_t full_map_ns = 0;
+  int map_rows = 0;
+  double forward_information = 0.;
+  double lateral_information = 0.;
+  double map_heading = 0.;
   uint64_t lidar_fused = 0;
   uint64_t lidar_rejected = 0;
   uint64_t lidar_deferred = 0;

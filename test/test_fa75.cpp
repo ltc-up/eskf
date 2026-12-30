@@ -263,7 +263,10 @@ TEST(DirectionalMap, ReplayProjectsOnlyMapLateralRowAndIsOrderInvariant) {
       LidarPoseMeasurement p;p.stamp_ns=t;p.p_base={.002,.01,0};
       SensorEvent scan(t,++id,p);ObservationUpdateTrace tr;
       auto ret=a.ingest(scan,&tr);ASSERT_TRUE(ret.accepted);ASSERT_TRUE(ret.update.accepted);
+      EXPECT_EQ(a.mapHealth().rows, ret.update.observation_dimension);
       if(ret.update.observation_dimension==5){
+        EXPECT_LT(a.mapHealth().full_ns, t);
+        EXPECT_EQ(a.mapHealth().lateral, 0.);
         projected=true;EXPECT_EQ(tr.observation.H.rows(),5);
         EXPECT_NEAR(tr.observation.H(0,1),0.,1e-12);
         EXPECT_NEAR(ret.update.reliable_projection(0,0),1.,1e-12);
@@ -273,6 +276,8 @@ TEST(DirectionalMap, ReplayProjectsOnlyMapLateralRowAndIsOrderInvariant) {
     if(i==25)ASSERT_TRUE(b.ingest(last).accepted);
   }
   EXPECT_TRUE(projected);
+  EXPECT_EQ(a.mapHealth().full_ns, b.mapHealth().full_ns);
+  EXPECT_EQ(a.mapHealth().rows, b.mapHealth().rows);
   EXPECT_TRUE(a.current().P.isApprox(b.current().P,1e-12));
   EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
 }
