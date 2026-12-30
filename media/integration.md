@@ -21,7 +21,7 @@
 | /localization/eskf/prediction | 预测可视化 |
 | /localization/pose_twist_fusion_filter/kinematic_state | Raw 后验及协方差，沿用生产接口名；**不表示已经控制验收** |
 | /pose、/localization/pose_with_covariance、/twist、/twist_with_covariance | Raw 的兼容发布 |
-| /localization/twist_estimator/twist_from_ins、/localization/acc_lowpass | 原始选中运动信息兼容接口；加速度是选中 IMU 比力，不是质心去重力加速度；缺少任一速度轴时 Twist 可能停发，不伪造横速 |
+| /localization/twist_estimator/twist_from_ins、/localization/acc_lowpass | 原始选中运动信息兼容接口；加速度是选中 IMU 比力，不是质心去重力加速度；两轴均须已融合且各自 Header 在 IMU 时刻前 100 ms 内（含端点），缺轴跳过本帧 Twist，加速度独立发布 |
 | shadow/D、shadow/D_health | 连续后轴估计与同 Header 健康；D 独立协方差未知（NaN） |
 | shadow/D_checked、shadow/D_checked_health | 可选隔离配对门，验证 Raw/D/health 一致且 50 ms 内；不接管原 Observer |
 | /eskf_state、/diagnostics | 周期状态、各源健康、拒绝原因、时效及队列；正常模式没有逐扫描矩阵 |
@@ -61,7 +61,14 @@ Seed 可选。禁止回灌本节点后验。启动时检查直接同名回路，
 
 ## 故障与恢复
 
-- 双路 Header 已越过可桥接区间、时钟回拨或运行中切换时钟域时，停发并锁止。
+- 切换地图或 GNSS 模式时，仅撤销对应源的当前资格、待重试观测和切换前已入队的回调。
+  已提交的历史后验保留。恢复需新观测，GNSS AUTO 出区后不能作为复信依据。
+  上游或 DDS 中尚未进入本节点的旧消息无法凭本地接收时间识别，换前端前须排空。
+- Bosch 超过 50 ms 无法直接续推时，允许已校准的 VectorNav 用连续 Header 补桥。
+  若备份禁用、备份首帧已越界，或 Bosch 超前最后提交时刻超过 500 ms（备份缓存长度）
+  仍无法补桥，则停止输出并要求重启。此后迟到的备份不能恢复旧进程。
+  双路静默或仿真暂停本身不消耗此等待窗口，输出仍须独立检查时效。
+  时钟回拨或运行中切换时钟域也要求重启。要求重启期间不再入队，状态与传感器诊断均报 ERROR。
   停车确认后结束旧进程，清除上游旧队列及保留初值，重新启动并用本代真值证据初始化与激活。
   不支持行驶中跨缺口复位。失联期间即使未确定永久断档也必须检查输出年龄。
 - 初值话题只用于首次初始化。运行中只接受显式 relocalize 服务，需确认静止、
@@ -74,7 +81,9 @@ Seed 可选。禁止回灌本节点后验。启动时检查直接同名回路，
   两轴有信息的地图位置（或有效 GNSS 位置），协方差有界且状态有效，方可自动复信。
   持续 IMU 冲突和非有限状态仍要求受控重定位/重启；停发再启动不清除故障。
   D 仍需逐帧检查 D_health；原始诊断流不是控制授权。
-- 同 Header 先评估选中的光学行，再评估 Wheel，最终按重放修订归属。已发布历史不补发。
+- 制动跨过 1 m/s 时，前一帧高速 Kistler 暂时压制的最新轮速可由同 Header 的低速
+  Kistler 重新进入原有等待窗口，不用更晚的低速判定释放此前被压制的轮速。
+  同 Header 先评估选中的光学行，再评估 Wheel，最终按重放修订归属。已发布历史不补发。
   地图策略诊断报告最近全权重水平观测、当前行数和两轴信息。低速受限时用速度和
   XY 方差和判断降级，门限仍待整车验证。
 
