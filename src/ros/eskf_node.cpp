@@ -876,25 +876,8 @@ void EskfNode::processRadarBundle(const RadarAdapter::Bundle& b)
     reject("RADAR_HEADER_STALE_OR_FUTURE");
     return;
   }
-  {
-    const auto fit = fitRadarFa24R0(b.points);
-    if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
-        // Explicit negative evidence must participate in physical-time replay.
-        RadarLateralMeasurement invalid;
-        invalid.stamp_ns = t;
-        invalid.invalid_fit = true;
-        addEvent({t, estimator_->nextEventId(), invalid}, "RADAR");
-        return;
-    }
-    RadarLateralMeasurement z{fit.motion.y(), radar_lateral_stddev_ * radar_lateral_stddev_, t};
-    z.planar_evidence_valid = true;
-    z.planar_evidence_mps = fit.motion.head<2>();
-    z.evidence_available_ns = received_ros_ns;
-    z.quality_points =
-        std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
-    addEvent({t, estimator_->nextEventId(), z}, "RADAR");
-    return;
-  }
+  const auto measurement = RadarAdapter::measurement(b, radar_lateral_stddev_, received_ros_ns);
+  addEvent({t, estimator_->nextEventId(), measurement}, "RADAR");
 }
 
 } // namespace eskf_localizer

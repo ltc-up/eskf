@@ -511,3 +511,33 @@ TEST(DirectionalMap, DopplerQualifiedSlipAndDelayedInvalidation)
     EXPECT_TRUE(a.current().x.p.isApprox(b.current().x.p,1e-12));
   }
 }
+
+
+TEST(RadarAdapter, MeasurementConstructionPreservesFitHeaderAndNegativeEvidence)
+{
+  RadarAdapter::Bundle b;
+  b.stamp_ns = 1234567890LL;
+  b.points = rays(Eigen::Vector3d(0.2, 0.05, 0.0), Eigen::Vector3d::Zero());
+  const auto fit = fitRadarFa24R0(b.points);
+  ASSERT_EQ(fit.axes, 3);
+  constexpr int64_t release = 1239567890LL;
+  const auto z = RadarAdapter::measurement(b, .1, release);
+  EXPECT_EQ(z.stamp_ns, b.stamp_ns);
+  EXPECT_EQ(z.evidence_available_ns, release);
+  EXPECT_DOUBLE_EQ(z.vy_mps, fit.motion.y());
+  EXPECT_DOUBLE_EQ(z.variance_m2s2, .1 * .1);
+  EXPECT_TRUE(z.planar_evidence_valid);
+  EXPECT_FALSE(z.invalid_fit);
+  EXPECT_TRUE(z.planar_evidence_mps.isApprox(fit.motion.head<2>(), 0.0));
+  ASSERT_TRUE(z.quality_points);
+  EXPECT_EQ(z.quality_points->size(), b.points.size());
+  b.points.clear();
+  EXPECT_FALSE(z.quality_points->empty());
+  const auto invalid = RadarAdapter::measurement(b, .1, release);
+  EXPECT_EQ(invalid.stamp_ns, b.stamp_ns);
+  EXPECT_TRUE(invalid.invalid_fit);
+  EXPECT_FALSE(invalid.planar_evidence_valid);
+  EXPECT_TRUE(invalid.hasReplayEvidence());
+  EXPECT_EQ(invalid.evidence_available_ns, 0);
+  EXPECT_FALSE(invalid.quality_points);
+}

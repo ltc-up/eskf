@@ -186,4 +186,24 @@ RadarAdapter::ingest(size_t i, const Cloud::ConstSharedPtr& cloud, std::string& 
   return result;
 }
 
+RadarLateralMeasurement RadarAdapter::measurement(const Bundle& b, double lateral_stddev_mps,
+                                                     int64_t evidence_available_ns)
+{
+  const auto t = b.stamp_ns;
+  const auto fit = fitRadarFa24R0(b.points);
+  if (fit.axes != 3 || !fit.motion.head<2>().allFinite()) {
+    // Invalid fit is explicit negative evidence, not a missing observation.
+    RadarLateralMeasurement invalid;
+    invalid.stamp_ns = t;
+    invalid.invalid_fit = true;
+    return invalid;
+  }
+  RadarLateralMeasurement z{fit.motion.y(), lateral_stddev_mps * lateral_stddev_mps, t};
+  z.planar_evidence_valid = true;
+  z.planar_evidence_mps = fit.motion.head<2>();
+  z.evidence_available_ns = evidence_available_ns;
+  z.quality_points = std::make_shared<const std::vector<RadarPoint>>(b.points.begin(), b.points.end());
+  return z;
+}
+
 } // namespace eskf_localizer

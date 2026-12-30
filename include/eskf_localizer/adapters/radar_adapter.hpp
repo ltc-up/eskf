@@ -1,5 +1,5 @@
 #pragma once
-#include "eskf_localizer/estimation/radar_motion.hpp"
+#include "eskf_localizer/measurements/radar_velocity.hpp"
 #include <array>
 #include <map>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -31,6 +31,11 @@ public:
     std::vector<Point> points;
     std::array<size_t, 4> total{}, bad_quality{}, alias{};
   };
+
+  // Construct a sensor-only measurement after the causal queue releases a bundle.
+  // The caller supplies the actual evidence availability time, not a restamped Header.
+  static RadarLateralMeasurement measurement(const Bundle& bundle, double lateral_stddev_mps,
+                                              int64_t evidence_available_ns);
 
   void staticTransforms(const tf2_msgs::msg::TFMessage& message);
   void resetFrames();
